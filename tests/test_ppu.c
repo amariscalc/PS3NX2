@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: MIT
 #include "ppu.h"
+#include "elf64.h"
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
 int main(void) {
     assert(ppu_selftest());
+    assert(elf64_selftest());
     uint8_t mem[128] = {0};
     Ppu c;
     uint32_t value;
@@ -40,6 +42,6 @@ int main(void) {
     assert(ppu_write32(&c, 8, 0x4e800020) == PPU_OK);
     assert(ppu_step(&c) == PPU_OK && c.lr == 4 && c.pc == 8);
     assert(ppu_step(&c) == PPU_OK && c.pc == 4);
-    puts("PASS: PPU synthetic program, endian, arithmetic, branch, bounds, and budget");
+    puts("PASS: ELF loader, PPU synthetic program, endian, arithmetic, branch, bounds, and budget");
     return 0;
 }

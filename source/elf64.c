@@ -1,0 +1,93 @@
+// SPDX-License-Identifier: MIT
+#include "elf64.h"
+#include "ppu.h"
+#include <string.h>
+
+static uint16_t u16(const uint8_t *p) {
+    return (uint16_t)(((uint16_t)p[0] << 8) | p[1]);
+}
+static uint32_t u32(const uint8_t *p) {
+    return ((uint32_t)u16(p) << 16) | u16(p + 2);
+}
+static uint64_t u64(const uint8_t *p) {
+    return ((uint64_t)u32(p) << 32) | u32(p + 4);
+}
+static int within(uint64_t off, uint64_t len, uint64_t limit) {
+    return off <= limit && len <= limit - off;
+}
+typedef struct { uint64_t vaddr, offset, filesz, memsz; uint32_t flags; } Segment;
+Elf64Status elf64_load_ppc(const uint8_t *f, size_t n, uint8_t *ram,
+                          size_t ram_size, uint32_t *entry) {
+    if (!f || !ram || !entry || n < 64 || memcmp(f, "\x7f" "ELF", 4) ||
+        f[4] != 2 || f[5] != 2 || f[6] != 1 || u32(f+20) != 1 ||
+        u16(f+52) != 64) return ELF64_FORMAT;
+    // ET_EXEC, EM_PPC64. Direct-entry synthetic ELF only.
+    if (u16(f+16) != 2 || u16(f+18) != 21) return ELF64_UNSUPPORTED;
+    uint64_t start = u64(f+24), phoff = u64(f+32);
+    uint16_t entsz = u16(f+54), count = u16(f+56);
+    if (entsz != 56 || count == 0 || count > 32 ||
+        !within(phoff, (uint64_t)count * entsz, n)) return ELF64_FORMAT;
+    if ((start & 3) || start > UINT32_MAX) return ELF64_RANGE;
+    Segment list[32];
+    size_t used = 0;
+    int entry_ok = 0;
+    for (unsigned i = 0; i < count; ++i) {
+        const uint8_t *p = f + (size_t)(phoff + i * (uint64_t)entsz);
+        uint32_t type = u32(p);
+        if (type == 2 || type == 3) return ELF64_UNSUPPORTED; // DYNAMIC / INTERP
+        if (type != 1) continue; // only PT_LOAD
+        Segment s = {u64(p+16),u64(p+8),u64(p+32),u64(p+40),u32(p+4)};
+        if (s.filesz > s.memsz || !within(s.offset,s.filesz,n) ||
+            !within(s.vaddr,s.memsz,ram_size) ||
+            !within(s.vaddr,s.memsz,UINT64_C(0x100000000))) return ELF64_RANGE;
+        if (!s.memsz) continue;
+        for (size_t j=0;j<used;++j)
+            if (s.vaddr < list[j].vaddr + list[j].memsz &&
+                list[j].vaddr < s.vaddr + s.memsz) return ELF64_UNSUPPORTED;
+        if ((s.flags & 1) && s.filesz >= 4 &&
+            start >= s.vaddr && start-s.vaddr <= s.filesz-4) entry_ok = 1;
+        list[used++] = s;
+    }
+    if (!entry_ok) return ELF64_FORMAT;
+    // All validation precedes mutation.
+    for (size_t i=0;i<used;++i) {
+        Segment s = list[i];
+        memset(ram+(size_t)s.vaddr,0,(size_t)s.memsz);
+        memcpy(ram+(size_t)s.vaddr,f+(size_t)s.offset,(size_t)s.filesz);
+    }
+    *entry = (uint32_t)start;
+    return ELF64_OK;
+}
+
+// A synthetic, direct-entry ELF with li r3,42; blr.
+static const uint8_t fixture[] = {
+    0x7f,0x45,0x4c,0x46,0x02,0x02,0x01,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,
+    0x00,0x02,0x00,0x15,0x00,0x00,0x00,0x01,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x10,
+    0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x40,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,
+    0x00,0x00,0x00,0x00,0x00,0x40,0x00,0x38,0x00,0x01,0x00,0x00,0x00,0x00,0x00,0x00,
+    0x00,0x00,0x00,0x01,0x00,0x00,0x00,0x05,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x80,
+    0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x10,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x10,
+    0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x08,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x10,
+    0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x04,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,
+    0x38,0x60,0x00,0x2a,0x4e,0x80,0x00,0x20,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,
+};
+int elf64_selftest(void) {
+    uint8_t ram[64];
+    memset(ram,0xa5,sizeof(ram));
+    uint32_t entry = 0;
+    if (elf64_load_ppc(fixture,sizeof(fixture),ram,sizeof(ram),&entry) != ELF64_OK ||
+        entry != 16 || ram[24] != 0 || ram[31] != 0 || ram[32] != 0xa5) return 0;
+    Ppu cpu;
+    ppu_init(&cpu,ram,sizeof(ram),entry);
+    if (ppu_run(&cpu,4) != PPU_STOP || cpu.gpr[3] != 42) return 0;
+    uint8_t bad[sizeof(fixture)], before[sizeof(ram)];
+    memcpy(before,ram,sizeof(ram));
+    memcpy(bad,fixture,sizeof(bad));
+    bad[103]=0xff; // file size exceeds memory size
+    entry=77;
+    if (elf64_load_ppc(bad,sizeof(bad),ram,sizeof(ram),&entry) != ELF64_RANGE ||
+        entry!=77 || memcmp(before,ram,sizeof(ram))) return 0;
+    if (elf64_load_ppc(fixture,65,ram,sizeof(ram),&entry) != ELF64_FORMAT ||
+        entry!=77 || memcmp(before,ram,sizeof(ram))) return 0;
+    return 1;
+}

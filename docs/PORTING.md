@@ -12,6 +12,8 @@ PS5SX3's separate platform layer is a useful architectural reference, not a dire
 6. Implement guest SPU behavior and PS3 system service abstractions. First integration test should use a custom, freely distributable homebrew program, not a commercial game.
 
 ## Limits
-The interpreter uses a flat allocated byte array, not the real PS3 address-space layout. It implements only addi, addis, ori, lwz, stw, b/bl, add (without overflow/record forms), and exact blr. No CR/XER, SPU, floating point, MMU, executable loader, exceptions, or syscalls. LR=0 is a synthetic-test return convention, not a full hardware implementation.
+The interpreter uses a flat allocated byte array, not the real PS3 address-space layout. It implements only addi, addis, ori, lwz, stw, b/bl, add (without overflow/record forms), and exact blr. No CR/XER, SPU, floating point, MMU, general-purpose executable loader, exceptions, or syscalls. LR=0 is a synthetic-test return convention, not a full hardware implementation.
 
 Resolution reduction may reduce GPU workload later, but does not reduce CPU emulation complexity. No performance estimates are claimed.
+
+A limited static ELF importer now accepts only big-endian PPC64 ET_EXEC images with bounded, non-overlapping PT_LOAD segments and a direct executable entry. It does not interpret ABI function descriptors, relocate binaries, or support PS3 SELF files.

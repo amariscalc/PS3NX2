@@ -1,0 +1,18 @@
+// SPDX-License-Identifier: MIT
+#ifndef PS3NX2_ELF64_H
+#define PS3NX2_ELF64_H
+#include <stddef.h>
+#include <stdint.h>
+
+typedef enum {
+    ELF64_OK, ELF64_FORMAT, ELF64_RANGE, ELF64_UNSUPPORTED
+} Elf64Status;
+
+// Import a static, big-endian PPC64 ELF into caller-owned guest RAM.
+// No relocations, SELF, firmware, dynamic linker or execution on the host.
+// file and memory must be disjoint; on failure memory and entry are unchanged.
+Elf64Status elf64_load_ppc(const uint8_t *file, size_t file_size,
+                          uint8_t *memory, size_t memory_size,
+                          uint32_t *entry);
+int elf64_selftest(void);
+#endif
