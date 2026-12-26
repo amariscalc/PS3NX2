@@ -1,0 +1,27 @@
+// SPDX-License-Identifier: MIT
+#ifndef PS3NX2_PPU_H
+#define PS3NX2_PPU_H
+#include <stddef.h>
+#include <stdint.h>
+
+typedef enum {
+    PPU_OK, PPU_STOP, PPU_BAD_ADDRESS, PPU_UNSUPPORTED, PPU_BUDGET
+} PpuStatus;
+
+typedef struct {
+    uint64_t gpr[32], lr;
+    uint32_t pc;
+    uint8_t *memory;
+    size_t size;
+    uint64_t steps;
+} Ppu;
+
+void ppu_init(Ppu *cpu, uint8_t *memory, size_t size, uint32_t entry);
+PpuStatus ppu_read32(const Ppu *cpu, uint64_t address, uint32_t *value);
+PpuStatus ppu_write32(Ppu *cpu, uint64_t address, uint32_t value);
+PpuStatus ppu_step(Ppu *cpu);
+PpuStatus ppu_run(Ppu *cpu, uint64_t budget);
+const char *ppu_status(PpuStatus status);
+// Run a fixed synthetic test; no user code or PS3 firmware required.
+int ppu_selftest(void);
+#endif
