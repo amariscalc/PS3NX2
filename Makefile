@@ -20,7 +20,7 @@ LIBDIRS := $(PORTLIBS) $(LIBNX)
 NO_ICON := 1
 APP_TITLE := PS3NX2
 APP_AUTHOR := @amariscalc
-APP_VERSION := 0.1.2
+APP_VERSION := 0.1.3
 ifneq ($(BUILD),$(notdir $(CURDIR)))
 export OUTPUT := $(CURDIR)/$(TARGET)
 export TOPDIR := $(CURDIR)

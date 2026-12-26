@@ -17,3 +17,9 @@ The interpreter uses a flat allocated byte array, not the real PS3 address-space
 Resolution reduction may reduce GPU workload later, but does not reduce CPU emulation complexity. No performance estimates are claimed.
 
 A limited static ELF importer now accepts only big-endian PPC64 ET_EXEC images with bounded, non-overlapping PT_LOAD segments and a direct executable entry. It does not interpret ABI function descriptors, relocate binaries, or support PS3 SELF files.
+
+## Basic runtime diagnostic
+
+The B button reports the results of a 64-bit little-endian ABI check, a fixed 4 MiB heap sample (one byte every 4 KiB plus the final byte), functional and lock-free 64-bit atomics, a nondecreasing monotonic clock, and a POSIX thread create/join round trip. The heap is freed after each run; the thread is joined before returning. Numeric POSIX error codes are reported if thread creation or join fails.
+
+A passing diagnostic is a baseline only. It is not evidence that RPCS3 can reserve its required address space, that 128-bit atomics are lock-free, that a C++/LLVM build links, or that the GPU backend works. Record actual Switch 2 output before making those decisions. Host tests do not establish native compatibility.

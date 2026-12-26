@@ -4,7 +4,7 @@ Experimental native PlayStation 3 emulation research for Nintendo Switch 2, by *
 
 ## Current status
 
-A small native homebrew frontend and a portable, experimental PowerPC PPU instruction interpreter. The interpreter runs a fixed synthetic program and a tiny synthetic static ELF64, uses big-endian bounded guest memory, and stops on unsupported instructions or an instruction budget. It is not RPCS3 yet and cannot run PS3 games or firmware.
+A small native homebrew frontend and a portable, experimental PowerPC PPU instruction interpreter. The interpreter runs a fixed synthetic program and a tiny synthetic static ELF64, uses big-endian bounded guest memory, and stops on unsupported instructions or an instruction budget. A runtime diagnostic checks the host ABI, bounded heap allocation, 64-bit C atomics, monotonic clock and POSIX thread creation/join. It is not RPCS3 yet and cannot run PS3 games or firmware.
 
 ## Building
 
@@ -14,9 +14,9 @@ Use devkitPro with [ounce-devkit](https://github.com/ouncebrew/ounce-devkit) and
 bash switch2.sh 2>&1 | tee build-ps3nx2.log
 ```
 
-Expected output: `PS3NX2.nro`. Run through your existing homebrew environment. Press **A** to run the synthetic PPU test; **X** tests the ELF loader followed by interpretation; **+** exits.
+Expected output: `PS3NX2.nro`. Run through your existing homebrew environment. Press **A** to run the synthetic PPU test; **X** tests the ELF loader followed by interpretation; **B** runs the runtime diagnostic; **+** exits. The diagnostic only uses ordinary application memory and reports lock-free atomics separately from functional success.
 
-The portable component can be tested independently:
+The portable components can be tested independently on a 64-bit little-endian POSIX host with a C11 compiler:
 
 ```bash
 bash test-host.sh
@@ -27,7 +27,8 @@ bash test-host.sh
 - `source/main.c` — Switch 2 presentation and input
 - `source/ppu.c`, `include/ppu.h` — tiny portable interpreter and guest-memory access
 - `source/elf64.c`, `include/elf64.h` — bounded static PPC64 ELF importer for synthetic direct-entry programs
-- `tests/test_ppu.c` — host regression tests
+- `source/platform_probe.c`, `include/platform_probe.h` — portable runtime capability checks
+- `tests/test_ppu.c`, `tests/test_platform.c` — host regression tests
 - `docs/PORTING.md` — engineering checkpoints for upstream integration
 
 The first target is correctness of deterministic CPU tests; performance, SPUs, PS3 system calls and GPU emulation are not implemented. No firmware, game data, keys, or telemetry are included.
