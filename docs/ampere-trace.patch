@@ -1,0 +1,135 @@
+--- a/source/ampere/dk_device.cpp
++++ b/source/ampere/dk_device.cpp
+@@ -1,3 +1,5 @@
++// PS3NX2 diagnostic build: synchronous startup tracing
++extern "C" void ps3_trace(const char*, unsigned);
+ #include <stdarg.h>
+ #include <stdlib.h>
+ #include "dk_device.h"
+@@ -368,6 +370,7 @@
+ 
+ 	Result traceStep(const char* step, Result rc)
+ 	{
++		ps3_trace(step, rc);
+ #ifdef DEBUG
+ 		if (R_FAILED(rc))
+ 			fprintf(stderr, "drako3d: GPU setup failed at %s (rc=%08x)\n", step, rc);
+@@ -377,30 +380,30 @@
+ 
+ 	Result nvLibSetup()
+ 	{
+-		Result res = traceStep("nvInitialize", nvInitialize());
++		Result res = (ps3_trace("BEGIN nvInitialize", 0), traceStep("nvInitialize", nvInitialize()));
+ 		g_nv.nvInit = R_SUCCEEDED(res);
+ 
+ 		if (R_SUCCEEDED(res))
+-			res = traceStep("gsvOpenSync", gsvOpenSync(&g_nv.sync));
++			res = (ps3_trace("BEGIN gsvOpenSync", 0), traceStep("gsvOpenSync", gsvOpenSync(&g_nv.sync)));
+ 		g_nv.syncOpen = R_SUCCEEDED(res);
+ 		// Another producer in the process (the window's layer) may have registered already
+ 		if (R_SUCCEEDED(res))
+-			traceStep("gsvRegisterFrame", gsvRegisterFrame(2, nullptr));
++			(ps3_trace("BEGIN gsvRegisterFrame", 0), traceStep("gsvRegisterFrame", gsvRegisterFrame(2, nullptr)));
+ 
+ 		if (R_SUCCEEDED(res))
+-			res = traceStep("gsvOpenGpu", gsvOpenGpu(&g_nv.gpu));
++			res = (ps3_trace("BEGIN gsvOpenGpu", 0), traceStep("gsvOpenGpu", gsvOpenGpu(&g_nv.gpu)));
+ 		g_nv.gpuOpen = R_SUCCEEDED(res);
+ 
+ 		u32 lastSlot = 0;
+ 		if (R_SUCCEEDED(res))
+-			res = traceStep("gsvGpuGetSlotRange", gsvGpuGetSlotRange(&g_nv.gpu, &g_nv.workerSlot, &lastSlot));
++			res = (ps3_trace("BEGIN gsvGpuGetSlotRange", 0), traceStep("gsvGpuGetSlotRange", gsvGpuGetSlotRange(&g_nv.gpu, &g_nv.workerSlot, &lastSlot)));
+ 		if (R_SUCCEEDED(res) && lastSlot < g_nv.workerSlot)
+ 			res = MAKERESULT(Module_LibnxNvidia, LibnxNvidiaError_BadValue);
+ 		if (R_SUCCEEDED(res))
+-			res = traceStep("gsvGpuCreateSlotEvent", gsvGpuCreateSlotEvent(&g_nv.gpu, g_nv.workerSlot, &g_nv.workerEvent, false));
++			res = (ps3_trace("BEGIN gsvGpuCreateSlotEvent", 0), traceStep("gsvGpuCreateSlotEvent", gsvGpuCreateSlotEvent(&g_nv.gpu, g_nv.workerSlot, &g_nv.workerEvent, false)));
+ 		g_nv.workerEventOpen = R_SUCCEEDED(res);
+ 		if (R_SUCCEEDED(res))
+-			res = traceStep("gsvGpuOpenWorker", gsvGpuOpenWorker(&g_nv.gpu, g_nv.workerSlot, &g_nv.workerEvent));
++			res = (ps3_trace("BEGIN gsvGpuOpenWorker", 0), traceStep("gsvGpuOpenWorker", gsvGpuOpenWorker(&g_nv.gpu, g_nv.workerSlot, &g_nv.workerEvent)));
+ 
+ 		// Mapping requests complete on a slot of their own when the range has a second one
+ 		g_nv.mapSlot = g_nv.workerSlot;
+@@ -414,38 +417,38 @@
+ 		}
+ 
+ 		if (R_SUCCEEDED(res))
+-			res = traceStep("gsvGpuRegisterClient", gsvGpuRegisterClient(&g_nv.gpu, s_clientName, &g_nv.client));
++			res = (ps3_trace("BEGIN gsvGpuRegisterClient", 0), traceStep("gsvGpuRegisterClient", gsvGpuRegisterClient(&g_nv.gpu, s_clientName, &g_nv.client)));
+ 		g_nv.clientOpen = R_SUCCEEDED(res);
+ 		if (R_SUCCEEDED(res))
+-			res = traceStep("gsvGpuCreateVm", gsvGpuCreateVm(&g_nv.gpu, &g_nv.vmId));
++			res = (ps3_trace("BEGIN gsvGpuCreateVm", 0), traceStep("gsvGpuCreateVm", gsvGpuCreateVm(&g_nv.gpu, &g_nv.vmId)));
+ 
+ 		GsvGpuVaRange userRanges[4] = {};
+ 		u32 numUserRanges = 0;
+ 		if (R_SUCCEEDED(res))
+-			res = traceStep("gsvGpuGetVmUserRanges", gsvGpuGetVmUserRanges(&g_nv.gpu, g_nv.vmId, userRanges, &numUserRanges));
++			res = (ps3_trace("BEGIN gsvGpuGetVmUserRanges", 0), traceStep("gsvGpuGetVmUserRanges", gsvGpuGetVmUserRanges(&g_nv.gpu, g_nv.vmId, userRanges, &numUserRanges)));
+ 		if (R_SUCCEEDED(res) && !numUserRanges)
+ 			res = MAKERESULT(Module_LibnxNvidia, LibnxNvidiaError_InsufficientMemory);
+ 		GsvGpuVaRange gsvRange;
+ 		if (R_SUCCEEDED(res))
+-			res = traceStep("gsvGpuGetVmGsvRange", gsvGpuGetVmGsvRange(&g_nv.gpu, g_nv.vmId, &gsvRange));
++			res = (ps3_trace("BEGIN gsvGpuGetVmGsvRange", 0), traceStep("gsvGpuGetVmGsvRange", gsvGpuGetVmGsvRange(&g_nv.gpu, g_nv.vmId, &gsvRange)));
+ 		if (R_SUCCEEDED(res))
+-			res = traceStep("gsvRegisterVm", gsvRegisterVm(g_nv.vmId));
++			res = (ps3_trace("BEGIN gsvRegisterVm", 0), traceStep("gsvRegisterVm", gsvRegisterVm(g_nv.vmId)));
+ 
+ 		if (R_SUCCEEDED(res))
+-			res = traceStep("nvOpen(ctrl-gpu)", nvOpen(&g_nv.ctrlGpuFd, "/dev/nvhost-ctrl-gpu"));
++			res = (ps3_trace("BEGIN nvOpen(ctrl-gpu)", 0), traceStep("nvOpen(ctrl-gpu)", nvOpen(&g_nv.ctrlGpuFd, "/dev/nvhost-ctrl-gpu")));
+ 		if (R_SUCCEEDED(res))
+-			res = traceStep("queryCharacteristics", queryCharacteristics());
++			res = (ps3_trace("BEGIN queryCharacteristics", 0), traceStep("queryCharacteristics", queryCharacteristics()));
+ 		if (R_SUCCEEDED(res))
+-			res = traceStep("queryEngines", queryEngines());
++			res = (ps3_trace("BEGIN queryEngines", 0), traceStep("queryEngines", queryEngines()));
+ 		if (R_SUCCEEDED(res))
+ 			queryZcull();
+ 		if (R_SUCCEEDED(res))
+ 			queryTpcMask();
+ 
+ 		if (R_SUCCEEDED(res))
+-			res = traceStep("nvOpen(as-gpu)", nvOpen(&g_nv.asFd, "/dev/nvhost-as-gpu"));
++			res = (ps3_trace("BEGIN nvOpen(as-gpu)", 0), traceStep("nvOpen(as-gpu)", nvOpen(&g_nv.asFd, "/dev/nvhost-as-gpu")));
+ 		if (R_SUCCEEDED(res))
+-			res = traceStep("setupAddressSpace", setupAddressSpace(userRanges[0]));
++			res = (ps3_trace("BEGIN setupAddressSpace", 0), traceStep("setupAddressSpace", setupAddressSpace(userRanges[0])));
+ 		if (R_SUCCEEDED(res))
+ 			querySyncpointShim();
+ 
+@@ -705,7 +708,10 @@
+ 	DkResult res;
+ 
+ 	m_gpuInfo.bigPageSize = 0x10000; // Hardcoded, as per official software
+-	if (R_FAILED(nvLibInit()))
++	ps3_trace("BEGIN nvLibInit", 0);
++    Result initRc = nvLibInit();
++    ps3_trace("END nvLibInit", initRc);
++    if (R_FAILED(initRc))
+ 		return DkResult_Fail;
+ 	m_didLibInit = true;
+ 
+@@ -726,13 +732,17 @@
+ 	m_addrSpace.has_init = true;
+ 
+ 	// Create and initialize a code segment (32-bit) within the address space
+-	res = m_codeSeg.initialize();
++	ps3_trace("BEGIN codeSeg", 0);
++    res = m_codeSeg.initialize();
++    ps3_trace("END codeSeg", (unsigned)res);
+ 	if (res != DkResult_Success)
+ 		return res;
+ 
+ 	// Allocate memory for the semaphore queries
+-	res = m_semaphoreMem.initialize(DkMemBlockFlags_CpuUncached | DkMemBlockFlags_GpuUncached | DkMemBlockFlags_ZeroFillInit,
++	ps3_trace("BEGIN semaphoreMem", 0);
++    res = m_semaphoreMem.initialize(DkMemBlockFlags_CpuUncached | DkMemBlockFlags_GpuUncached | DkMemBlockFlags_ZeroFillInit,
+ 		nullptr, s_numQueues*sizeof(NvLongSemaphore));
++    ps3_trace("END semaphoreMem", (unsigned)res);
+ 	if (res != DkResult_Success)
+ 		return res;
+ 

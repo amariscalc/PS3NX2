@@ -6,6 +6,8 @@ endif
 TOPDIR ?= $(CURDIR)
 include $(DEVKITPRO)/libounce/switch2_rules
 TARGET := PS3NX2
+APP_VERSION := 0.1.8
+DEFINES += -DPS3NX2_VERSION=\"$(APP_VERSION)\"
 BUILD := build
 SOURCES := source
 DATA :=
@@ -15,7 +17,7 @@ WITH_DRAKO3D ?= 0
 WITH_UAM2 ?= 0
 UAM2_LOCAL_ARCHIVE := $(TOPDIR)/third_party/uam2/build-switch2/source/libuam2rt.a
 UAM2_ARCHIVE ?= $(if $(wildcard $(UAM2_LOCAL_ARCHIVE)),$(UAM2_LOCAL_ARCHIVE),$(DEVKITPRO)/portlibs/switch2/lib/libuam2rt.a)
-BUILD_CONFIG := rpcs3=$(WITH_RPCS3);drako3d=$(WITH_DRAKO3D);uam2=$(WITH_UAM2);archive=$(if $(filter 1,$(WITH_UAM2)),$(UAM2_ARCHIVE))
+BUILD_CONFIG := version=$(APP_VERSION);rpcs3=$(WITH_RPCS3);drako3d=$(WITH_DRAKO3D);uam2=$(WITH_UAM2);archive=$(if $(filter 1,$(WITH_UAM2)),$(UAM2_ARCHIVE))
 ifeq ($(WITH_RPCS3),1)
 INCLUDES += third_party/rpcs3 third_party/rpcs3/rpcs3
 DEFINES += -DPS3NX2_RPCS3
@@ -44,10 +46,8 @@ ifeq ($(WITH_UAM2),1)
 LIBS := $(UAM2_ARCHIVE) $(LIBS)
 UAM2_LINK_DEP := $(UAM2_ARCHIVE)
 endif
-NO_ICON := 1
 APP_TITLE := PS3NX2
 APP_AUTHOR := @amariscalc
-APP_VERSION := 0.1.5
 ifneq ($(BUILD),$(notdir $(CURDIR)))
 export OUTPUT := $(CURDIR)/$(TARGET)
 export TOPDIR := $(CURDIR)
@@ -70,8 +70,8 @@ export LD := $(if $(or $(strip $(CPPFILES)),$(filter 1,$(WITH_DRAKO3D) $(WITH_UA
 export OFILES := $(CPPFILES:.cpp=.o) $(CFILES:.c=.o) $(SFILES:.s=.o)
 export INCLUDE := $(foreach dir,$(INCLUDES),-I$(CURDIR)/$(dir)) $(foreach dir,$(LIBDIRS),-I$(dir)/include) -I$(CURDIR)/$(BUILD)
 export LIBPATHS := $(foreach dir,$(LIBDIRS),-L$(dir)/lib)
-export APP_TITLE APP_AUTHOR APP_VERSION NO_ICON
-export NROFLAGS += --nacp=$(CURDIR)/$(TARGET).nacp
+export APP_TITLE APP_AUTHOR APP_VERSION
+export NROFLAGS += --icon=$(TOPDIR)/assets/icon.jpg --nacp=$(CURDIR)/$(TARGET).nacp
 .PHONY: all clean $(BUILD) drako3d-static
 all: $(BUILD)
 drako3d-static:
@@ -96,7 +96,7 @@ clean:
 else
 .PHONY: all
 all: $(OUTPUT).nro
-$(OUTPUT).nro: $(OUTPUT).elf $(OUTPUT).nacp
+$(OUTPUT).nro: $(OUTPUT).elf $(OUTPUT).nacp $(TOPDIR)/assets/icon.jpg
 $(OUTPUT).elf: $(OFILES) $(DRAKO_LINK_DEP) $(UAM2_LINK_DEP)
 -include $(OFILES:.o=.d)
 endif

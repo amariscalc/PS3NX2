@@ -9,6 +9,60 @@
 #endif
 #ifdef PS3NX2_DRAKO3D
 #include "drako_transfer.h"
+#include <drako3d.h>
+#include <errno.h>
+#include <string.h>
+
+static int logging = 1;
+static int ready, sd_error;
+static char history[64][96];
+static unsigned used;
+static int probing;
+
+void ps3_trace(const char *step, unsigned rc) {
+    if (!probing) return;
+    if (used < 64) {
+        snprintf(history[used], sizeof history[0], "%.77s  0x%08X", step, rc);
+        ++used;
+    }
+    if (!logging) return;
+    FILE *f = fopen("sdmc:/PS3NX2-gpu.log", "a");
+    int err = 0;
+    if (!f) err = errno ? errno : EIO;
+    else {
+        if (fprintf(f, "%s 0x%08X\n", step, rc) < 0)
+            err = errno ? errno : EIO;
+        if (fclose(f) && !err) err = errno ? errno : EIO;
+    }
+    if (err) {
+        logging = 0;
+        sd_error = err;
+    }
+}
+
+static void report_gpu(void *data, const char *ctx, DkResult rc, const char *msg) {
+    (void)data;
+    char line[80];
+    snprintf(line, sizeof line, "%.28s: %.45s", ctx ? ctx : "GPU", msg ? msg : "");
+    ps3_trace(line, (unsigned)rc);
+}
+
+static void probe_gpu(void) {
+    DkDeviceMaker maker;
+    dkDeviceMakerDefaults(&maker);
+    maker.cbDebug = report_gpu;
+    probing = 1;
+    ps3_trace("BEGIN dkDeviceCreate", 0);
+    DkDevice dev = dkDeviceCreate(&maker);
+    if (dev) {
+        ps3_trace("BEGIN dkDeviceDestroy", 0);
+        dkDeviceDestroy(dev);
+        ready = 1;
+        ps3_trace("END dkDeviceDestroy", 0);
+    }
+    ps3_trace(ready ? "Device PASS" : "Device FAIL", ready ? 0 : 1);
+    probing = 0;
+}
 #endif
 #ifdef PS3NX2_UAM2
 #include "uam2_shader.h"
@@ -16,11 +70,25 @@
 
 int main(int argc, char **argv) {
     (void)argc; (void)argv;
+#ifdef PS3NX2_DRAKO3D
+    probing = 1;
+    ps3_trace("PS3NX2 " PS3NX2_VERSION " pre-console", 0);
+    probe_gpu();
+    probing = 1;
+    ps3_trace("BEGIN consoleInit", 0);
+    if (!consoleInit(NULL)) {
+        ps3_trace("consoleInit failed", 1);
+        return 1;
+    }
+    ps3_trace("END consoleInit", 0);
+    probing = 0;
+#else
     consoleInit(NULL);
+#endif
     padConfigureInput(1, HidNpadStyleSet_NpadStandard);
     PadState pad;
     padInitializeDefault(&pad);
-    printf("PS3NX2 0.1.5 - upstream PPU lookup\n");
+    printf("PS3NX2 " PS3NX2_VERSION " - diagnostics\n");
     printf("Author: @amariscalc\nArchitecture: AArch64 / libounce\n");
 #ifdef PS3NX2_RPCS3
     printf("PPU fields and dispatch lookup: RPCS3\nExecution: experimental interpreter\n");
@@ -28,7 +96,11 @@ int main(int argc, char **argv) {
     printf("PPU fields: local bootstrap (upstream disabled)\n");
 #endif
 #ifdef PS3NX2_DRAKO3D
-    printf("Graphics: Drako3D transfer path; Y: GPU copy test\n");
+    if (logging) printf("SD write OK: sdmc:/PS3NX2-gpu.log\n");
+    else printf("SD errno=%d (%s)\n", sd_error, strerror(sd_error));
+    for (unsigned i = used > 14 ? used - 14 : 0; i < used; ++i)
+        puts(history[i]);
+    puts(ready ? "Pre-console device PASS | Y: replay" : "Pre-console device FAIL | Y: replay");
 #else
     printf("Graphics: not enabled (WITH_DRAKO3D=1)\n");
 #endif
@@ -51,9 +123,9 @@ int main(int argc, char **argv) {
             printf("PPU test (expected result 42): %s\n", ppu_selftest() ? "PASS" : "FAIL");
         }
 #ifdef PS3NX2_DRAKO3D
-        if (down & HidNpadButton_Y)
-            printf("Drako3D GPU transfer/readback: %s\n",
-                   drako_transfer_selftest() ? "PASS" : "FAIL");
+        if (down & HidNpadButton_Y) {
+            for (unsigned i = 0; i < used; ++i) puts(history[i]);
+        }
 #endif
 #ifdef PS3NX2_UAM2
         if (down & HidNpadButton_L) {

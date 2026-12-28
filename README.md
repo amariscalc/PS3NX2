@@ -18,13 +18,14 @@ bash switch2.sh 2>&1 | tee build-ps3nx2.log
 
 Expected output: `PS3NX2.nro`. Run through your existing homebrew environment. Press **A** to check the RPCS3 encoder and run the synthetic PPU test; **X** tests the ELF loader followed by interpretation; **B** runs the runtime diagnostic; **+** exits. The diagnostic only uses ordinary application memory and reports lock-free atomics separately from functional success.
 
-To include the experimental Drako3D transfer path and statically build the upstream debug library for Switch 2, run:
+To include the experimental Drako3D device probe and statically build the upstream debug library for Switch 2, run:
 
 ```bash
+git -C third_party/drako3d apply ../../docs/ampere-trace.patch
 bash switch2.sh WITH_DRAKO3D=1 2>&1 | tee build-drako3d.log
 ```
 
-Press **Y** to copy and read back a fixed test buffer. It is not RSX rendering. To enable UAM2 as well, first build the pinned runtime library as described in [docs/UAM2.md](docs/UAM2.md), then run `bash switch2.sh WITH_DRAKO3D=1 WITH_UAM2=1`. Press **L** to compile the synthetic compute shader to DKSH. For troubleshooting, use `bash switch2.sh WITH_RPCS3=0` to compile the original standalone interpreter.
+Apply the patch once per fresh checkout. The probe creates and destroys a device before consoleInit. Press **Y** to replay the recorded events. GPU transfers are disabled in this diagnostic branch. See sdmc:/PS3NX2-gpu.log for the full trace. To enable UAM2 as well, first build the pinned runtime library as described in [docs/UAM2.md](docs/UAM2.md), then run `bash switch2.sh WITH_DRAKO3D=1 WITH_UAM2=1`. Press **L** to compile the synthetic compute shader to DKSH. For troubleshooting, use `bash switch2.sh WITH_RPCS3=0` to compile the original standalone interpreter.
 
 The portable components can be tested independently on a 64-bit little-endian POSIX host with C11 and C++23 compilers:
 
