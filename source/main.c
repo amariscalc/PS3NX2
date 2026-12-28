@@ -13,55 +13,63 @@
 #include <errno.h>
 #include <string.h>
 
-static int logging = 1;
-static int ready, sd_error;
-static char history[64][96];
-static unsigned used;
-static int probing;
+#define LOG_PATH "sdmc:/PS3NX2-gpu.log"
+#define REQUEST "sdmc:/PS3NX2-copy.once"
+#define STATUS "sdmc:/PS3NX2-copy.txt"
+static int log_error;
 
 void ps3_trace(const char *step, unsigned rc) {
-    if (!probing) return;
-    if (used < 64) {
-        snprintf(history[used], sizeof history[0], "%.77s  0x%08X", step, rc);
-        ++used;
-    }
-    if (!logging) return;
-    FILE *f = fopen("sdmc:/PS3NX2-gpu.log", "a");
-    int err = 0;
-    if (!f) err = errno ? errno : EIO;
-    else {
-        if (fprintf(f, "%s 0x%08X\n", step, rc) < 0)
-            err = errno ? errno : EIO;
-        if (fclose(f) && !err) err = errno ? errno : EIO;
-    }
-    if (err) {
-        logging = 0;
-        sd_error = err;
-    }
+    FILE *f = fopen(LOG_PATH, "a");
+    if (!f) { log_error = errno; return; }
+    if (fprintf(f, "%s 0x%08X\n", step, rc) < 0) log_error = EIO;
+    if (fclose(f)) log_error = EIO;
 }
 
-static void report_gpu(void *data, const char *ctx, DkResult rc, const char *msg) {
-    (void)data;
-    char line[80];
-    snprintf(line, sizeof line, "%.28s: %.45s", ctx ? ctx : "GPU", msg ? msg : "");
-    ps3_trace(line, (unsigned)rc);
+static int save_line(const char *path, const char *line) {
+    FILE *f = fopen(path, "w");
+    if (!f) return 0;
+    int ok = fprintf(f, "%s\n", line) >= 0;
+    return fclose(f) == 0 && ok;
 }
 
-static void probe_gpu(void) {
-    DkDeviceMaker maker;
-    dkDeviceMakerDefaults(&maker);
-    maker.cbDebug = report_gpu;
-    probing = 1;
-    ps3_trace("BEGIN dkDeviceCreate", 0);
-    DkDevice dev = dkDeviceCreate(&maker);
-    if (dev) {
-        ps3_trace("BEGIN dkDeviceDestroy", 0);
-        dkDeviceDestroy(dev);
-        ready = 1;
-        ps3_trace("END dkDeviceDestroy", 0);
+// Consume before starting GPU work so a crash cannot cause a startup loop.
+static int consume_request(void) {
+    FILE *f = fopen(REQUEST, "r");
+    if (!f) return 0;
+    char line[32];
+    int valid = fgets(line, sizeof line, f) && !strcmp(line, PS3NX2_VERSION "\n");
+    fclose(f);
+    if (!valid) return 0;
+    if (remove(REQUEST)) {
+        ps3_trace("Cannot clear GPU request", errno);
+        return 0;
     }
-    ps3_trace(ready ? "Device PASS" : "Device FAIL", ready ? 0 : 1);
-    probing = 0;
+    return 1;
+}
+
+static int run_copy(void) {
+    ps3_trace("BEGIN isolated 256-byte copy", 0);
+    if (!save_line(STATUS, PS3NX2_VERSION " incomplete") || log_error) {
+        ps3_trace("Copy cancelled: SD error", 1);
+        return 1;
+    }
+    int ok = drako_transfer_selftest();
+    ps3_trace(ok ? "Copy PASS" : "Copy FAIL", ok ? 0 : 1);
+    if (!save_line(STATUS, ok ? PS3NX2_VERSION " PASS" : PS3NX2_VERSION " FAIL"))
+        ps3_trace("Status write failed", 1);
+    ps3_trace("Leaving isolated test", 0);
+    return 0;
+}
+
+static void show_status(void) {
+    FILE *f = fopen(STATUS, "r");
+    char line[64];
+    if (f) {
+        if (fgets(line, sizeof line, f)) printf("Last GPU copy: %s", line);
+        fclose(f);
+    }
+    if (log_error) printf("Log error: %d\n", log_error);
+    puts("Y: schedule isolated GPU copy on next launch");
 }
 #endif
 #ifdef PS3NX2_UAM2
@@ -71,19 +79,13 @@ static void probe_gpu(void) {
 int main(int argc, char **argv) {
     (void)argc; (void)argv;
 #ifdef PS3NX2_DRAKO3D
-    probing = 1;
-    ps3_trace("PS3NX2 " PS3NX2_VERSION " pre-console", 0);
-    probe_gpu();
-    probing = 1;
+    ps3_trace("PS3NX2 " PS3NX2_VERSION " startup", 0);
+    if (consume_request()) return run_copy();
     ps3_trace("BEGIN consoleInit", 0);
-    if (!consoleInit(NULL)) {
-        ps3_trace("consoleInit failed", 1);
-        return 1;
-    }
+#endif
+    if (!consoleInit(NULL)) return 1;
+#ifdef PS3NX2_DRAKO3D
     ps3_trace("END consoleInit", 0);
-    probing = 0;
-#else
-    consoleInit(NULL);
 #endif
     padConfigureInput(1, HidNpadStyleSet_NpadStandard);
     PadState pad;
@@ -96,11 +98,9 @@ int main(int argc, char **argv) {
     printf("PPU fields: local bootstrap (upstream disabled)\n");
 #endif
 #ifdef PS3NX2_DRAKO3D
-    if (logging) printf("SD write OK: sdmc:/PS3NX2-gpu.log\n");
-    else printf("SD errno=%d (%s)\n", sd_error, strerror(sd_error));
-    for (unsigned i = used > 14 ? used - 14 : 0; i < used; ++i)
-        puts(history[i]);
-    puts(ready ? "Pre-console device PASS | Y: replay" : "Pre-console device FAIL | Y: replay");
+    ps3_trace("Menu ready", 0);
+    show_status();
+    int first_frame = 1;
 #else
     printf("Graphics: not enabled (WITH_DRAKO3D=1)\n");
 #endif
@@ -124,7 +124,9 @@ int main(int argc, char **argv) {
         }
 #ifdef PS3NX2_DRAKO3D
         if (down & HidNpadButton_Y) {
-            for (unsigned i = 0; i < used; ++i) puts(history[i]);
+            puts(save_line(REQUEST, PS3NX2_VERSION)
+                 ? "Scheduled. Press + and relaunch twice to see the result."
+                 : "Cannot save request on SD.");
         }
 #endif
 #ifdef PS3NX2_UAM2
@@ -141,7 +143,14 @@ int main(int argc, char **argv) {
             PlatformProbe probe = platform_probe_run();
             platform_probe_print(stdout, &probe);
         }
+#ifdef PS3NX2_DRAKO3D
+        if (first_frame) ps3_trace("BEGIN first consoleUpdate", 0);
+#endif
         consoleUpdate(NULL);
+#ifdef PS3NX2_DRAKO3D
+        if (first_frame) ps3_trace("END first consoleUpdate", 0);
+        first_frame = 0;
+#endif
     }
     consoleExit(NULL);
     return 0;

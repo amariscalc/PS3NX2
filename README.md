@@ -25,7 +25,7 @@ git -C third_party/drako3d apply ../../docs/ampere-trace.patch
 bash switch2.sh WITH_DRAKO3D=1 2>&1 | tee build-drako3d.log
 ```
 
-Apply the patch once per fresh checkout. The probe creates and destroys a device before consoleInit. Press **Y** to replay the recorded events. GPU transfers are disabled in this diagnostic branch. See sdmc:/PS3NX2-gpu.log for the full trace. To enable UAM2 as well, first build the pinned runtime library as described in [docs/UAM2.md](docs/UAM2.md), then run `bash switch2.sh WITH_DRAKO3D=1 WITH_UAM2=1`. Press **L** to compile the synthetic compute shader to DKSH. For troubleshooting, use `bash switch2.sh WITH_RPCS3=0` to compile the original standalone interpreter.
+Apply the patch once per fresh checkout. Press **Y** to schedule a single GPU copy and **+** to exit. Launch again for a silent 256-byte copy and readback without a text console. After it returns to hbmenu, reopen to see the result. The request is removed before the test starts. An incomplete result means the test did not record completion. See sdmc:/PS3NX2-gpu.log for details. To enable UAM2 as well, first build the pinned runtime library as described in [docs/UAM2.md](docs/UAM2.md), then run `bash switch2.sh WITH_DRAKO3D=1 WITH_UAM2=1`. Press **L** to compile the synthetic compute shader to DKSH. For troubleshooting, use `bash switch2.sh WITH_RPCS3=0` to compile the original standalone interpreter.
 
 The portable components can be tested independently on a 64-bit little-endian POSIX host with C11 and C++23 compilers:
 
