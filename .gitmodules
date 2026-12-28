@@ -1,3 +1,9 @@
 [submodule "third_party/rpcs3"]
 	path = third_party/rpcs3
 	url = https://github.com/RPCS3/rpcs3.git
+[submodule "third_party/drako3d"]
+	path = third_party/drako3d
+	url = https://github.com/ouncebrew/drako3d.git
+[submodule "third_party/uam2"]
+	path = third_party/uam2
+	url = https://github.com/ouncebrew/uam2.git
