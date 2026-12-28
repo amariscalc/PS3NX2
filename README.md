@@ -2,6 +2,12 @@
 
 Experimental native PlayStation 3 emulation research for Nintendo Switch 2, by **@amariscalc**.
 
+## GPU presentation experiment
+
+Run the build script inside the devkit container after applying the trace patch below. With the UAM2 CLI on PATH it compiles the original vertex and fragment shaders and embeds them in the executable. Otherwise the display test uses three scissored clears. Set USE_SHADERS=0 for that mode explicitly.
+
+Press **R**, then **+**, then relaunch. Check for a gradient triangle or three color bars for about six seconds. The GPU session skips consoleInit and returns to hbmenu. A successful submission alone cannot confirm a visible frame. The latest R or Y selection replaces the pending request.
+
 ## Current status
 
 A small native homebrew frontend and a portable, experimental PowerPC PPU instruction interpreter. The interpreter runs a fixed synthetic program and a tiny synthetic static ELF64, uses big-endian bounded guest memory, and stops on unsupported instructions or an instruction budget. A runtime diagnostic checks the host ABI, bounded heap allocation, 64-bit C atomics, monotonic clock and POSIX thread creation/join. The default native build compiles RPCS3's original PowerPC opcode bitfields and 131,072-entry lookup table directly into the experimental interpreter. Optional adapters implement a bounded Drako3D GPU buffer transfer/readback and a UAM2 runtime SPIR-V-to-DKSH compilation test. The complete RPCS3 emulation core, RSX renderer and PS3 firmware/game execution are not implemented.
@@ -22,10 +28,10 @@ To include the experimental Drako3D device probe and statically build the upstre
 
 ```bash
 git -C third_party/drako3d apply ../../docs/ampere-trace.patch
-bash switch2.sh WITH_DRAKO3D=1 2>&1 | tee build-drako3d.log
+bash build-gpu.sh
 ```
 
-Apply the patch once per fresh checkout. Press **Y** to schedule a single GPU copy and **+** to exit. Launch again for a silent 256-byte copy and readback without a text console. After it returns to hbmenu, reopen to see the result. The request is removed before the test starts. An incomplete result means the test did not record completion. See sdmc:/PS3NX2-gpu.log for details. To enable UAM2 as well, first build the pinned runtime library as described in [docs/UAM2.md](docs/UAM2.md), then run `bash switch2.sh WITH_DRAKO3D=1 WITH_UAM2=1`. Press **L** to compile the synthetic compute shader to DKSH. For troubleshooting, use `bash switch2.sh WITH_RPCS3=0` to compile the original standalone interpreter.
+Apply the patch once per fresh checkout. Press **Y** to schedule a single GPU copy and **+** to exit. Launch again for a silent 64 KiB copy and readback without a text console. After it returns to hbmenu, reopen to see the result. The request is removed before the test starts. An incomplete result means the test did not record completion. See sdmc:/PS3NX2-gpu.log for details. To enable UAM2 as well, first build the pinned runtime library as described in [docs/UAM2.md](docs/UAM2.md), then run `bash switch2.sh WITH_DRAKO3D=1 WITH_UAM2=1`. Press **L** to compile the synthetic compute shader to DKSH. For troubleshooting, use `bash switch2.sh WITH_RPCS3=0` to compile the original standalone interpreter.
 
 The portable components can be tested independently on a 64-bit little-endian POSIX host with C11 and C++23 compilers:
 

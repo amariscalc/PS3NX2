@@ -6,7 +6,7 @@ endif
 TOPDIR ?= $(CURDIR)
 include $(DEVKITPRO)/libounce/switch2_rules
 TARGET := PS3NX2
-APP_VERSION := 0.1.9
+APP_VERSION := 0.2.0
 DEFINES += -DPS3NX2_VERSION=\"$(APP_VERSION)\"
 BUILD := build
 SOURCES := source
@@ -24,6 +24,9 @@ DEFINES += -DPS3NX2_RPCS3
 endif
 ifeq ($(WITH_DRAKO3D),1)
 DEFINES += -DPS3NX2_DRAKO3D
+ifneq ($(wildcard $(TOPDIR)/build/triangle_data.h),)
+DEFINES += -DPS3NX2_SHADERS
+endif
 endif
 ifeq ($(WITH_UAM2),1)
 INCLUDES += third_party/uam2/include

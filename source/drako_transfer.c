@@ -12,9 +12,10 @@ static void report(void *data, const char *context, DkResult result, const char 
 }
 
 int drako_transfer_words(const uint32_t *input, uint32_t *output, size_t count) {
-    if (!input || !output || !count || count > DK_MEMBLOCK_ALIGNMENT / sizeof(*input))
+    if (!input || !output || !count || count > 16384)
         return 0;
     const uint32_t bytes = (uint32_t)(count * sizeof(*input));
+    const uint32_t capacity = (bytes + DK_MEMBLOCK_ALIGNMENT - 1) & ~(DK_MEMBLOCK_ALIGNMENT - 1);
     int ok = 0;
     DkDevice device = NULL;
     DkQueue queue = NULL;
@@ -35,7 +36,7 @@ int drako_transfer_words(const uint32_t *input, uint32_t *output, size_t count) 
     if (!queue || dkQueueIsInErrorState(queue)) goto done;
 
     DkMemBlockMaker mm;
-    dkMemBlockMakerDefaults(&mm, device, DK_MEMBLOCK_ALIGNMENT);
+    dkMemBlockMakerDefaults(&mm, device, capacity);
     mm.flags = DkMemBlockFlags_CpuUncached | DkMemBlockFlags_GpuUncached;
     ps3_trace("BEGIN buffers", 0);
     src = dkMemBlockCreate(&mm);
@@ -86,9 +87,9 @@ done:
 }
 
 int drako_transfer_selftest(void) {
-    uint32_t input[64], output[64] = {0};
-    for (size_t i = 0; i < 64; ++i)
+    static uint32_t input[16384], output[16384];
+    for (size_t i = 0; i < 16384; ++i)
         input[i] = 0x13572468u ^ (uint32_t)(i * 3);
-    return drako_transfer_words(input, output, 64) &&
+    return drako_transfer_words(input, output, 16384) &&
            memcmp(input, output, sizeof(input)) == 0;
 }

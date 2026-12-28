@@ -37,18 +37,20 @@ static int consume_request(void) {
     FILE *f = fopen(REQUEST, "r");
     if (!f) return 0;
     char line[32];
-    int valid = fgets(line, sizeof line, f) && !strcmp(line, PS3NX2_VERSION "\n");
+    if (!fgets(line, sizeof line, f)) { fclose(f); return 0; }
+    int valid = !strcmp(line, PS3NX2_VERSION "\n");
+    if (!valid && !strcmp(line, PS3NX2_VERSION " display\n")) valid = 2;
     fclose(f);
     if (!valid) return 0;
     if (remove(REQUEST)) {
         ps3_trace("Cannot clear GPU request", errno);
         return 0;
     }
-    return 1;
+    return valid;
 }
 
 static int run_copy(void) {
-    ps3_trace("BEGIN isolated 256-byte copy", 0);
+    ps3_trace("BEGIN isolated 64 KiB copy", 0);
     if (!save_line(STATUS, PS3NX2_VERSION " incomplete") || log_error) {
         ps3_trace("Copy cancelled: SD error", 1);
         return 1;
@@ -69,7 +71,12 @@ static void show_status(void) {
         fclose(f);
     }
     if (log_error) printf("Log error: %d\n", log_error);
-    puts("Y: schedule isolated GPU copy on next launch");
+    puts("Y: schedule 64 KiB GPU copy on next launch");
+#ifdef PS3NX2_SHADERS
+    puts("R: schedule UAM2 triangle (6 seconds)");
+#else
+    puts("R: schedule color bars (6 seconds)");
+#endif
 }
 #endif
 #ifdef PS3NX2_UAM2
@@ -80,7 +87,14 @@ int main(int argc, char **argv) {
     (void)argc; (void)argv;
 #ifdef PS3NX2_DRAKO3D
     ps3_trace("PS3NX2 " PS3NX2_VERSION " startup", 0);
-    if (consume_request()) return run_copy();
+    int request = consume_request();
+    if (request == 1) return run_copy();
+    if (request == 2) {
+        if (log_error) return 1;
+        int sent = ps3_present();
+        ps3_trace(sent ? "Display submitted" : "Display failed", sent ? 0 : 1);
+        return 0;
+    }
     ps3_trace("BEGIN consoleInit", 0);
 #endif
     if (!consoleInit(NULL)) return 1;
@@ -123,7 +137,11 @@ int main(int argc, char **argv) {
             printf("PPU test (expected result 42): %s\n", ppu_selftest() ? "PASS" : "FAIL");
         }
 #ifdef PS3NX2_DRAKO3D
-        if (down & HidNpadButton_Y) {
+        if (down & HidNpadButton_R) {
+            puts(save_line(REQUEST, PS3NX2_VERSION " display")
+                 ? "Display scheduled. Press + and relaunch."
+                 : "Cannot save request on SD.");
+        } else if (down & HidNpadButton_Y) {
             puts(save_line(REQUEST, PS3NX2_VERSION)
                  ? "Scheduled. Press + and relaunch twice to see the result."
                  : "Cannot save request on SD.");
