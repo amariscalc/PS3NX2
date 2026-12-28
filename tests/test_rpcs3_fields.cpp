@@ -5,6 +5,26 @@
 
 int main() {
     assert(rpcs3_ppu_encoding_selftest());
+    assert(rpcs3_ppu_classify(0x38600028u) == RPCS3_PPU_ADDI);
+    assert(rpcs3_ppu_classify(0x3c600028u) == RPCS3_PPU_ADDIS);
+    assert(rpcs3_ppu_classify(0x48000004u) == RPCS3_PPU_B);
+    assert(rpcs3_ppu_classify(0x48000007u) == RPCS3_PPU_B);
+    assert(rpcs3_ppu_classify(0x4e800020u) == RPCS3_PPU_BCLR);
+    assert(rpcs3_ppu_classify(0x60630002u) == RPCS3_PPU_ORI);
+    assert(rpcs3_ppu_classify(0x7c642a14u) == RPCS3_PPU_ADD);
+    assert(rpcs3_ppu_classify(0x7c642a15u) == RPCS3_PPU_NOT_IMPLEMENTED);
+    assert(rpcs3_ppu_classify(0x80800080u) == RPCS3_PPU_LWZ);
+    assert(rpcs3_ppu_classify(0x90600080u) == RPCS3_PPU_STW);
+    assert(rpcs3_ppu_classify(0x44000002u) == RPCS3_PPU_NOT_IMPLEMENTED);
+    assert(rpcs3_ppu_classify(0u) == RPCS3_PPU_UNKNOWN);
+    // Exercise every upstream lookup key. No unsupported instruction is executed.
+    for (uint32_t key = 0; key < 0x20000; ++key) {
+        const auto word = (key >> 6) | ((key & 63) << 26);
+        auto kind = rpcs3_ppu_classify(word);
+        assert(kind == RPCS3_PPU_UNKNOWN || kind == RPCS3_PPU_NOT_IMPLEMENTED ||
+               static_cast<uint32_t>(kind) == (word >> 26));
+    }
+    puts("PASS: actual RPCS3 131072-entry instruction lookup");
     uint32_t word = 0x12345678;
     // Deterministic field parity, including signed immediates and branches.
     for (unsigned i = 0; i < 65536; ++i) {

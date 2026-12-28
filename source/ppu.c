@@ -43,7 +43,8 @@ PpuStatus ppu_step(Ppu *cpu) {
     if (status != PPU_OK) return status;
 #ifdef PS3NX2_RPCS3
     const Rpcs3PpuFields fields = rpcs3_ppu_decode_fields(insn);
-    const unsigned op = fields.main_op, rt = fields.rt, ra = fields.ra;
+    const unsigned op = (unsigned)rpcs3_ppu_classify(insn);
+    const unsigned rt = fields.rt, ra = fields.ra;
     const unsigned rb = fields.rb, uimm = fields.unsigned_imm;
     const int32_t imm = fields.signed_imm, disp = fields.branch_disp;
     const unsigned aa = fields.branch_absolute, lk = fields.branch_link;

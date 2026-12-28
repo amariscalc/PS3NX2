@@ -10,6 +10,9 @@
 #ifdef PS3NX2_DRAKO3D
 #include "drako_transfer.h"
 #endif
+#ifdef PS3NX2_UAM2
+#include "uam2_shader.h"
+#endif
 
 int main(int argc, char **argv) {
     (void)argc; (void)argv;
@@ -17,10 +20,10 @@ int main(int argc, char **argv) {
     padConfigureInput(1, HidNpadStyleSet_NpadStandard);
     PadState pad;
     padInitializeDefault(&pad);
-    printf("PS3NX2 0.1.4 - upstream integration\n");
+    printf("PS3NX2 0.1.5 - upstream PPU lookup\n");
     printf("Author: @amariscalc\nArchitecture: AArch64 / libounce\n");
 #ifdef PS3NX2_RPCS3
-    printf("PPU fields: RPCS3 / execution: experimental interpreter\n");
+    printf("PPU fields and dispatch lookup: RPCS3\nExecution: experimental interpreter\n");
 #else
     printf("PPU fields: local bootstrap (upstream disabled)\n");
 #endif
@@ -28,6 +31,11 @@ int main(int argc, char **argv) {
     printf("Graphics: Drako3D transfer path; Y: GPU copy test\n");
 #else
     printf("Graphics: not enabled (WITH_DRAKO3D=1)\n");
+#endif
+#ifdef PS3NX2_UAM2
+    printf("Shaders: UAM2 runtime; L: compile synthetic compute shader\n");
+#else
+    printf("Shaders: not enabled (WITH_UAM2=1)\n");
 #endif
     printf("No PS3 game execution or RSX renderer yet.\n\n");
     printf("A: execute synthetic PowerPC program\nX: load and interpret synthetic ELF\nB: test host runtime capabilities\n+ : return to hbmenu\n\n");
@@ -46,6 +54,14 @@ int main(int argc, char **argv) {
         if (down & HidNpadButton_Y)
             printf("Drako3D GPU transfer/readback: %s\n",
                    drako_transfer_selftest() ? "PASS" : "FAIL");
+#endif
+#ifdef PS3NX2_UAM2
+        if (down & HidNpadButton_L) {
+            size_t bytes = 0;
+            int ok = ps3nx2_uam2_compute_test(&bytes);
+            printf("UAM2 compute shader to DKSH: %s (%zu bytes)\n",
+                   ok ? "PASS" : "FAIL", bytes);
+        }
 #endif
         if (down & HidNpadButton_X)
             printf("ELF loader + PPU (expected 42): %s\n", elf64_selftest() ? "PASS" : "FAIL");

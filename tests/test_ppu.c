@@ -42,6 +42,15 @@ int main(void) {
     assert(ppu_write32(&c, 8, 0x4e800020) == PPU_OK);
     assert(ppu_step(&c) == PPU_OK && c.lr == 4 && c.pc == 8);
     assert(ppu_step(&c) == PPU_OK && c.pc == 4);
+    // A recognized but unsupported instruction must not change architectural state.
+    ppu_init(&c, mem, sizeof(mem), 0);
+    c.gpr[3] = 123;
+    assert(ppu_write32(&c, 0, 0x7c642a15u) == PPU_OK); // add. r3,r4,r5
+    assert(ppu_step(&c) == PPU_UNSUPPORTED);
+    assert(c.pc == 0 && c.steps == 0 && c.gpr[3] == 123);
+    assert(ppu_write32(&c, 0, 0x44000002u) == PPU_OK); // sc
+    assert(ppu_step(&c) == PPU_UNSUPPORTED);
+    assert(c.pc == 0 && c.steps == 0);
     puts("PASS: ELF loader, PPU synthetic program, endian, arithmetic, branch, bounds, and budget");
     return 0;
 }

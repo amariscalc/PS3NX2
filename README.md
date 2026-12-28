@@ -4,7 +4,7 @@ Experimental native PlayStation 3 emulation research for Nintendo Switch 2, by *
 
 ## Current status
 
-A small native homebrew frontend and a portable, experimental PowerPC PPU instruction interpreter. The interpreter runs a fixed synthetic program and a tiny synthetic static ELF64, uses big-endian bounded guest memory, and stops on unsupported instructions or an instruction budget. A runtime diagnostic checks the host ABI, bounded heap allocation, 64-bit C atomics, monotonic clock and POSIX thread creation/join. The default native build compiles RPCS3's upstream PowerPC opcode bitfield helpers directly into the experimental interpreter. An opt-in Drako3D adapter implements a bounded synchronous GPU buffer transfer and readback. The complete RPCS3 emulation core, RSX renderer and PS3 firmware/game execution are not implemented.
+A small native homebrew frontend and a portable, experimental PowerPC PPU instruction interpreter. The interpreter runs a fixed synthetic program and a tiny synthetic static ELF64, uses big-endian bounded guest memory, and stops on unsupported instructions or an instruction budget. A runtime diagnostic checks the host ABI, bounded heap allocation, 64-bit C atomics, monotonic clock and POSIX thread creation/join. The default native build compiles RPCS3's original PowerPC opcode bitfields and 131,072-entry lookup table directly into the experimental interpreter. Optional adapters implement a bounded Drako3D GPU buffer transfer/readback and a UAM2 runtime SPIR-V-to-DKSH compilation test. The complete RPCS3 emulation core, RSX renderer and PS3 firmware/game execution are not implemented.
 
 ## Building
 
@@ -24,7 +24,7 @@ To include the experimental Drako3D transfer path and statically build the upstr
 bash switch2.sh WITH_DRAKO3D=1 2>&1 | tee build-drako3d.log
 ```
 
-Press **Y** to copy and read back a fixed test buffer. It is not RSX rendering. For troubleshooting, use `bash switch2.sh WITH_RPCS3=0` to compile the original standalone interpreter.
+Press **Y** to copy and read back a fixed test buffer. It is not RSX rendering. To enable UAM2 as well, first build the pinned runtime library as described in [docs/UAM2.md](docs/UAM2.md), then run `bash switch2.sh WITH_DRAKO3D=1 WITH_UAM2=1`. Press **L** to compile the synthetic compute shader to DKSH. For troubleshooting, use `bash switch2.sh WITH_RPCS3=0` to compile the original standalone interpreter.
 
 The portable components can be tested independently on a 64-bit little-endian POSIX host with C11 and C++23 compilers:
 
@@ -36,14 +36,16 @@ WITH_RPCS3=1 bash test-host.sh
 
 - `source/main.c` — Switch 2 presentation and input
 - `source/ppu.c`, `include/ppu.h` — tiny portable interpreter and guest-memory access
-- `source/rpcs3_ppu.cpp`, `include/rpcs3_ppu.h` — upstream RPCS3 opcode-field bridge with C ABI
+- `source/rpcs3_ppu.cpp`, `include/rpcs3_ppu.h` — upstream RPCS3 opcode-field and instruction lookup bridge with C ABI
 - `source/drako_transfer.c`, `include/drako_transfer.h` — experimental synchronous GPU transfer adapter
-- `third_party/` — pinned RPCS3, Drako3D and UAM2 sources (UAM2 is not linked yet)
+- `source/rpcs3_platform.cpp`, `source/rpcs3_platform_tid.c` — minimal range-error and thread-ID dependencies of the upstream lookup table
+- `source/uam2_shader.c`, `source/dksh_validate.c` — optional runtime shader compiler test and container-layout checks
+- `third_party/` — pinned RPCS3, Drako3D and UAM2 sources
 - `source/elf64.c`, `include/elf64.h` — bounded static PPC64 ELF importer for synthetic direct-entry programs
 - `source/platform_probe.c`, `include/platform_probe.h` — portable runtime capability checks
 - `tests/test_ppu.c`, `tests/test_platform.c` — host regression tests
 - `docs/PORTING.md` — engineering checkpoints for upstream integration
 
-The first target is correctness of deterministic CPU tests; SPUs, PS3 system calls, GPU emulation, shader translation and FSR are not implemented. Host compilation does not validate the native GPU or NRO build. No firmware, game data, keys, or telemetry are included.
+The first target is correctness of deterministic CPU tests; SPUs, PS3 system calls, GPU emulation, shader translation and FSR are not implemented. Host compilation does not validate the native GPU, runtime shader compiler or NRO build. No firmware, game data, keys, or telemetry are included.
 
 References: [RPCS3](https://github.com/RPCS3/rpcs3), [PS5SX3](https://github.com/Swordpdf/PS5SX3), [libounce](https://github.com/ouncebrew/libounce). Credits to their contributors. Original PS3NX2 source remains MIT-licensed. Preserve the upstream copyright and license notices; builds incorporating RPCS3 code must comply with its GPL-2.0 license, including applicable corresponding-source requirements for distribution. Drako3D and UAM2 retain their upstream licenses.

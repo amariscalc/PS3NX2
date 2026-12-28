@@ -12,13 +12,20 @@ DATA :=
 INCLUDES := include
 WITH_RPCS3 ?= 1
 WITH_DRAKO3D ?= 0
-BUILD_CONFIG := rpcs3=$(WITH_RPCS3);drako3d=$(WITH_DRAKO3D)
+WITH_UAM2 ?= 0
+UAM2_LOCAL_ARCHIVE := $(TOPDIR)/third_party/uam2/build-switch2/source/libuam2rt.a
+UAM2_ARCHIVE ?= $(if $(wildcard $(UAM2_LOCAL_ARCHIVE)),$(UAM2_LOCAL_ARCHIVE),$(DEVKITPRO)/portlibs/switch2/lib/libuam2rt.a)
+BUILD_CONFIG := rpcs3=$(WITH_RPCS3);drako3d=$(WITH_DRAKO3D);uam2=$(WITH_UAM2);archive=$(if $(filter 1,$(WITH_UAM2)),$(UAM2_ARCHIVE))
 ifeq ($(WITH_RPCS3),1)
 INCLUDES += third_party/rpcs3 third_party/rpcs3/rpcs3
 DEFINES += -DPS3NX2_RPCS3
 endif
 ifeq ($(WITH_DRAKO3D),1)
 DEFINES += -DPS3NX2_DRAKO3D
+endif
+ifeq ($(WITH_UAM2),1)
+INCLUDES += third_party/uam2/include
+DEFINES += -DPS3NX2_UAM2
 endif
 ARCH := $(SWITCH2_CPU) -mtp=soft -fPIE
 CFLAGS := -std=c11 -O2 -g -Wall -Wextra -ffunction-sections $(ARCH) $(DEFINES) $(INCLUDE) -D__SWITCH__
@@ -31,11 +38,16 @@ ifeq ($(WITH_DRAKO3D),1)
 LIBDIRS := $(TOPDIR)/third_party/drako3d $(LIBDIRS)
 LIBS := -ldrako3dd -lnx
 DRAKO_DEP := drako3d-static
+DRAKO_LINK_DEP := $(TOPDIR)/third_party/drako3d/lib/libdrako3dd.a
+endif
+ifeq ($(WITH_UAM2),1)
+LIBS := $(UAM2_ARCHIVE) $(LIBS)
+UAM2_LINK_DEP := $(UAM2_ARCHIVE)
 endif
 NO_ICON := 1
 APP_TITLE := PS3NX2
 APP_AUTHOR := @amariscalc
-APP_VERSION := 0.1.4
+APP_VERSION := 0.1.5
 ifneq ($(BUILD),$(notdir $(CURDIR)))
 export OUTPUT := $(CURDIR)/$(TARGET)
 export TOPDIR := $(CURDIR)
@@ -45,12 +57,16 @@ CFILES := $(foreach dir,$(SOURCES),$(notdir $(wildcard $(dir)/*.c)))
 CPPFILES := $(foreach dir,$(SOURCES),$(notdir $(wildcard $(dir)/*.cpp)))
 SFILES := $(foreach dir,$(SOURCES),$(notdir $(wildcard $(dir)/*.s)))
 ifneq ($(WITH_RPCS3),1)
-CPPFILES := $(filter-out rpcs3_ppu.cpp,$(CPPFILES))
+CPPFILES := $(filter-out rpcs3_ppu.cpp rpcs3_platform.cpp,$(CPPFILES))
+CFILES := $(filter-out rpcs3_platform_tid.c,$(CFILES))
 endif
 ifneq ($(WITH_DRAKO3D),1)
 CFILES := $(filter-out drako_transfer.c,$(CFILES))
 endif
-export LD := $(if $(or $(strip $(CPPFILES)),$(filter 1,$(WITH_DRAKO3D))),$(CXX),$(CC))
+ifneq ($(WITH_UAM2),1)
+CFILES := $(filter-out uam2_shader.c dksh_validate.c,$(CFILES))
+endif
+export LD := $(if $(or $(strip $(CPPFILES)),$(filter 1,$(WITH_DRAKO3D) $(WITH_UAM2))),$(CXX),$(CC))
 export OFILES := $(CPPFILES:.cpp=.o) $(CFILES:.c=.o) $(SFILES:.s=.o)
 export INCLUDE := $(foreach dir,$(INCLUDES),-I$(CURDIR)/$(dir)) $(foreach dir,$(LIBDIRS),-I$(dir)/include) -I$(CURDIR)/$(BUILD)
 export LIBPATHS := $(foreach dir,$(LIBDIRS),-L$(dir)/lib)
@@ -65,6 +81,10 @@ $(BUILD): $(DRAKO_DEP)
 ifeq ($(WITH_RPCS3),1)
 	@test -f third_party/rpcs3/rpcs3/Emu/Cell/PPUOpcodes.h || { echo "Initialize RPCS3 submodule first"; exit 1; }
 endif
+ifeq ($(WITH_UAM2),1)
+	@test -f third_party/uam2/include/uam2rt.h || { echo "Initialize UAM2 submodule first"; exit 1; }
+	@test -f "$(UAM2_ARCHIVE)" || { echo "Build libuam2rt first (see docs/UAM2.md): $(UAM2_ARCHIVE)"; exit 1; }
+endif
 	@mkdir -p $@
 	@if ! test -f $@/.ps3nx2-config || [ "$$(cat $@/.ps3nx2-config)" != "$(BUILD_CONFIG)" ]; then \
 		rm -f $@/*.o $@/*.d $(TARGET).nro $(TARGET).elf $(TARGET).nacp; \
@@ -77,6 +97,6 @@ else
 .PHONY: all
 all: $(OUTPUT).nro
 $(OUTPUT).nro: $(OUTPUT).elf $(OUTPUT).nacp
-$(OUTPUT).elf: $(OFILES)
+$(OUTPUT).elf: $(OFILES) $(DRAKO_LINK_DEP) $(UAM2_LINK_DEP)
 -include $(OFILES:.o=.d)
 endif
