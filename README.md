@@ -4,7 +4,7 @@ Experimental native PlayStation 3 emulation research for Nintendo Switch 2, by *
 
 ## GPU presentation experiment
 
-Run the build script inside the devkit container after applying the trace patch below. With the UAM2 CLI on PATH it compiles the original vertex and fragment shaders and embeds them in the executable. Otherwise the display test uses three scissored clears. Set USE_SHADERS=0 for that mode explicitly.
+Run the build script inside the devkit container after applying the trace patch below. With the UAM2 CLI on PATH it compiles the original vertex and fragment shaders and embeds them in the executable. The script requires uam2 by default. Set USE_SHADERS=0 explicitly for color bars. Build the compiler image using `docker build -t ounce-devkit-ps3nx2:uam2 docker` from the repository root. This keeps the original :latest image and the Switch 1 uam command. The first build downloads the pinned UAM2 source and its Mesa dependency.
 
 Press **R**, then **+**, then relaunch. Check for a gradient triangle or three color bars for about six seconds. The GPU session skips consoleInit and returns to hbmenu. A successful submission alone cannot confirm a visible frame. The latest R or Y selection replaces the pending request.
 

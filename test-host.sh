@@ -54,3 +54,4 @@ if [[ -f third_party/uam2/include/uam2rt.h ]]; then
 else
     echo "SKIP: UAM2 source not initialized"
 fi
+python3 -B tests/test_pack.py

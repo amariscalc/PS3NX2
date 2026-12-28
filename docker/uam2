@@ -1,0 +1,3 @@
+#!/bin/sh
+export LD_LIBRARY_PATH="/opt/ps3nx2-uam2/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+exec /opt/ps3nx2-uam2/uam2 "$@"
