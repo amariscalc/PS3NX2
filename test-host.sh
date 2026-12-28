@@ -7,3 +7,34 @@ trap 'rm -rf "$tmp"' EXIT
 "$tmp/test_ppu"
 "${CC:-cc}" -std=c11 -Wall -Wextra -Werror -pedantic -O2 -pthread -Iinclude source/platform_probe.c tests/test_platform.c -o "$tmp/test_platform"
 "$tmp/test_platform"
+
+# The upstream-backed mode is required when WITH_RPCS3=1.
+upstream=third_party/rpcs3
+if [[ -f "$upstream/rpcs3/Emu/Cell/PPUOpcodes.h" ]]; then
+    "${CXX:-c++}" -std=gnu++23 -Wall -Wextra -Werror -O2 -fno-rtti -fno-exceptions \
+        -Iinclude -isystem "$upstream" -isystem "$upstream/rpcs3" \
+        -c source/rpcs3_ppu.cpp -o "$tmp/rpcs3_ppu.o"
+    "${CXX:-c++}" -std=gnu++23 -Wall -Wextra -Werror -O2 -Iinclude \
+        tests/test_rpcs3_fields.cpp "$tmp/rpcs3_ppu.o" -o "$tmp/test_rpcs3_fields"
+    "$tmp/test_rpcs3_fields"
+    for src in source/ppu.c source/elf64.c tests/test_ppu.c; do
+        "${CC:-cc}" -std=c11 -Wall -Wextra -Werror -pedantic -O2 -DPS3NX2_RPCS3 \
+            -Iinclude -c "$src" -o "$tmp/$(basename "$src" .c).o"
+    done
+    "${CXX:-c++}" "$tmp/ppu.o" "$tmp/elf64.o" "$tmp/test_ppu.o" \
+        "$tmp/rpcs3_ppu.o" -o "$tmp/test_rpcs3_ppu"
+    "$tmp/test_rpcs3_ppu"
+    echo "PASS: PPU and ELF regression suite with RPCS3 bitfields"
+elif [[ "${WITH_RPCS3:-0}" == 1 ]]; then
+    echo "Missing RPCS3 submodule; run git submodule update --init third_party/rpcs3" >&2
+    exit 1
+else
+    echo "SKIP: RPCS3 source not initialized"
+fi
+if [[ -f third_party/drako3d/include/drako3d.h ]]; then
+    "${CC:-cc}" -std=c11 -Wall -Wextra -Werror -O2 -Iinclude \
+        -Ithird_party/drako3d/include -c source/drako_transfer.c -o "$tmp/drako_transfer.o"
+    echo "PASS: Drako3D adapter compiles against pinned API (GPU execution NOT tested)"
+else
+    echo "SKIP: Drako3D source not initialized"
+fi

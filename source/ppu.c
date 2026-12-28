@@ -1,12 +1,17 @@
 // SPDX-License-Identifier: MIT
 #include "ppu.h"
 #include <string.h>
+#ifdef PS3NX2_RPCS3
+#include "rpcs3_ppu.h"
+#else
 
 static int32_t sign_extend(uint32_t value, unsigned bits) {
     // All callers supply 16 or 26 bits, so signed subtraction is representable.
     const uint32_t sign = UINT32_C(1) << (bits - 1);
     return (int32_t)(value & (sign - 1)) - (int32_t)(value & sign);
 }
+
+#endif
 
 void ppu_init(Ppu *cpu, uint8_t *memory, size_t size, uint32_t entry) {
     memset(cpu, 0, sizeof(*cpu));
@@ -36,10 +41,20 @@ PpuStatus ppu_step(Ppu *cpu) {
     uint32_t insn;
     PpuStatus status = ppu_read32(cpu, cpu->pc, &insn);
     if (status != PPU_OK) return status;
+#ifdef PS3NX2_RPCS3
+    const Rpcs3PpuFields fields = rpcs3_ppu_decode_fields(insn);
+    const unsigned op = fields.main_op, rt = fields.rt, ra = fields.ra;
+    const unsigned rb = fields.rb, uimm = fields.unsigned_imm;
+    const int32_t imm = fields.signed_imm, disp = fields.branch_disp;
+    const unsigned aa = fields.branch_absolute, lk = fields.branch_link;
+#else
     const unsigned op = insn >> 26, rt = (insn >> 21) & 31,
-                   ra = (insn >> 16) & 31;
+                   ra = (insn >> 16) & 31, rb = (insn >> 11) & 31;
+    const unsigned uimm = insn & 0xffff, aa = (insn >> 1) & 1, lk = insn & 1;
+    const int32_t imm = sign_extend(uimm, 16);
+    const int32_t disp = sign_extend(insn & 0x03fffffc, 26);
+#endif
     const uint64_t base = ra ? cpu->gpr[ra] : 0;
-    const int32_t imm = sign_extend(insn & 0xffff, 16);
     uint32_t next = cpu->pc + 4;
     switch (op) {
     case 14: // addi / li
@@ -49,7 +64,7 @@ PpuStatus ppu_step(Ppu *cpu) {
         cpu->gpr[rt] = base + (uint64_t)((int64_t)imm * 65536);
         break;
     case 24: // ori (RS=rt, RA=destination)
-        cpu->gpr[ra] = cpu->gpr[rt] | (insn & 0xffff);
+        cpu->gpr[ra] = cpu->gpr[rt] | uimm;
         break;
     case 32: { // lwz
         uint32_t value;
@@ -63,14 +78,13 @@ PpuStatus ppu_step(Ppu *cpu) {
         if (status != PPU_OK) return status;
         break;
     case 18: { // b / bl, AA and LK
-        const uint32_t disp = (uint32_t)sign_extend(insn & 0x03fffffc, 26);
-        if (insn & 1) cpu->lr = next;
-        next = (insn & 2) ? disp : cpu->pc + disp;
+        if (lk) cpu->lr = next;
+        next = aa ? (uint32_t)disp : cpu->pc + (uint32_t)disp;
         break;
     }
     case 31: // add without OE/Rc (limited X-form)
         if ((insn & 0x7ff) != (266u << 1)) return PPU_UNSUPPORTED;
-        cpu->gpr[rt] = cpu->gpr[ra] + cpu->gpr[(insn >> 11) & 31];
+        cpu->gpr[rt] = cpu->gpr[ra] + cpu->gpr[rb];
         break;
     case 19: // exact unconditional blr only
         if (insn != UINT32_C(0x4e800020)) return PPU_UNSUPPORTED;
