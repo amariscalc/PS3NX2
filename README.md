@@ -1,13 +1,13 @@
 <p align="center"><img src="assets/banner.svg" alt="PS3NX2 Aurora" width="100%"></p>
 
 <p align="center">
-<img src="https://img.shields.io/badge/version-0.5.0--alpha.3-7667db?style=flat-square" alt="Version">
+<img src="https://img.shields.io/badge/version-0.5.0--alpha.4-7667db?style=flat-square" alt="Version">
 <img src="https://img.shields.io/badge/platform-Nintendo%20Switch%202-139cb4?style=flat-square" alt="Platform">
 <img src="https://img.shields.io/badge/language-C%20%2F%20C%2B%2B-345b9e?style=flat-square" alt="Language">
 <img src="https://img.shields.io/badge/status-experimental-d49b43?style=flat-square" alt="Experimental">
 </p>
 
-<p align="center"><strong>Nintendo Switch 2 homebrew</strong> · 0.5.0-alpha.3 · <a href="https://github.com/amariscalc">@amariscalc</a></p>
+<p align="center"><strong>Nintendo Switch 2 homebrew</strong> · 0.5.0-alpha.4 · <a href="https://github.com/amariscalc">@amariscalc</a></p>
 <p align="center"><a href="#aurora-interface">Gallery</a> · <a href="#current-capabilities">Capabilities</a> · <a href="#quick-start">Quick start</a> · <a href="#controls">Controls</a> · <a href="#validation">Validation</a> · <a href="#build">Build</a> · <a href="#architecture">Architecture</a></p>
 
 **PS3NX2 Aurora** is an experimental native PlayStation 3 emulation research project for Nintendo Switch 2. It combines a graphical ELF library with a bounded PowerPC interpreter, selected RPCS3 opcode definitions, experimental RawSPU execution and native GPU diagnostics. It is not a complete RPCS3 port and cannot currently run commercial PS3 games.
@@ -29,8 +29,8 @@
 | Component | Current implementation |
 | --- | --- |
 | Aurora | Animated opening, sidebar, library, diagnostics, graphics, PNG covers and disc metadata |
-| PPU | Selected integer, floating-point and VMX instructions; static PPC64 ELF execution |
-| SPU | One cooperative RawSPU context, mailbox and synchronous aligned MFC GET/PUT |
+| PPU | 55 scalar memory forms, selected integer, single and double floating-point operations and VMX instructions; static PPC64 ELF execution |
+| SPU | Up to five cooperative RawSPU contexts with independent local stores, mailboxes and synchronous aligned MFC GET/PUT |
 | LV2 | Selected process, memory, TTY, RawSPU and read-only filesystem calls |
 | ELF | Big-endian ELF64, direct or descriptor entry, PRX import inspection and limited sys_fs binding |
 | Storage | Scoped read-only VFS, file open/read/seek/close |
@@ -69,8 +69,11 @@ These are expected results for bundled deterministic programs, not a claim that 
 | CDEMO.ELF | 73 | Clang-generated PPC64 function |
 | MEMORY.ELF | 73 | Guest allocation, access and release |
 | SPUDMA.ELF | 42 | RawSPU, DMA and mailbox (34 SPU instructions) |
+| SPU5.ELF | 42 | Five workers, 170 SPU instructions, 80 bytes GET and PUT, five replies |
 | Aurora Lab | 83 | Disc VFS seek/read (34 steps) |
 | Import Lab | 83 | Four sys_fs imports through PPU descriptors (62 steps) |
+
+After the opening, `intro.txt` records mean CPU rendering and framebuffer submission times (including waits), the slowest combined frame and the count above 20 ms. These timings include the first library frame and do not measure display refresh.
 
 Execution reports are written to last-run.txt. GPU diagnostics use sdmc:/PS3NX2-gpu.log.
 
@@ -118,7 +121,7 @@ Host tests do not establish native GPU or NRO compatibility. The repository incl
 
 ## Current limitations
 
-Guest memory is bounded to 32 MiB plus a 16 MiB heap; the interpreter stops after one million instructions or on unsupported operations. ELF files are limited to 16 MiB. Static ELF imports support up to 128 writable function slots for sys_fs open, read, seek and close. Unknown imports stop execution. Dynamic PRX loading remains unsupported. SELF loading, full LV2 scheduling, asynchronous DMA, SPU thread groups, general PSL1GHT services, RSX command emulation, audio and commercial game execution are not implemented. Graphics diagnostics are independent of guest execution. VFS access is read-only, with eight simultaneous files and a 16 MiB read budget per run.
+Scalar floating point uses host rounding without FPSCR emulation. RawSPUs share one million instructions per run. Guest memory is bounded to 32 MiB plus a 16 MiB heap; the interpreter stops after one million instructions or on unsupported operations. ELF files are limited to 16 MiB. Static ELF imports support up to 128 writable function slots for sys_fs open, read, seek and close. Unknown imports stop execution. Dynamic PRX loading remains unsupported. SELF loading, full LV2 scheduling, asynchronous DMA, SPU thread groups, general PSL1GHT services, RSX command emulation, audio and commercial game execution are not implemented. Graphics diagnostics are independent of guest execution. VFS access is read-only, with eight simultaneous files and a 16 MiB read budget per run.
 
 ## Credits and licensing
 

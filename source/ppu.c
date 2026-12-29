@@ -47,6 +47,51 @@ static void compare(Ppu *c, unsigned field, uint64_t a, uint64_t b, int wide, in
     unsigned value=a==b ? 2 : (a^bias)<(b^bias) ? 8 : 4;
     c->cr=(c->cr & ~(15u<<shift)) | (value<<shift);
 }
+// D, DS and indexed transfers share fault handling and delayed RA writeback.
+static PpuStatus transfer(Ppu *c, unsigned rt, unsigned ra, uint64_t addr,
+                          unsigned width, int store, int update, int sign, int fp) {
+    if (update && (!ra || (!store && !fp && ra==rt))) return PPU_UNSUPPORTED;
+    uint64_t bits=0;
+    if (store) {
+        if (!fp) bits=c->gpr[rt];
+        else if (width==8) memcpy(&bits,&c->fpr[rt],8);
+        else {
+            float f=(float)c->fpr[rt];
+            uint32_t word;
+            memcpy(&word,&f,4);
+            bits=word;
+        }
+    }
+    if (!fp && width==4 && c->io && (uint32_t)addr>=0xe0000000u) {
+        uint32_t word=(uint32_t)bits;
+        PpuStatus rc=c->io(c,(uint32_t)addr,store,&word);
+        if (rc!=PPU_OK) return rc;
+        bits=word;
+    } else {
+        if ((addr&(width-1)) || !span(c,addr,width)) return PPU_BAD_ADDRESS;
+        uint8_t *p=c->memory+addr;
+        for (unsigned i=0;i<width;i++) {
+            if (store) p[i]=(uint8_t)(bits>>(8*(width-1-i)));
+            else bits=(bits<<8)|p[i];
+        }
+    }
+    if (!store) {
+        if (sign) {
+            uint64_t high=UINT64_C(1)<<(width*8-1);
+            bits=(bits^high)-high;
+        }
+        if (!fp) c->gpr[rt]=bits;
+        else if (width==8) memcpy(&c->fpr[rt],&bits,8);
+        else {
+            uint32_t word=(uint32_t)bits;
+            float f;
+            memcpy(&f,&word,4);
+            c->fpr[rt]=f;
+        }
+    }
+    if (update) c->gpr[ra]=addr;
+    return PPU_OK;
+}
 PpuStatus ppu_step(Ppu *cpu) {
     uint32_t insn;
     PpuStatus status = ppu_read32(cpu, cpu->pc, &insn);
@@ -109,40 +154,78 @@ PpuStatus ppu_step(Ppu *cpu) {
         if (lk) compare(cpu,0,cpu->gpr[ra],0,1,1);
         break;
     }
-    case 34: case 38: case 40: case 42: case 44: {
-        uint64_t a=base+(uint64_t)(int64_t)imm;
-        size_t n=op<40 ? 1 : 2;
-        if (!span(cpu,a,n) || (a&(n-1))) return PPU_BAD_ADDRESS;
-        uint8_t *p=cpu->memory+a;
-        if (op==38) p[0]=(uint8_t)cpu->gpr[rt];
-        else if (op==44) { p[0]=(uint8_t)(cpu->gpr[rt]>>8); p[1]=(uint8_t)cpu->gpr[rt]; }
-        else {
-            uint64_t v=n==1 ? p[0] : (p[0]<<8)|p[1];
-            cpu->gpr[rt]=op==42 ? (v^0x8000)-0x8000 : v;
-        }
+    case 32: case 33: // lwz[u]
+        status=transfer(cpu,rt,ra,base+(uint64_t)(int64_t)imm,4,0,op&1,0,0);
+        break;
+    case 34: case 35: // lbz[u]
+        status=transfer(cpu,rt,ra,base+(uint64_t)(int64_t)imm,1,0,op&1,0,0);
+        break;
+    case 36: case 37: // stw[u]
+        status=transfer(cpu,rt,ra,base+(uint64_t)(int64_t)imm,4,1,op&1,0,0);
+        break;
+    case 38: case 39: // stb[u]
+        status=transfer(cpu,rt,ra,base+(uint64_t)(int64_t)imm,1,1,op&1,0,0);
+        break;
+    case 40: case 41: // lhz[u]
+        status=transfer(cpu,rt,ra,base+(uint64_t)(int64_t)imm,2,0,op&1,0,0);
+        break;
+    case 42: case 43: // lha[u]
+        status=transfer(cpu,rt,ra,base+(uint64_t)(int64_t)imm,2,0,op&1,1,0);
+        break;
+    case 44: case 45: // sth[u]
+        status=transfer(cpu,rt,ra,base+(uint64_t)(int64_t)imm,2,1,op&1,0,0);
+        break;
+    case 48: case 49: // lfs[u]
+        status=transfer(cpu,rt,ra,base+(uint64_t)(int64_t)imm,4,0,op&1,0,1);
+        break;
+    case 50: case 51: // lfd[u]
+        status=transfer(cpu,rt,ra,base+(uint64_t)(int64_t)imm,8,0,op&1,0,1);
+        break;
+    case 52: case 53: // stfs[u]
+        status=transfer(cpu,rt,ra,base+(uint64_t)(int64_t)imm,4,1,op&1,0,1);
+        break;
+    case 54: case 55: // stfd[u]
+        status=transfer(cpu,rt,ra,base+(uint64_t)(int64_t)imm,8,1,op&1,0,1);
+        break;
+    case 58: case 62: {
+        unsigned form=insn&3;
+        if (form==3 || (form==2 && op==62)) return PPU_UNSUPPORTED;
+        uint64_t addr=base+(uint64_t)(int64_t)(imm-(int32_t)form);
+        status=transfer(cpu,rt,ra,addr,form==2?4:8,op==62,form==1,form==2,0);
         break;
     }
-    case 48: case 52: {
-        uint32_t bits;
-        float f;
-        uint64_t a=base+(uint64_t)(int64_t)imm;
-        if (op==48) {
-            if (ppu_read32(cpu,a,&bits)!=PPU_OK) return PPU_BAD_ADDRESS;
-            memcpy(&f,&bits,4); cpu->fpr[rt]=f;
-        } else {
-            f=(float)cpu->fpr[rt]; memcpy(&bits,&f,4);
-            if (ppu_write32(cpu,a,bits)!=PPU_OK) return PPU_BAD_ADDRESS;
-        }
-        break;
-    }
-    case 59: { // host rounding, no FPSCR or record forms
+    case 63: case 59: {
         unsigned xo=(insn>>1)&31, fc=(insn>>6)&31;
-        if (lk || (xo==25 ? rb!=0 : fc!=0)) return PPU_UNSUPPORTED;
-        double a=cpu->fpr[ra];
-        if (xo==21) cpu->fpr[rt]=(float)(a+cpu->fpr[rb]);
-        else if (xo==20) cpu->fpr[rt]=(float)(a-cpu->fpr[rb]);
-        else if (xo==25) cpu->fpr[rt]=(float)(a*cpu->fpr[fc]);
-        else return PPU_UNSUPPORTED;
+        if (lk) return PPU_UNSUPPORTED;
+        double a=cpu->fpr[ra], b=cpu->fpr[rb], v;
+        if (op==63 && xo==8) {
+            if (ra) return PPU_UNSUPPORTED;
+            uint64_t bits;
+            memcpy(&bits,&cpu->fpr[rb],8);
+            switch (insn&2047) {
+            case 40<<1: bits^=UINT64_C(1)<<63; break; // fneg
+            case 72<<1: break; // fmr
+            case 264<<1: bits&=UINT64_MAX>>1; break; // fabs
+            default: return PPU_UNSUPPORTED;
+            }
+            memcpy(&cpu->fpr[rt],&bits,8);
+            break;
+        }
+        if (op==63 && !(insn&2047)) { // fcmpu
+            if (rt&3) return PPU_UNSUPPORTED;
+            unsigned shift=28-rt, value=a<b?8:a>b?4:a==b?2:1;
+            cpu->cr=(cpu->cr&~(15u<<shift))|(value<<shift);
+            break;
+        }
+        if (xo==25 ? rb!=0 : fc!=0) return PPU_UNSUPPORTED;
+        switch (xo) {
+        case 18: v=a/b; break;
+        case 20: v=a-b; break;
+        case 21: v=a+b; break;
+        case 25: v=a*cpu->fpr[fc]; break;
+        default: return PPU_UNSUPPORTED;
+        }
+        cpu->fpr[rt]=op==59?(double)(float)v:v;
         break;
     }
     case 16: { // bc, including bdnz and beq/bne
@@ -159,25 +242,6 @@ PpuStatus ppu_step(Ppu *cpu) {
         if (status == PPU_STOP) ++cpu->steps;
         if (status != PPU_OK) return status;
         break;
-    case 58: // ld
-    case 62: { // std / stdu
-        unsigned form = insn & 3;
-        if (form && !(form == 1 && op == 62 && ra)) return PPU_UNSUPPORTED;
-        uint64_t addr = base + (uint64_t)(int64_t)(imm - (int32_t)form);
-        if ((addr & 7) || !valid32(cpu, addr) || !valid32(cpu, addr+4))
-            return PPU_BAD_ADDRESS;
-        if (op == 58) {
-            uint32_t hi=0, lo=0;
-            ppu_read32(cpu,addr,&hi);
-            ppu_read32(cpu,addr+4,&lo);
-            cpu->gpr[rt] = ((uint64_t)hi << 32) | lo;
-        } else {
-            ppu_write32(cpu,addr,(uint32_t)(cpu->gpr[rt] >> 32));
-            ppu_write32(cpu,addr+4,(uint32_t)cpu->gpr[rt]);
-            if (form) cpu->gpr[ra] = addr;
-        }
-        break;
-    }
     case 14: // addi / li
         cpu->gpr[rt] = base + (uint64_t)(int64_t)imm;
         break;
@@ -187,23 +251,6 @@ PpuStatus ppu_step(Ppu *cpu) {
     case 24: // ori (RS=rt, RA=destination)
         cpu->gpr[ra] = cpu->gpr[rt] | uimm;
         break;
-    case 32: { // lwz
-        uint32_t value;
-        uint64_t a=base+(uint64_t)(int64_t)imm;
-        status = cpu->io && (uint32_t)a>=0xe0000000u ?
-            cpu->io(cpu,(uint32_t)a,0,&value) : ppu_read32(cpu,a,&value);
-        if (status != PPU_OK) return status;
-        cpu->gpr[rt] = value;
-        break;
-    }
-    case 36: { // stw
-        uint64_t a=base+(uint64_t)(int64_t)imm;
-        uint32_t value=(uint32_t)cpu->gpr[rt];
-        status = cpu->io && (uint32_t)a>=0xe0000000u ?
-            cpu->io(cpu,(uint32_t)a,1,&value) : ppu_write32(cpu,a,value);
-        if (status != PPU_OK) return status;
-        break;
-    }
     case 18: { // b / bl, AA and LK
         if (lk) cpu->lr = next;
         next = aa ? (uint32_t)disp : cpu->pc + (uint32_t)disp;
@@ -222,13 +269,48 @@ PpuStatus ppu_step(Ppu *cpu) {
             else memcpy(cpu->memory+a,cpu->vr[rt],16);
             break;
         }
-        case 87u<<1: case 215u<<1: {
-            uint64_t a=base+cpu->gpr[rb];
-            if (!span(cpu,a,1)) return PPU_BAD_ADDRESS;
-            if ((insn&2047)==174) cpu->gpr[rt]=cpu->memory[a];
-            else cpu->memory[a]=(uint8_t)cpu->gpr[rt];
+        case 23u<<1: case 55u<<1: // lwz[u]x
+            status=transfer(cpu,rt,ra,base+cpu->gpr[rb],4,0,(insn>>6)&1,0,0);
             break;
-        }
+        case 87u<<1: case 119u<<1: // lbz[u]x
+            status=transfer(cpu,rt,ra,base+cpu->gpr[rb],1,0,(insn>>6)&1,0,0);
+            break;
+        case 151u<<1: case 183u<<1: // stw[u]x
+            status=transfer(cpu,rt,ra,base+cpu->gpr[rb],4,1,(insn>>6)&1,0,0);
+            break;
+        case 215u<<1: case 247u<<1: // stb[u]x
+            status=transfer(cpu,rt,ra,base+cpu->gpr[rb],1,1,(insn>>6)&1,0,0);
+            break;
+        case 279u<<1: case 311u<<1: // lhz[u]x
+            status=transfer(cpu,rt,ra,base+cpu->gpr[rb],2,0,(insn>>6)&1,0,0);
+            break;
+        case 343u<<1: case 375u<<1: // lha[u]x
+            status=transfer(cpu,rt,ra,base+cpu->gpr[rb],2,0,(insn>>6)&1,1,0);
+            break;
+        case 407u<<1: case 439u<<1: // sth[u]x
+            status=transfer(cpu,rt,ra,base+cpu->gpr[rb],2,1,(insn>>6)&1,0,0);
+            break;
+        case 535u<<1: case 567u<<1: // lfs[u]x
+            status=transfer(cpu,rt,ra,base+cpu->gpr[rb],4,0,(insn>>6)&1,0,1);
+            break;
+        case 599u<<1: case 631u<<1: // lfd[u]x
+            status=transfer(cpu,rt,ra,base+cpu->gpr[rb],8,0,(insn>>6)&1,0,1);
+            break;
+        case 663u<<1: case 695u<<1: // stfs[u]x
+            status=transfer(cpu,rt,ra,base+cpu->gpr[rb],4,1,(insn>>6)&1,0,1);
+            break;
+        case 727u<<1: case 759u<<1: // stfd[u]x
+            status=transfer(cpu,rt,ra,base+cpu->gpr[rb],8,1,(insn>>6)&1,0,1);
+            break;
+        case 21u<<1: case 53u<<1: // ld[u]x
+            status=transfer(cpu,rt,ra,base+cpu->gpr[rb],8,0,(insn>>6)&1,0,0);
+            break;
+        case 149u<<1: case 181u<<1: // std[u]x
+            status=transfer(cpu,rt,ra,base+cpu->gpr[rb],8,1,(insn>>6)&1,0,0);
+            break;
+        case 341u<<1: case 373u<<1: // lwa[u]x
+            status=transfer(cpu,rt,ra,base+cpu->gpr[rb],4,0,(insn>>6)&1,1,0);
+            break;
         case 316u<<1: cpu->gpr[ra]=cpu->gpr[rt]^cpu->gpr[rb]; break;
         case 28u<<1: cpu->gpr[ra]=cpu->gpr[rt]&cpu->gpr[rb]; break;
         case 40u<<1: cpu->gpr[rt]=cpu->gpr[rb]-cpu->gpr[ra]; break;
@@ -267,6 +349,7 @@ PpuStatus ppu_step(Ppu *cpu) {
     default:
         return PPU_UNSUPPORTED;
     }
+    if (status!=PPU_OK) return status;
     cpu->pc = next;
     ++cpu->steps;
     return PPU_OK;

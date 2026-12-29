@@ -22,7 +22,7 @@ RawSpu *raw_create(uint8_t *ram, size_t size, SpuStats *stats) {
 }
 void raw_destroy(RawSpu *s) { std::free(s); }
 
-// Raw SPU 0: local store and problem-state registers relative to 0xe0000000.
+// Local store and problem-state registers relative to each RawSPU base.
 int raw_word(RawSpu *s, u32 off, int write, u32 *v) {
     if (!s || (off&3)) return SPU_INVALID;
     if (off<0x40000) {

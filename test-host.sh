@@ -43,10 +43,11 @@ if [[ -f "$upstream/rpcs3/Emu/Cell/PPUOpcodes.h" ]]; then
         "$tmp/rpcs3_ppu.o" "$tmp/rpcs3_platform.o" "$tmp/rpcs3_platform_tid.o" -o "$tmp/guest-rpcs3"
     "$tmp/guest-rpcs3" "$tmp/demo-rpcs3.elf"
     python3 tools/spu_demo.py "$tmp/SPUDMA.ELF"
+    python3 tools/spu_demo.py "$tmp/SPU5.ELF" --multi
     "${CC:-cc}" -std=c11 -O2 -Wall -Wextra -Werror -Iinclude -c tests/test_dma.c -o "$tmp/dma.o"
     "${CXX:-c++}" "$tmp/ppu.o" "$tmp/elf64.o" "$tmp/guest.o" "$tmp/vfs.o" "$tmp/spu.o" "$tmp/dma.o" \
         "$tmp/rpcs3_ppu.o" "$tmp/rpcs3_platform.o" "$tmp/rpcs3_platform_tid.o" -o "$tmp/dma"
-    "$tmp/dma" "$tmp/SPUDMA.ELF"
+    "$tmp/dma" "$tmp/SPUDMA.ELF" "$tmp/SPU5.ELF"
     echo "PASS: PPU and ELF regression suite with RPCS3 bitfields and dispatch"
 elif [[ "${WITH_RPCS3:-0}" == 1 ]]; then
     echo "Missing RPCS3 submodule; run git submodule update --init third_party/rpcs3" >&2

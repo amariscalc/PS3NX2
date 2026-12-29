@@ -13,7 +13,8 @@ typedef struct {
     GuestReport *report;
     Vfs fs;
 #ifdef PS3NX2_RPCS3
-    RawSpu *raw;
+    RawSpu *raw[5];
+    unsigned limit, active;
     int initialized;
 #endif
     uint16_t blocks[PAGES];
@@ -68,12 +69,18 @@ static PpuStatus result(int rc) {
 }
 static PpuStatus io(Ppu *cpu,uint32_t addr,int write,uint32_t *word) {
     Session *s=cpu->user;
-    if (addr<0xe0000000u || addr>=0xe0100000u) return PPU_BAD_ADDRESS;
-    return result(raw_word(s->raw,addr-0xe0000000u,write,word));
+    unsigned slot=(addr-0xe0000000u)>>20;
+    if (slot>=s->limit || !s->raw[slot]) return PPU_BAD_ADDRESS;
+    return result(raw_word(s->raw[slot],addr&0xfffffu,write,word));
 }
 static PpuStatus tick(Ppu *cpu) {
     Session *s=cpu->user;
-    return result(raw_tick(s->raw));
+    // One quantum per live slot. The instruction budget is shared per guest.
+    for (unsigned i=0;i<s->limit;i++) {
+        int rc=raw_tick(s->raw[i]);
+        if (rc!=SPU_OK) return result(rc);
+    }
+    return PPU_OK;
 }
 #endif
 
@@ -85,21 +92,30 @@ static PpuStatus lv2(Ppu *cpu) {
     switch (g[11]) {
 #ifdef PS3NX2_RPCS3
     case 169:
-        if (g[4]!=1 || g[3]>6 || session->raw) return PPU_UNSUPPORTED;
+        if (g[4]>5 || g[3]>6 || session->active) return PPU_UNSUPPORTED;
+        session->limit=(unsigned)g[4];
         session->initialized=1; g[3]=0; return PPU_OK;
-    case 160:
-        if (!session->initialized || session->raw || g[4]) return PPU_UNSUPPORTED;
+    case 160: {
+        if (!session->initialized || g[4]) return PPU_UNSUPPORTED;
         if (g[3]>cpu->size-4 || (g[3]&3)) return PPU_BAD_ADDRESS;
-        session->raw=raw_create(cpu->memory,cpu->size,&r->spu);
-        if (!session->raw) { g[3]=0x80010004u; return PPU_OK; }
-        ppu_write32(cpu,g[3],0);
+        unsigned slot=0;
+        while (slot<session->limit && session->raw[slot]) ++slot;
+        if (slot==session->limit) { g[3]=0x80010001u; return PPU_OK; }
+        session->raw[slot]=raw_create(cpu->memory,cpu->size,&r->spu);
+        if (!session->raw[slot]) { g[3]=0x80010004u; return PPU_OK; }
+        ++session->active;
+        ppu_write32(cpu,g[3],slot);
         cpu->io=io; cpu->tick=tick;
         g[3]=0; return PPU_OK;
+    }
     case 161:
-        if (g[3] || !session->raw) return PPU_UNSUPPORTED;
-        raw_destroy(session->raw); session->raw=NULL;
-        cpu->io=NULL; cpu->tick=NULL;
-        return PPU_OK;
+        if (g[3]>=session->limit || !session->raw[g[3]]) {
+            g[3]=0x80010005u; return PPU_OK;
+        }
+        raw_destroy(session->raw[g[3]]);
+        session->raw[g[3]]=NULL;
+        if (!--session->active) { cpu->io=NULL; cpu->tick=NULL; }
+        g[3]=0; return PPU_OK;
 #endif
     case 801: case 802: case 804: case 818: return vfs_call(cpu,&session->fs);
     case 1: g[3]=1; return PPU_OK;
@@ -169,7 +185,7 @@ const char *guest_run_disc(const char *path,const char *disc,GuestReport *r) {
     cpu.user = &session;
     r->status = ppu_run(&cpu,1000000);
 #ifdef PS3NX2_RPCS3
-    raw_destroy(session.raw);
+    for (unsigned i=0;i<session.limit;i++) raw_destroy(session.raw[i]);
 #endif
     vfs_close(&session.fs);
     r->opens=session.fs.opens; r->bytes=session.fs.bytes;

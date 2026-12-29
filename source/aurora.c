@@ -204,8 +204,12 @@ static void intro_draw(double t){intro_sky(t,ease(t,0,.9),0,screen);mark(576,218
 // Independent byte lanes allow SIMD without changing integer rounding.
 static void fade(unsigned char *restrict dst,const unsigned char *src,
                  const unsigned char *target,unsigned a) {
- for(size_t i=0;i<(size_t)W*H*4;i++)
-  dst[i]=(unsigned char)((src[i]*(255-a)+target[i]*a)/255);
+ // At most 65025 per channel. Keep the blend in 16-bit SIMD lanes.
+ const uint8_t weight=(uint8_t)a, other=(uint8_t)(255-a);
+ for(size_t i=0;i<(size_t)W*H*4;i++) {
+  uint16_t sum=(uint16_t)(src[i]*other+target[i]*weight);
+  dst[i]=(uint8_t)(sum/255u);
+ }
 }
 static void intro_fly(double t,double u,const uint32_t *to,const uint32_t *sky){
  float f=ease(u,0,INTRO_FLY),in=ease(u,.45,INTRO_ALL),end=ease(u,.7,INTRO_ALL);unsigned a=(unsigned)(in*255);

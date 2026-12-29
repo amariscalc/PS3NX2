@@ -25,6 +25,57 @@ extern "C" Rpcs3PpuKind rpcs3_ppu_classify(uint32_t instruction) {
     static const ppu_decoder<ppu_itype> decoder;
     if ((instruction & ~1u)==0x4e800420u) return RPCS3_PPU_BCLR;
     switch (decoder.decode(instruction)) {
+    case ppu_itype::LWZX:
+    case ppu_itype::LWZUX:
+    case ppu_itype::LWZU:
+    case ppu_itype::LBZUX:
+    case ppu_itype::LBZU:
+    case ppu_itype::STWX:
+    case ppu_itype::STWUX:
+    case ppu_itype::STWU:
+    case ppu_itype::STBUX:
+    case ppu_itype::STBU:
+    case ppu_itype::LHZX:
+    case ppu_itype::LHZUX:
+    case ppu_itype::LHZU:
+    case ppu_itype::LHAX:
+    case ppu_itype::LHAUX:
+    case ppu_itype::LHAU:
+    case ppu_itype::STHX:
+    case ppu_itype::STHUX:
+    case ppu_itype::STHU:
+    case ppu_itype::LFSX:
+    case ppu_itype::LFSUX:
+    case ppu_itype::LFSU:
+    case ppu_itype::LFD:
+    case ppu_itype::LFDX:
+    case ppu_itype::LFDUX:
+    case ppu_itype::LFDU:
+    case ppu_itype::STFSX:
+    case ppu_itype::STFSUX:
+    case ppu_itype::STFSU:
+    case ppu_itype::STFD:
+    case ppu_itype::STFDX:
+    case ppu_itype::STFDUX:
+    case ppu_itype::STFDU:
+    case ppu_itype::LDX:
+    case ppu_itype::LDUX:
+    case ppu_itype::LDU:
+    case ppu_itype::STDX:
+    case ppu_itype::STDUX:
+    case ppu_itype::LWA:
+    case ppu_itype::LWAX:
+    case ppu_itype::LWAUX:
+    case ppu_itype::FDIVS:
+    case ppu_itype::FDIV:
+    case ppu_itype::FADD:
+    case ppu_itype::FSUB:
+    case ppu_itype::FMUL:
+    case ppu_itype::FNEG:
+    case ppu_itype::FMR:
+    case ppu_itype::FABS:
+    case ppu_itype::FCMPU:
+        return static_cast<Rpcs3PpuKind>(instruction>>26);
     case ppu_itype::MULLI: return RPCS3_PPU_MULLI;
     case ppu_itype::CMPI: return RPCS3_PPU_CMPI;
     case ppu_itype::BC: return RPCS3_PPU_BC;

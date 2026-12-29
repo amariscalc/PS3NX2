@@ -211,8 +211,11 @@ static int open_fb(void) {
     }
     return 0;
 }
+static double seconds(void);
+static double render_end;
 static int show(double t) {
     const uint32_t *pixels=aurora_render(&ui,t);
+    render_end=seconds();
     u32 stride=0;
     unsigned char *dst=framebufferBegin(&fb,&stride);
     if(!dst) return 0;
@@ -261,10 +264,13 @@ int main(int argc, char **argv) {
     padInitializeDefault(&pad);
     double start=seconds();
     int intro=1,rc=0;
+    unsigned frames=0,slow=0;
+    double render=0,present=0,worst=0;
     while(appletMainLoop()) {
         padUpdate(&pad);
         u64 k=padGetButtonsDown(&pad);
-        double t=seconds()-start;
+        double begin=seconds(),t=begin-start;
+        int measuring=intro;
         if(intro) {
             if(t>=3.45 || (t>0.6 && k)) intro=0;
         } else {
@@ -273,6 +279,23 @@ int main(int argc, char **argv) {
             input(k);
         }
         if(!show(intro?t:4.0)) {rc=1;break;}
+        if (measuring) {
+            double end=seconds(),ms=1000*(end-begin);
+            render+=1000*(render_end-begin);
+            present+=1000*(end-render_end);
+            if (ms>worst) worst=ms;
+            if (ms>20) ++slow;
+            ++frames;
+            if (!intro) {
+                FILE *log=fopen(ROOT "intro.txt","w");
+                if (log) {
+                    fprintf(log,PS3NX2_VERSION " %dx%d skipped=%d frames=%u over20ms=%u\n"
+                            "mean_render_ms=%.2f mean_present_ms=%.2f max_total_ms=%.2f\n",
+                            width,height,t<3.45,frames,slow,render/frames,present/frames,worst);
+                    fclose(log);
+                }
+            }
+        }
     }
     framebufferClose(&fb);
     aurora_free();
