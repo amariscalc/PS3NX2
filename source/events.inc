@@ -64,7 +64,8 @@ static PpuStatus event_call(Ppu *c,Session *s) {
         }
     } else {
         unsigned mode=(unsigned)g[5];
-        if (((mode&15)!=1 && (mode&15)!=2) || (mode&~15u)>32) return reply(c,invalid);
+        if (((mode&15)!=1 && (mode&15)!=2) ||
+            (mode&~63u) || (mode&48u)==48u || !b) return reply(c,invalid);
         if (g[6] && !pointer(c,g[6],8,8)) return PPU_BAD_ADDRESS;
         GuestThread *t=s->threads+s->current;
         t->output=(uint32_t)g[6];
@@ -72,7 +73,7 @@ static PpuStatus event_call(Ppu *c,Session *s) {
         t->bits=b;
         if (matches(f->pattern,b,mode)) consume_flag(f,t);
         else {
-            if (t->output) put64(c,t->output,0);
+            if (t->output) put64(c,t->output,f->pattern);
             if (sc==86) return reply(c,busy);
             if (f->single && oldest(s,f->id)) return reply(c,0x80010009u);
             if (g[7]>86400000000ull) return reply(c,invalid);
