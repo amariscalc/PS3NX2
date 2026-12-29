@@ -231,15 +231,15 @@ static void card(int x,int y,int i,int active,const char *label,const char *hint
     box(BOX_FILL,x,y,282,239,24,0,C(10,21,41),218);
     box(BOX_FILL,x,y,282,239,24,0,accent,active?32:10);
     box(BOX_LINE,x,y,282,239,24,active?3:1,active?accent:WHITE,active?255:45);
-    icon(symbol,1,x+26,y+30,accent,255);
+    if(symbol>=0) icon(symbol,1,x+26,y+30,accent,255);
     text_right(x+256,y+44,140,hint,F_SMALLBOLD,accent);
     text(x+24,y+151,232,label,F_HEAD,WHITE);
-    text(x+24,y+200,235,active?"A   Ejecutar":"Disponible",F_BODY,active?accent:MUTED);
+    text(x+24,y+200,235,!strcmp(hint,"FICHA") ? "Solo ficha" : active?"A   Ejecutar":"Disponible",F_BODY,active?accent:MUTED);
 }
 
 static void menu(const Aurora *ui,int logo) {
     const char *sections[]={"Biblioteca","Diagnóstico","Gráficos"};
-    const char *titles[]={"Ejecutables","Pruebas del núcleo","Drako3D"};
+    const char *titles[]={"Biblioteca","Pruebas del núcleo","Drako3D"};
     int symbols[]={I_HOME,I_EMU,I_SET};
     if(logo) { mark(48,40,MARK_SIZE,1); text(90,57,180,"PS3NX2",F_HEAD,WHITE); wordmark(48,83); }
     for(unsigned i=0;i<3;i++) {
@@ -253,12 +253,21 @@ static void menu(const Aurora *ui,int logo) {
     text(310,68,580,titles[ui->tab],F_TITLE,WHITE);
     text_right(1220,66,330,"PLAYSTATION  3    /    PPU",F_SMALLBOLD,CYAN);
     if(ui->tab==0) {
-        char label[64];
-        snprintf(label,sizeof label,"ELF   /   %u de %u",ui->count?ui->selected+1:0,ui->count);
+        char label[192];
+        const Title *sel=&ui->titles[ui->selected];
+        snprintf(label,sizeof label,"%u / %u     %s    %s    %s",ui->count?ui->selected+1:0,ui->count,sel->id,sel->version,sel->category);
         text(312,119,650,label,F_BODY,MUTED);
+        text_right(1220,119,240,"-   Actualizar",F_TEXT,MUTED);
         unsigned first=ui->selected/3*3;
-        for(unsigned i=first;i<first+3 && i<ui->count;i++)
-            card(310+(i-first)*313,165,i,i==ui->selected,ui->files[i],"PPC64",I_PLAY);
+        for(unsigned i=first;i<first+3 && i<ui->count;i++) {
+            const Title *t=ui->titles+i;
+            int x=310+(i-first)*313;
+            card(x,165,i,i==ui->selected,t->title,!t->runnable?"FICHA":*t->disc?"PS3":"PPC64",t->image?-1:I_PLAY);
+            if(t->image) for(int j=0;j<COVER_H*3/2;j++) for(int k=0;k<COVER_W*3/2;k++) {
+                const uint8_t *px=t->cover[j*2/3][k*2/3];
+                pixel_hd(sp(x+24)+k,sp(192)+j,C(px[0],px[1],px[2]),px[3]);
+            }
+        }
         if(!ui->count) text(310,255,905,"Copia archivos ELF en sdmc:/switch/PS3NX2/",F_HEAD,WHITE);
     } else if(ui->tab==1) {
         text(312,119,700,"Pruebas independientes",F_BODY,MUTED);

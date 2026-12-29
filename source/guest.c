@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "guest.h"
+#include "vfs.h"
 #include "elf64.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -10,6 +11,7 @@ enum { RAM = 32*1024*1024, STACK = 1024*1024, MAX_FILE = 16*1024*1024 };
 enum { PAGE=65536, PAGES=256, HEAP=PAGE*PAGES };
 typedef struct {
     GuestReport *report;
+    Vfs fs;
 #ifdef PS3NX2_RPCS3
     RawSpu *raw;
     int initialized;
@@ -99,6 +101,7 @@ static PpuStatus lv2(Ppu *cpu) {
         cpu->io=NULL; cpu->tick=NULL;
         return PPU_OK;
 #endif
+    case 801: case 802: case 804: case 818: return vfs_call(cpu,&session->fs);
     case 1: g[3]=1; return PPU_OK;
     case 348: case 349: case 352: return memory_call(cpu,session);
     case 22: // _sys_process_exit, single process only
@@ -125,6 +128,10 @@ static PpuStatus lv2(Ppu *cpu) {
 }
 
 const char *guest_run_file(const char *path, GuestReport *r) {
+    return guest_run_disc(path,NULL,r);
+}
+
+const char *guest_run_disc(const char *path,const char *disc,GuestReport *r) {
     memset(r,0,sizeof *r);
     FILE *f = fopen(path,"rb");
     if (!f) return "Cannot open ELF";
@@ -146,18 +153,24 @@ const char *guest_run_file(const char *path, GuestReport *r) {
                 "Requires static PPC64 ELF (no SELF or dynamic imports)";
         goto done;
     }
+    if(!elf64_imports(file,(size_t)n,ram,RAM-STACK,&r->imports,r->module,&r->nid)) {
+        error="Invalid PRX import table"; goto done;
+    }
+    if(r->imports) { error="PRX imports unresolved"; goto done; }
     free(file); file = NULL;
     Ppu cpu;
     ppu_init(&cpu,ram,RAM+HEAP,r->entry);
     cpu.gpr[1] = RAM-0x200;
     cpu.gpr[2] = r->toc;
     cpu.syscall_fn = lv2;
-    Session session = {.report=r};
+    Session session = {.report=r,.fs={.disc=disc}};
     cpu.user = &session;
     r->status = ppu_run(&cpu,1000000);
 #ifdef PS3NX2_RPCS3
     raw_destroy(session.raw);
 #endif
+    vfs_close(&session.fs);
+    r->opens=session.fs.opens; r->bytes=session.fs.bytes;
     r->steps = cpu.steps;
     r->pc = cpu.pc;
     ppu_read32(&cpu,cpu.pc,&r->opcode);

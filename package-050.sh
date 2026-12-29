@@ -15,7 +15,7 @@ docker run --rm -v "$PWD:/src" -w /src ps3nx2-guest:040 bash -ec '
     python3 tools/demo.py "$out/BOOT.ELF"
     python3 tools/memory_demo.py "$out/MEMORY.ELF"
     python3 tools/spu_demo.py "$out/SPUDMA.ELF"
-    gcc -std=c11 -O2 -Iinclude tests/test_core40.c source/{guest,ppu,elf64}.c -o /tmp/verify
+    gcc -std=c11 -O2 -Iinclude tests/test_core40.c source/{guest,ppu,elf64,vfs}.c -o /tmp/verify
     /tmp/verify
     /tmp/verify "$out/CDEMO.ELF"
     /tmp/verify "$out/MEMORY.ELF"
@@ -23,5 +23,7 @@ docker run --rm -v "$PWD:/src" -w /src ps3nx2-guest:040 bash -ec '
 docker run --rm -v "$PWD:/build/PS3NX2" -w /build/PS3NX2 --entrypoint bash \
     ounce-devkit-ps3nx2:uam2 build-gpu.sh
 cp PS3NX2.nro "$out/"
-sha256sum "$out"/*.ELF "$out"/*.nro
-mkdir -p "$out/licenses"; cp docs/aurora/*.txt "$out/licenses/"
+mkdir -p "$out/homebrew" "$out/dev_hdd0" "$out/dev_usb000"
+python3 tools/vfs_demo.py "$out"
+find "$out" -type f -print0 | xargs -0 sha256sum
+mkdir -p "$out/licenses"; sed -n "/^ALTERNATIVE A - MIT License/,$ p" include/stb_image.h > "$out/licenses/stb_image.txt"; cp docs/aurora/*.txt "$out/licenses/"

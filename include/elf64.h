@@ -16,5 +16,6 @@ Elf64Status elf64_load_ppc(const uint8_t *file, size_t file_size,
                           uint32_t *entry);
 Elf64Status elf64_load_guest(const uint8_t *file, size_t file_size,
                              uint8_t *ram, size_t size, uint32_t *entry, uint32_t *toc);
+int elf64_imports(const uint8_t *,size_t,const uint8_t *,size_t,unsigned *,char [48],uint32_t *);
 int elf64_selftest(void);
 #endif

@@ -2,7 +2,19 @@
 
 Experimental native PlayStation 3 emulation research for Nintendo Switch 2, by **@amariscalc**.
 
-## 0.5.0-alpha.2 · PPU and RawSPU
+## Aurora library
+
+![Aurora hbmenu icon](assets/icon.jpg)
+
+The 0.5.0-alpha.3 preview scans up to 64 entries under `sdmc:/switch/PS3NX2/`. Place loose ELF files there or under `homebrew/`. Press Minus to rescan. Disc layouts use `games/<folder>/PS3_GAME/` with optional PARAM.SFO and ICON0.PNG. Only USRDIR/BOOT.ELF is attempted. A metadata-only card cannot launch a game. The existing static ELF limits still apply.
+
+Select **Aurora Lab** and press A to run the bundled example. The guest opens /dev_bdvd/PS3_GAME/USRDIR/AURORA.DAT, seeks past eight bytes, reads four bytes and closes the file. Expect exit 83 in 34 steps. The test data is generated in games/AuroraLab on each packaging run. Preserve any user files before replacing the SD directory.
+
+The read-only VFS implements parts of LV2 calls 801, 802, 804 and 818. Disc access is scoped to the selected PS3_GAME folder. Virtual /dev_hdd0 and /dev_usb000 map to their namesake directories under the app root. Limits are eight simultaneous files and 16 MiB of reads per run. Use plain SD directories without symlinks. The loader inspects the PRX parameter segment of mapped PPC64 ELFs, reports unresolved function imports and stops before execution. PRX relocation and NID linking are not implemented.
+
+PNG decoding uses [stb_image](https://github.com/nothings/stb/blob/21866938dc8288aec83f31bb02e655a0d3847cd7/stb_image.h), included with its license. Cover inputs are limited to 2 MiB and 1024 pixels per axis.
+
+## PPU and RawSPU
 
 Select **SPUDMA.ELF** in Aurora and press A. The PPU creates RawSPU 0, uploads a program to its local store and sends the input address through the inbound mailbox. The SPU reads four big-endian words, adds seven to each, writes the vector back and acknowledges through the outbound mailbox. The PPU checks all four words and the reply before exiting. Expected output is exit 42, 34 SPU instructions, 16 bytes each way and 1/1 mailbox messages. See last-run.txt for both processors' final PCs.
 
@@ -18,10 +30,11 @@ Press any button after 0.6 seconds to skip the opening. Use up/down for Library,
 
 With the existing `ounce-devkit-ps3nx2:uam2` image and initialized RPCS3 and Drako3D submodules, run `bash package-050.sh` from WSL. It uses a separate Clang container to cross-compile one freestanding C function and verifies its return value with the local interpreter before building the NRO. Copy the contents of `release-050/switch/PS3NX2` to `sdmc:/switch/PS3NX2` after backing up any files with matching names.
 
-Use left/right on the D-pad to select a file and ZL to run. The list includes up to 32 ELF files in that folder. Each run replaces last-run.txt in the same directory.
+Use left/right on the D-pad to select a file and ZL to run. The list also includes disc folders. Each run replaces last-run.txt in the same directory.
 
 | Program | Expected LV2 exit | Exercises |
 | --- | ---: | --- |
+| Aurora Lab | 83 | Disc metadata, file seek and read |
 | BOOT.ELF | 42 | TOC, stack, loop and TTY |
 | CDEMO.ELF | 73 | Clang-generated PPC64 leaf function with a custom startup stub |
 | SPUDMA.ELF | 42 | RawSPU, DMA and mailbox validation |
@@ -31,7 +44,7 @@ The CPU core adds selected integer, single-precision and vector operations. Floa
 
 ## Boot a freestanding PPU ELF
 
-Press **ZL** to load `sdmc:/switch/PS3NX2/BOOT.ELF`. Run `python3 tools/demo.py BOOT.ELF` to generate the original test executable. Copy it alongside PS3NX2.nro in that SD directory. Keep a backup of any existing BOOT.ELF. The example uses a PPU descriptor, TOC-relative data, a stack frame, a counted loop, TTY output and process exit. Expect 33 instructions and exit code 42.
+Select BOOT.ELF and press **ZL** to load it. Run `python3 tools/demo.py BOOT.ELF` to generate the original test executable. Copy it alongside PS3NX2.nro in that SD directory. Keep a backup of any existing BOOT.ELF. The example uses a PPU descriptor, TOC-relative data, a stack frame, a counted loop, TTY output and process exit. Expect 33 instructions and exit code 42.
 
 The loader accepts static, big-endian PPC64 ELF64 images with up to 32 program headers. CELL_LV2 images use a pair of 32-bit words for the entry and TOC. Direct-entry images with a generic OS ABI also work. The current model uses 32 MiB including a 1 MiB stack reserve plus a separate 16 MiB guest heap, a 16 MiB file limit and one million instructions per run. It models parts of LV2 calls 1, 22, 348, 349, 352 and 403. Heap accounting does not enforce page permissions. Unsupported instructions and calls stop the interpreter and report the guest PC. There is no dynamic linking, SELF loading, SPU execution or game support.
 

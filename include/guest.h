@@ -5,6 +5,9 @@
 #include "raw_spu.h"
 typedef struct {
     SpuStats spu;
+    unsigned opens, bytes, imports;
+    char module[48];
+    uint32_t nid;
     uint32_t entry, toc, pc, opcode, exit_code;
     uint64_t steps, syscall_id;
     PpuStatus status;
@@ -14,4 +17,5 @@ typedef struct {
 } GuestReport;
 // Returns NULL once execution started. Inspect status and exited for the outcome.
 const char *guest_run_file(const char *path, GuestReport *out);
+const char *guest_run_disc(const char *path,const char *disc,GuestReport *out);
 #endif

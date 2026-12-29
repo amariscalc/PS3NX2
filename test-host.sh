@@ -9,7 +9,7 @@ trap 'rm -rf "$tmp"' EXIT
 "$tmp/test_platform"
 
 python3 tools/demo.py "$tmp/demo.elf"
-"${CC:-cc}" -std=c11 -O2 -Wall -Wextra -Werror -Iinclude source/ppu.c source/elf64.c source/guest.c tests/test_guest.c -o "$tmp/guest"
+"${CC:-cc}" -std=c11 -O2 -Wall -Wextra -Werror -Iinclude source/ppu.c source/elf64.c source/guest.c source/vfs.c tests/test_guest.c -o "$tmp/guest"
 "$tmp/guest" "$tmp/demo.elf"
 
 # The upstream-backed mode is required when WITH_RPCS3=1.
@@ -35,16 +35,16 @@ if [[ -f "$upstream/rpcs3/Emu/Cell/PPUOpcodes.h" ]]; then
         "$tmp/rpcs3_ppu.o" "$tmp/rpcs3_platform.o" "$tmp/rpcs3_platform_tid.o" -o "$tmp/test_rpcs3_ppu"
     "$tmp/test_rpcs3_ppu"
     python3 tools/demo.py "$tmp/demo-rpcs3.elf"
-    for src in source/guest.c tests/test_guest.c; do
+    for src in source/guest.c source/vfs.c tests/test_guest.c; do
         "${CC:-cc}" -std=c11 -Wall -Wextra -Werror -pedantic -O2 -DPS3NX2_RPCS3 \
             -Iinclude -c "$src" -o "$tmp/$(basename "$src" .c).o"
     done
-    "${CXX:-c++}" "$tmp/ppu.o" "$tmp/elf64.o" "$tmp/guest.o" "$tmp/spu.o" "$tmp/test_guest.o" \
+    "${CXX:-c++}" "$tmp/ppu.o" "$tmp/elf64.o" "$tmp/guest.o" "$tmp/vfs.o" "$tmp/spu.o" "$tmp/test_guest.o" \
         "$tmp/rpcs3_ppu.o" "$tmp/rpcs3_platform.o" "$tmp/rpcs3_platform_tid.o" -o "$tmp/guest-rpcs3"
     "$tmp/guest-rpcs3" "$tmp/demo-rpcs3.elf"
     python3 tools/spu_demo.py "$tmp/SPUDMA.ELF"
     "${CC:-cc}" -std=c11 -O2 -Wall -Wextra -Werror -Iinclude -c tests/test_dma.c -o "$tmp/dma.o"
-    "${CXX:-c++}" "$tmp/ppu.o" "$tmp/elf64.o" "$tmp/guest.o" "$tmp/spu.o" "$tmp/dma.o" \
+    "${CXX:-c++}" "$tmp/ppu.o" "$tmp/elf64.o" "$tmp/guest.o" "$tmp/vfs.o" "$tmp/spu.o" "$tmp/dma.o" \
         "$tmp/rpcs3_ppu.o" "$tmp/rpcs3_platform.o" "$tmp/rpcs3_platform_tid.o" -o "$tmp/dma"
     "$tmp/dma" "$tmp/SPUDMA.ELF"
     echo "PASS: PPU and ELF regression suite with RPCS3 bitfields and dispatch"
@@ -75,12 +75,12 @@ fi
 python3 -B tests/test_pack.py
 
 python3 tools/memory_demo.py "$tmp/MEMORY.ELF"
-"${CC:-cc}" -std=c11 -O2 -Wall -Wextra -Werror -Iinclude source/ppu.c source/elf64.c source/guest.c tests/test_core40.c -o "$tmp/core40"
+"${CC:-cc}" -std=c11 -O2 -Wall -Wextra -Werror -Iinclude source/ppu.c source/elf64.c source/guest.c source/vfs.c tests/test_core40.c -o "$tmp/core40"
 "$tmp/core40"
 "$tmp/core40" "$tmp/MEMORY.ELF"
 if [[ -x "$tmp/guest-rpcs3" ]]; then
     "${CC:-cc}" -std=c11 -O2 -Wall -Wextra -Werror -Iinclude -c tests/test_core40.c -o "$tmp/core40.o"
-    "${CXX:-c++}" "$tmp/ppu.o" "$tmp/elf64.o" "$tmp/guest.o" "$tmp/spu.o" "$tmp/core40.o" \
+    "${CXX:-c++}" "$tmp/ppu.o" "$tmp/elf64.o" "$tmp/guest.o" "$tmp/vfs.o" "$tmp/spu.o" "$tmp/core40.o" \
         "$tmp/rpcs3_ppu.o" "$tmp/rpcs3_platform.o" "$tmp/rpcs3_platform_tid.o" -o "$tmp/core-rpcs3"
     "$tmp/core-rpcs3"
     "$tmp/core-rpcs3" "$tmp/MEMORY.ELF"
@@ -88,9 +88,21 @@ if [[ -x "$tmp/guest-rpcs3" ]]; then
 fi
 
 "${CC:-cc}" -std=c11 -O2 -Wall -Wextra -Werror -Iinclude -DPS3NX2_VERSION='"preview"' \
-    -DPS3NX2_DRAKO3D -DPS3NX2_SHADERS source/aurora.c tests/preview_aurora.c -lm -o "$tmp/preview"
+    -DPS3NX2_DRAKO3D -DPS3NX2_SHADERS source/aurora.c source/catalog.c tests/preview_aurora.c -lm -o "$tmp/preview"
 for frame in "1 0" "2.2 0" "2.9 0" "4 0" "4 1" "4 2"; do
     "$tmp/preview" $frame > "$tmp/frame"
     test "$(wc -c < "$tmp/frame")" -eq 8294400
 done
 echo "PASS: Aurora opening, transition and all three views"
+
+python3 tools/vfs_demo.py "$tmp/library"
+"${CC:-cc}" -std=c11 -O2 -Wall -Wextra -Werror -Iinclude -c source/catalog.c -o "$tmp/catalog.o"
+"${CC:-cc}" -std=c11 -O2 -Wall -Wextra -Werror -Iinclude -c tests/test_catalog.c -o "$tmp/check_library.o"
+if [[ -x "$tmp/guest-rpcs3" ]]; then
+    "${CXX:-c++}" "$tmp/ppu.o" "$tmp/elf64.o" "$tmp/guest.o" "$tmp/vfs.o" "$tmp/spu.o" \
+        "$tmp/rpcs3_ppu.o" "$tmp/rpcs3_platform.o" "$tmp/rpcs3_platform_tid.o" \
+        "$tmp/catalog.o" "$tmp/check_library.o" -lm -o "$tmp/check_library"
+else
+    "${CC:-cc}" -std=c11 -O2 -Iinclude source/{ppu,guest,vfs,elf64}.c "$tmp/catalog.o" "$tmp/check_library.o" -lm -o "$tmp/check_library"
+fi
+"$tmp/check_library" "$tmp/library/"

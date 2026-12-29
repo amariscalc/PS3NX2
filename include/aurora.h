@@ -1,8 +1,9 @@
 #pragma once
 #include <stdint.h>
+#include "catalog.h"
 enum { AURORA_W=1920, AURORA_H=1080 };
 typedef struct {
-    char files[32][128];
+    Title titles[CATALOG_MAX];
     unsigned count, selected, tab, test;
     char result[3][192];
     char gpu[96];

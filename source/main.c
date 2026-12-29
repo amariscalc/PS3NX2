@@ -83,46 +83,45 @@ static void activity(const char *msg) {
 }
 
 static void scan_files(void) {
-    DIR *dir=opendir(ROOT);
-    if (!dir) return;
-    struct dirent *e;
-    while (ui.count<32 && (e=readdir(dir))) {
-        size_t n=strlen(e->d_name);
-        if (n<5 || n>=sizeof ui.files[0] || strcasecmp(e->d_name+n-4,".elf") ||
-            strchr(e->d_name,'/') || strchr(e->d_name,':')) continue;
-        unsigned at=ui.count++;
-        if (!strcasecmp(e->d_name,"BOOT.ELF") && at) {
-            memcpy(ui.files[at],ui.files[0],sizeof ui.files[0]);
-            at=0;
-        }
-        memcpy(ui.files[at],e->d_name,n+1);
-    }
-    closedir(dir);
+    ui.count=catalog_scan(ui.titles,ROOT);
+    ui.selected=0;
 }
 
 static void boot_elf(void) {
     static GuestReport r;
-    char path[192];
-    snprintf(path,sizeof path,ROOT "%s",ui.files[ui.selected]);
+    const Title *title=ui.titles+ui.selected;
     if (!ui.count) { activity("No hay archivos ELF"); return; }
-    const char *err = guest_run_file(path,&r);
+    if(!title->runnable) {
+        activity(title->title);
+        strcpy(ui.result[1],"Solo ficha. Falta USRDIR/BOOT.ELF compatible.");
+        snprintf(ui.result[2],192,"%s   %s   %s",title->id,title->version,title->category);
+        return;
+    }
+    const char *err=guest_run_disc(title->path,title->disc,&r);
     FILE *log=fopen(ROOT "last-run.txt","w");
     if (log) {
         fprintf(log,"PS3NX2 %s %s\n%s\nentry=%08X toc=%08X pc=%08X opcode=%08X steps=%llu last_sc=%llu exited=%d exit=%u\n%s\n",
-            PS3NX2_VERSION,ui.files[ui.selected],err ? err : ppu_status(r.status),
+            PS3NX2_VERSION,title->title,err ? err : ppu_status(r.status),
             (unsigned)r.entry,(unsigned)r.toc,(unsigned)r.pc,(unsigned)r.opcode,
             (unsigned long long)r.steps,(unsigned long long)r.syscall_id,r.exited,(unsigned)r.exit_code,r.tty);
         fprintf(log,"SPU steps=%u pc=%08X op=%08X GET=%u PUT=%u mailbox=%u/%u\n",
             (unsigned)r.spu.steps,(unsigned)r.spu.pc,(unsigned)r.spu.opcode,
             (unsigned)r.spu.get_bytes,(unsigned)r.spu.put_bytes,(unsigned)r.spu.received,(unsigned)r.spu.sent);
+        fprintf(log,"VFS opens=%u bytes=%u\n",r.opens,r.bytes);
+        if(r.imports) fprintf(log,"PRX imports=%u first=%s NID=%08X\n",r.imports,r.module,(unsigned)r.nid);
         fclose(log);
     }
-    activity(err ? err : ui.files[ui.selected]);
-    if (err) return;
+    activity(err ? err : title->title);
+    if (err) {
+        if(r.imports) snprintf(ui.result[1],192,"%u imports   /   %s   /   NID %08X",r.imports,r.module,(unsigned)r.nid);
+        return;
+    }
     snprintf(ui.result[1],192,"%s   /   %llu pasos   /   PC %08X   /   Op %08X",
         ppu_status(r.status),(unsigned long long)r.steps,(unsigned)r.pc,(unsigned)r.opcode);
     r.tty[strcspn(r.tty,"\r\n")]=0;
-    if (r.spu.steps && r.exited)
+    if(r.opens && r.exited)
+        snprintf(ui.result[2],192,"LV2 exit %u   /   VFS %u archivos   /   %u bytes",(unsigned)r.exit_code,r.opens,r.bytes);
+    else if (r.spu.steps && r.exited)
         snprintf(ui.result[2],192,"LV2 exit %u   /   SPU %u   /   GET %u    PUT %u   /   Buzones %u - %u",
             (unsigned)r.exit_code,(unsigned)r.spu.steps,(unsigned)r.spu.get_bytes,(unsigned)r.spu.put_bytes,
             (unsigned)r.spu.received,(unsigned)r.spu.sent);
@@ -177,6 +176,8 @@ static void input(u64 k) {
         if(!ui.tab) boot_elf();
         else if(ui.tab==1) diagnose(ui.test);
         else schedule(!ui.test);
+    } else if(k&HidNpadButton_Minus) {
+        scan_files(); ui.tab=0; activity("Biblioteca actualizada");
     } else if(k&HidNpadButton_ZL) boot_elf();
     else if(k&HidNpadButton_ZR) diagnose(1);
     else if(k&HidNpadButton_X) diagnose(2);

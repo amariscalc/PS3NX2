@@ -124,3 +124,43 @@ int elf64_selftest(void) {
         entry!=77 || memcmp(before,ram,sizeof(ram))) return 0;
     return 1;
 }
+
+// Inspect the process PRX parameter segment after mapping a static executable.
+int elf64_imports(const uint8_t *f,size_t n,const uint8_t *ram,size_t size,
+                  unsigned *imports,char module[48],uint32_t *nid) {
+    if(n<64 || u16(f+54)!=56) return 0;
+    uint64_t ph=u64(f+32);
+    unsigned count=u16(f+56);
+    if(count>32 || !within(ph,56u*count,n)) return 0;
+    for(unsigned i=0;i<count;i++) {
+        const uint8_t *h=f+ph+i*56;
+        if(u32(h)!=0x60000002 || !u64(h+32)) continue;
+        uint64_t addr=u64(h+16);
+        if(u64(h+32)<32 || !within(addr,32,size)) return 0;
+        const uint8_t *prx=ram+addr;
+        if(u32(prx+4)!=0x1b434cec) return 0;
+        uint32_t off=u32(prx+24),end=u32(prx+28);
+        if(end<off || end>size || end-off>65536) return 0;
+        while(off<end) {
+            const uint8_t *lib=ram+off;
+            unsigned step=lib[0] ? lib[0] : 44;
+            if(step<28 || step>end-off) return 0;
+            unsigned funcs=u16(lib+6),vars=u16(lib+8)+u16(lib+10);
+            uint32_t name=u32(lib+16),ids=u32(lib+20);
+            if(name>=size || (funcs && !within(ids,4u*funcs,size))) return 0;
+            if(!*imports && (funcs||vars)) {
+                unsigned k=0;
+                for(; k<47 && k<size-name && ram[name+k];k++) {
+                    unsigned c=ram[name+k];
+                    module[k]=c>=32 && c<127 ? (char)c : '?';
+                }
+                module[k]=0;
+                *nid=funcs?u32(ram+ids):0;
+            }
+            if(funcs+vars>1000000u-*imports) return 0;
+            *imports+=funcs+vars;
+            off+=step;
+        }
+    }
+    return 1;
+}
