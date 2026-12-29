@@ -353,8 +353,7 @@ SpuStatus spu_step(Spu *s) {
 SpuStatus spu_run(Spu *s,unsigned budget) {
     if (s->state!=SPU_RUNNING) return SPU_OK;
     spu_decode(0,NULL);
-    SpuStatus rc=drain(s); // transfers issued before this slice complete now
-    if (rc) return rc;
+    SpuStatus rc=SPU_OK;
     if (s->interrupts) spu_deliver(s);
     s->stalled=0;
     if (s->cache) rc=spu_cache_run(s->cache,s,budget);
@@ -364,8 +363,9 @@ SpuStatus spu_run(Spu *s,unsigned budget) {
             if (s->stats->limit!=UINT64_MAX && s->stats->steps>=(s->stats->limit?s->stats->limit:1000000)) { rc=SPU_LIMIT; break; }
         platform_float_leave(old);
     }
-    if (!rc && s->state!=SPU_RUNNING) rc=drain(s); // the MFC outlives the program
     if (rc==SPU_STALL) { s->stalled=1; ++s->stats->stalls; rc=SPU_OK; }
+    // Queued transfers finish by the end of the slice, also after the program stopped.
+    if (!rc) rc=drain(s);
     return rc==SPU_HALTED?SPU_OK:rc;
 }
 Spu *spu_create(uint8_t *ram,size_t size,GuestMap *map,SpuStats *stats) {

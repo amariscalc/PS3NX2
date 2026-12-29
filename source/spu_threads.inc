@@ -325,6 +325,7 @@ static int spu_live(const Session *s) {
 static PpuStatus spu_slice(Session *s,unsigned budget,int *progress) {
     SpuStats *stats=&s->report->spu;
     uint64_t before=stats->steps;
+    uint32_t stored=stats->put_bytes;
     unsigned room=USABLE_SPUS;
     SpuStatus rc=SPU_OK;
     for (unsigned i=0;i<s->limit;i++) if (s->raw[i]) {
@@ -354,6 +355,7 @@ static PpuStatus spu_slice(Session *s,unsigned budget,int *progress) {
         }
         if (stats->steps!=start) { room-=g->count<room?g->count:room; g->served=++s->spus->clock; }
     }
+    if (stats->put_bytes!=stored) s->threads[s->current].cpu.reserved_bytes=0; // others lost theirs when switched out
     *progress=stats->steps!=before;
     return PPU_OK;
 }
@@ -672,4 +674,63 @@ static PpuStatus spu_call(Ppu *c,Session *s) {
     }
     default: return PPU_UNSUPPORTED; // RawSPU interrupt tags
     }
+}
+// Runtime library wrappers. Direct images keep their segment list in guest memory.
+static PpuStatus spu_library(Ppu *c,Session *s) {
+    uint64_t *r=c->gpr;
+    unsigned id=(unsigned)r[11];
+    if (!s->spus && !(s->spus=calloc(1,sizeof *s->spus))) return reply(c,E_NOMEM);
+    if (id==H_SYS_SPU_IMAGE_CLOSE) {
+        if (!pointer(c,r[3],16,4)) return PPU_BAD_ADDRESS;
+        if (get32(c,r[3])==1) { r[11]=158; return image_call(c,s); }
+        if (get32(c,r[3])) return reply(c,E_INVAL);
+        return reply(c,heap_free(s,get32(c,r[3]+8))?0:E_INVAL);
+    }
+    if (id==H_SYS_SPU_IMAGE_IMPORT) { // image, source, type
+        if (!pointer(c,r[3],16,4)) return PPU_BAD_ADDRESS;
+        uint32_t source=(uint32_t)r[4],size=52;
+        const uint8_t *h=ppu_at(c,source,52);
+        if (!h) return PPU_BAD_ADDRESS;
+        if (memcmp(h,"\177ELF",4)) return reply(c,E_NOEXEC); // SELF wrapped images go through sys_spu_image_open
+        uint32_t table=be32(h+28),count=(uint32_t)h[44]<<8|h[45];
+        if (count>SEGMENTS || table>0x1000000) return reply(c,E_NOEXEC);
+        for (uint32_t i=0;i<count;i++) {
+            const uint8_t *p=ppu_at(c,(uint64_t)source+table+32*i,32);
+            if (!p) return PPU_BAD_ADDRESS;
+            uint32_t end=be32(p+4)+be32(p+16);
+            if (end>0x1000000) return reply(c,E_NOEXEC);
+            if (end>size) size=end;
+            if (table+32*i+32>size) size=table+32*i+32;
+        }
+        if (!r[5]) { r[5]=size; r[11]=157; return image_call(c,s); }
+        const uint8_t *file=ppu_at(c,source,size);
+        SpuImage image;
+        if (!file) return PPU_BAD_ADDRESS;
+        uint32_t rc=spu_elf(file,size,&image);
+        if (rc) return reply(c,rc);
+        uint32_t list=heap_alloc(s,image.count*24,16);
+        if (!list) return reply(c,E_NOMEM);
+        for (unsigned i=0;i<image.count;i++) {
+            const SpuSegment *g=image.segment+i;
+            uint32_t at=list+24*i;
+            ppu_write32(c,at,g->type); ppu_write32(c,at+4,g->ls); ppu_write32(c,at+8,g->size);
+            ppu_write32(c,at+12,g->type==SEG_FILL?0:g->address+source); put64(c,at+16,0);
+        }
+        image_write(c,(uint32_t)r[3],0,image.entry,list,image.count);
+        return reply(c,0);
+    }
+    if (r[3]>=s->limit || !s->raw[r[3]]) return reply(c,E_SRCH);
+    SpuImage image,*kernel=NULL;
+    uint32_t rc;
+    if (id==H_SYS_RAW_SPU_IMAGE_LOAD) rc=image_read(c,s,r[4],&image,&kernel);
+    else {
+        char name[256]; unsigned n=0; const uint8_t *p; uint8_t *data; size_t size;
+        while (n<255 && (p=ppu_at(c,r[4]+n,1)) && *p) name[n++]=(char)*p;
+        name[n]=0;
+        if (!pointer(c,r[5],4,4)) return PPU_BAD_ADDRESS;
+        if (!vfs_load(&s->fs,name,&data,&size)) return reply(c,E_NOENT);
+        rc=image_create(s,data,size,&kernel);
+        if (!rc) { image=*kernel; ppu_write32(c,r[5],image.entry); }
+    }
+    return reply(c,rc?rc:deploy(c,s->raw[r[3]],&image,kernel));
 }

@@ -6,22 +6,38 @@
 
 static uint64_t be(const uint8_t *p,unsigned n) { uint64_t v=0; while (n--) v=v<<8|*p++; return v; }
 static int within(uint64_t off,uint64_t len,uint64_t limit) { return off<=limit && len<=limit-off; }
-typedef struct { const char *module; uint32_t nid; unsigned call; const char *name; } HleEntry;
+typedef struct { const char *module; uint32_t nid; unsigned call; const char *name; HleLevel level; } HleEntry;
 static const HleEntry hle[]={
-#define HLE(module,nid,call,name) {module,nid,call,name},
+#define HLE(module,nid,call,name,level) {module,nid,call,name,level},
 #include "hle_table.inc"
 #undef HLE
 };
-unsigned hle_find(const char *module,uint32_t nid) {
-    for (unsigned i=0;i<sizeof hle/sizeof *hle;i++)
-        if (hle[i].nid==nid && !strcmp(hle[i].module,module)) return hle[i].call;
-    return 0;
-}
-const char *hle_name(const char *module,uint32_t nid) {
-    for (unsigned i=0;i<sizeof hle/sizeof *hle;i++)
-        if (hle[i].nid==nid && !strcmp(hle[i].module,module)) return hle[i].name;
+// Functions the registry can name but not run. A module row has no function name.
+typedef struct { uint32_t nid; const char *name; HleLevel level; } KnownName;
+static const KnownName known[]={
+#define MODULE(name) {0,name,HLE_COMPLETE},
+#define NAME(nid,name,level) {nid,name,level},
+#include "hle_names.inc"
+#undef MODULE
+#undef NAME
+};
+static const HleEntry *find_entry(const char *module,uint32_t nid) {
+    for (unsigned i=0;i<sizeof hle/sizeof *hle;i++) if (hle[i].nid==nid && !strcmp(hle[i].module,module)) return hle+i;
     return NULL;
 }
+unsigned hle_find(const char *module,uint32_t nid) { const HleEntry *e=find_entry(module,nid); return e?e->call:0; }
+HleLevel hle_level(const char *module,uint32_t nid,const char **name) {
+    const HleEntry *e=find_entry(module,nid);
+    if (e) { if (name) *name=e->name; return e->level; }
+    const char *current="";
+    for (unsigned i=0;i<sizeof known/sizeof *known;i++) {
+        if (known[i].level==HLE_COMPLETE) current=known[i].name;
+        else if (known[i].nid==nid && !strcmp(current,module)) { if (name) *name=known[i].name; return known[i].level; }
+    }
+    if (name) *name=NULL;
+    return HLE_UNKNOWN;
+}
+const char *hle_name(const char *module,uint32_t nid) { const char *n; hle_level(module,nid,&n); return n; }
 const char *hle_call_name(unsigned call) {
     for (unsigned i=0;i<sizeof hle/sizeof *hle;i++) if (hle[i].call==call) return hle[i].name;
     return NULL;

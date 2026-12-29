@@ -95,11 +95,8 @@ SECTIONS {{
   /DISCARD/ : {{ *(.comment .note* .gnu.attributes .eh_frame*) }}
 }}
 """
-def stubs(out):
-    crt=imports(TITLE+["module_mix"],[("module_counter","TestModule")])
-    # Entry registers: r3 argc, r4 argv, r7 thread, r8 to r10 the TLS template.
-    crt+=descriptor("entry_descriptor","_start")+descriptor("worker_descriptor","worker_body")+descriptor("once_descriptor","once_body")
-    crt+="""
+# Entry registers: r3 argc, r4 argv, r7 thread, r8 to r10 the TLS template.
+STARTUP="""
 .text
 ._start:
 stdu 1,-160(1)
@@ -122,9 +119,14 @@ nop
 .section .prxparam,"a"
 .long 40,0x1b434cec,4,0,0,0,lib_stub_start,lib_stub_end,0x01010000,0
 """
+TITLE_SCRIPT=SCRIPT.format(text="0x10200",data="0x10000000",extra="tls PT_TLS; param 0x60000001; prxparam 0x60000002;",
+    param=":param",prx=":prxparam",tls=".tdata : { *(.tdata .tdata.*) } :data :tls\n  .tbss : { *(.tbss .tbss.*) } :data :tls")
+def stubs(out):
+    crt=imports(TITLE+["module_mix"],[("module_counter","TestModule")])
+    crt+=descriptor("entry_descriptor","_start")+descriptor("worker_descriptor","worker_body")+descriptor("once_descriptor","once_body")
+    crt+=STARTUP
     (out/"title.S").write_text(crt)
-    (out/"title.ld").write_text(SCRIPT.format(text="0x10200",data="0x10000000",extra="tls PT_TLS; param 0x60000001; prxparam 0x60000002;",
-        param=":param",prx=":prxparam",tls=".tdata : { *(.tdata .tdata.*) } :data :tls\n  .tbss : { *(.tbss .tbss.*) } :data :tls"))
+    (out/"title.ld").write_text(TITLE_SCRIPT)
     mod=imports(["_sys_strlen"])
     mod+=descriptor("start_descriptor","start_body")+descriptor("stop_descriptor","stop_body")+descriptor("mix_descriptor","mix_body")
     mod+=f"""
@@ -155,6 +157,15 @@ module_info: .short 0
 """
     (out/"module.S").write_text(mod)
     (out/"module.ld").write_text(SCRIPT.format(text="0",data="ALIGN(0x10000)",extra="",param="",prx="",tls="").replace("ENTRY(entry_descriptor)\n",""))
+
+def guest(out,name,undefined):
+    """Import stubs for a stand-alone guest: undefined symbols found in the import library."""
+    crt=imports([n for n in undefined if n in LIBRARY])
+    crt+=descriptor("entry_descriptor","_start")
+    for n in undefined:
+        if n.endswith("_descriptor"): crt+=descriptor(n,n[:-11])
+    (out/f"{name}.crt.S").write_text(crt+STARTUP)
+    (out/"guest.ld").write_text(TITLE_SCRIPT)
 
 def headers(raw):
     off=struct.unpack_from(">Q",raw,32)[0]; count=struct.unpack_from(">H",raw,56)[0]
@@ -251,4 +262,6 @@ def pack(out):
     (out/"encrypted.self").write_bytes(retail)
     print(f"title {len(elf)} bytes, module {len(prx)} bytes, compressed SELF {len(fself(elf,True))} bytes")
 if __name__=="__main__":
-    {"stubs":stubs,"pack":pack}[sys.argv[1]](Path(sys.argv[2]))
+    if sys.argv[1]=="guest": guest(Path(sys.argv[2]),sys.argv[3],sys.argv[4:])
+    elif sys.argv[1]=="link": Path(sys.argv[3]).write_bytes(title(Path(sys.argv[2]).read_bytes()))
+    else: {"stubs":stubs,"pack":pack}[sys.argv[1]](Path(sys.argv[2]))

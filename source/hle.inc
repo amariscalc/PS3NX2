@@ -517,6 +517,7 @@ static PpuStatus runtime_call(Ppu *c,Session *s) {
         uint32_t at=(uint32_t)(id==H_SYS_FREE?a:b);
         return reply(c,!at || heap_free(s,at)?0:E_INVAL);
     }
+    case H_SYS_SPU_IMAGE_IMPORT: case H_SYS_SPU_IMAGE_CLOSE: case H_SYS_RAW_SPU_LOAD: case H_SYS_RAW_SPU_IMAGE_LOAD: return spu_library(c,s);
     case H_CONSOLE_PUTC: { char ch=(char)a; tty_text(s,&ch,1); return PPU_OK; }
     case H_CONSOLE_WRITE: {
         const uint8_t *p=ppu_at(c,a,(uint32_t)b);

@@ -43,7 +43,11 @@ int loader_unload(Ppu *mem,Linker *link,PrxModule *module);
 int loader_link_exports(Ppu *mem,Linker *link,uint32_t start,uint32_t end,unsigned owner,PrxModule *specials);
 int loader_link_imports(Ppu *mem,Linker *link,uint32_t start,uint32_t end,unsigned owner);
 void loader_release(Linker *link);
+// Registry classification of an imported function.
+typedef enum { HLE_UNKNOWN, HLE_MISSING, HLE_INCOMPATIBLE, HLE_PARTIAL, HLE_COMPLETE } HleLevel;
+HleLevel hle_level(const char *module,uint32_t nid,const char **name);
 // Dispatch number for a function PS3NX2 implements, else 0.
 unsigned hle_find(const char *module,uint32_t nid);
+// The function's name, also when it is not implemented.
 const char *hle_name(const char *module,uint32_t nid);
 const char *hle_call_name(unsigned call);
