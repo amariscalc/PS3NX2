@@ -24,6 +24,6 @@ docker run --rm -v "$PWD:/build/PS3NX2" -w /build/PS3NX2 --entrypoint bash \
     ounce-devkit-ps3nx2:uam2 build-gpu.sh
 cp PS3NX2.nro "$out/"
 mkdir -p "$out/homebrew" "$out/dev_hdd0" "$out/dev_usb000"
-python3 tools/vfs_demo.py "$out"
+python3 tools/vfs_demo.py "$out" --imports
 find "$out" -type f -print0 | xargs -0 sha256sum
 mkdir -p "$out/licenses"; sed -n "/^ALTERNATIVE A - MIT License/,$ p" include/stb_image.h > "$out/licenses/stb_image.txt"; cp docs/aurora/*.txt "$out/licenses/"

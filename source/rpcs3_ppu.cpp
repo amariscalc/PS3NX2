@@ -23,6 +23,7 @@ extern "C" int rpcs3_ppu_encoding_selftest(void) {
 extern "C" Rpcs3PpuKind rpcs3_ppu_classify(uint32_t instruction) {
     // Use the original RPCS3 17-bit instruction lookup table and instruction types.
     static const ppu_decoder<ppu_itype> decoder;
+    if ((instruction & ~1u)==0x4e800420u) return RPCS3_PPU_BCLR;
     switch (decoder.decode(instruction)) {
     case ppu_itype::MULLI: return RPCS3_PPU_MULLI;
     case ppu_itype::CMPI: return RPCS3_PPU_CMPI;

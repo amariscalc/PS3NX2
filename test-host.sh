@@ -106,3 +106,14 @@ else
     "${CC:-cc}" -std=c11 -O2 -Iinclude source/{ppu,guest,vfs,elf64}.c "$tmp/catalog.o" "$tmp/check_library.o" -lm -o "$tmp/check_library"
 fi
 "$tmp/check_library" "$tmp/library/"
+
+python3 tools/vfs_demo.py "$tmp/imports" --imports
+disc="$tmp/imports/games/AuroraImports/PS3_GAME"
+"${CC:-cc}" -std=c11 -O2 -Wall -Wextra -Werror -Iinclude source/{ppu,guest,vfs,elf64}.c tests/test_imports.c -o "$tmp/import-test"
+"$tmp/import-test" "$disc/USRDIR/BOOT.ELF" "$disc"
+if [[ -x "$tmp/guest-rpcs3" ]]; then
+    python3 tools/vfs_demo.py "$tmp/imports" --imports
+    "${CC:-cc}" -std=c11 -Iinclude -c tests/test_imports.c -o "$tmp/import.o"
+    "${CXX:-c++}" "$tmp"/{ppu,elf64,guest,vfs,spu,import,rpcs3_ppu,rpcs3_platform,rpcs3_platform_tid}.o -o "$tmp/import-rpcs3"
+    "$tmp/import-rpcs3" "$disc/USRDIR/BOOT.ELF" "$disc"
+fi

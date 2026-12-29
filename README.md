@@ -32,7 +32,7 @@
 | PPU | Selected integer, floating-point and VMX instructions; static PPC64 ELF execution |
 | SPU | One cooperative RawSPU context, mailbox and synchronous aligned MFC GET/PUT |
 | LV2 | Selected process, memory, TTY, RawSPU and read-only filesystem calls |
-| ELF | Big-endian ELF64, direct or descriptor entry, PRX import inspection |
+| ELF | Big-endian ELF64, direct or descriptor entry, PRX import inspection and limited sys_fs binding |
 | Storage | Scoped read-only VFS, file open/read/seek/close |
 | Graphics | Independent Drako3D transfer and presentation tests; optional UAM2 shader compilation |
 
@@ -70,6 +70,7 @@ These are expected results for bundled deterministic programs, not a claim that 
 | MEMORY.ELF | 73 | Guest allocation, access and release |
 | SPUDMA.ELF | 42 | RawSPU, DMA and mailbox (34 SPU instructions) |
 | Aurora Lab | 83 | Disc VFS seek/read (34 steps) |
+| Import Lab | 83 | Four sys_fs imports through PPU descriptors (62 steps) |
 
 Execution reports are written to last-run.txt. GPU diagnostics use sdmc:/PS3NX2-gpu.log.
 
@@ -117,7 +118,7 @@ Host tests do not establish native GPU or NRO compatibility. The repository incl
 
 ## Current limitations
 
-Guest memory is bounded to 32 MiB plus a 16 MiB heap; the interpreter stops after one million instructions or on unsupported operations. ELF files are limited to 16 MiB. PRX imports are inspected but not linked. SELF loading, full LV2 scheduling, asynchronous DMA, SPU thread groups, general PSL1GHT services, RSX command emulation, audio and commercial game execution are not implemented. Graphics diagnostics are independent of guest execution. VFS access is read-only, with eight simultaneous files and a 16 MiB read budget per run.
+Guest memory is bounded to 32 MiB plus a 16 MiB heap; the interpreter stops after one million instructions or on unsupported operations. ELF files are limited to 16 MiB. Static ELF imports support up to 128 writable function slots for sys_fs open, read, seek and close. Unknown imports stop execution. Dynamic PRX loading remains unsupported. SELF loading, full LV2 scheduling, asynchronous DMA, SPU thread groups, general PSL1GHT services, RSX command emulation, audio and commercial game execution are not implemented. Graphics diagnostics are independent of guest execution. VFS access is read-only, with eight simultaneous files and a 16 MiB read budget per run.
 
 ## Credits and licensing
 

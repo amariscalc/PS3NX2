@@ -92,8 +92,8 @@ static void wordmark(int x,int y){static const uint32_t c[3]={C(79,227,193),C(10
  for(int i=0;i<WORDMARK_W;i++){int t=i*510/(WORDMARK_W-1);uint32_t color=t<=255?mix(c[0],c[1],(unsigned)t):mix(c[1],c[2],(unsigned)(t-255));
   for(int j=0;j<WORDMARK_H;j++){unsigned a=wordmark_px[j*WORDMARK_W+i];if(a)pixel_hd(sp(x)+i,sp(y)+j,color,a*text_alpha/255);}}}
 static float ease(double t,double from,double to){float v=(float)fmin(fmax((t-from)/(to-from),0),1);return v*v*(3-2*v);}
-static float line_far(float px,float py,float ax,float ay,float bx,float by){
- float dx=bx-ax,dy=by-ay,n=dx*dx+dy*dy,u=n>0?fminf(fmaxf(((px-ax)*dx+(py-ay)*dy)/n,0),1):0;dx=px-ax-u*dx;dy=py-ay-u*dy;return sqrtf(dx*dx+dy*dy);}
+static float line_squared(float px,float py,float ax,float ay,float bx,float by){
+ float dx=bx-ax,dy=by-ay,n=dx*dx+dy*dy,u=n>0?((px-ax)*dx+(py-ay)*dy)/n:0;u=u<0?0:u>1?1:u;dx=px-ax-u*dx;dy=py-ay-u*dy;return dx*dx+dy*dy;}
 /* the P of the logo, with its glow: its box's corner, its size (1: 128 x 144) and how much of it is drawn, up to 1 */
 static void mark(float x0,float y0,float size,float part){
  static const float at[7][2]={{18,134},{18,10},{88,10},{111,30},{111,65},{88,84},{18,84}};float pt[7][2];
@@ -105,7 +105,11 @@ static void mark(float x0,float y0,float size,float part){
  float hx=end[n-1][0],hy=end[n-1][1];int head=part<1;
  for(int j=sp(y0-glow);j<sp(y0+144*size+glow);j++)for(int i=sp(x0-glow);i<sp(x0+128*size+glow);i++){
   float x=(i+.5f)/UI_SCALE,y=(j+.5f)/UI_SCALE,d=1e9f;
-  for(int k=0;k<n;k++)d=fminf(d,line_far(x,y,pt[k][0],pt[k][1],end[k][0],end[k][1]));
+  for(int k=0;k<n;k++){
+   float q=line_squared(x,y,pt[k][0],pt[k][1],end[k][0],end[k][1]);
+   if(q<d)d=q;
+  }
+  d=sqrtf(d);
   float r=head?hypotf(x-hx,y-hy):99;if(d>=glow&&r>=spark)continue;
   float g=fmaxf(0,1-d/glow);if(d>half)pixel_hd(i,j,ACCENT,(unsigned)(g*g*g*105));
   unsigned core=coverage((half-d)*UI_SCALE+.5f);if(core)pixel_hd(i,j,mix(ACCENT,WHITE,(unsigned)(fmaxf(0,1-d/half)*190)),core);
@@ -197,12 +201,19 @@ static void intro_logo(double t,float light){
 }
 static void intro_draw(double t){intro_sky(t,ease(t,0,.9),0,screen);mark(576,218,1,ease(t,.25,1.2));intro_logo(t,1);}
 /* `u` seconds after the opening's time `t`: `to` is the first screen, without its logo, and `sky` what was behind (no GPU) */
+// Independent byte lanes allow SIMD without changing integer rounding.
+static void fade(unsigned char *restrict dst,const unsigned char *src,
+                 const unsigned char *target,unsigned a) {
+ for(size_t i=0;i<(size_t)W*H*4;i++)
+  dst[i]=(unsigned char)((src[i]*(255-a)+target[i]*a)/255);
+}
 static void intro_fly(double t,double u,const uint32_t *to,const uint32_t *sky){
  float f=ease(u,0,INTRO_FLY),in=ease(u,.45,INTRO_ALL),end=ease(u,.7,INTRO_ALL);unsigned a=(unsigned)(in*255);
  if(using_gpu){intro_sky(t+u*.7,1-.12f*f,f,screen);}
  ring_light=in;
- if(a==255)memcpy(screen,to,(size_t)W*H*4);
- else for(size_t i=0;i<(size_t)W*H;i++)screen[i]=mix(sky?sky[i]:0,to[i],a);
+ if(!a && sky)memcpy(screen,sky,(size_t)W*H*4);
+ else if(a==255)memcpy(screen,to,(size_t)W*H*4);
+ else fade((unsigned char*)screen,(const unsigned char*)sky,(const unsigned char*)to,a);
  intro_logo(9,1-ease(u,0,.25));
  mark(576+(48-576)*f,218+(40-218)*f,1+(MARK_SIZE-1)*f,1);
  text_alpha=(unsigned)(255*end);if(text_alpha){text(90,57,180,"PS3NX2",F_HEAD,WHITE);wordmark(48,83);}text_alpha=255;
@@ -210,9 +221,12 @@ static void intro_fly(double t,double u,const uint32_t *to,const uint32_t *sky){
 
 
 static uint32_t *landing;
+// The launch loop freezes input until the transition ends or is skipped.
+static int sky_ready, menu_ready;
 #define FRAME_BYTES ((size_t)W*H*sizeof(uint32_t))
 int aurora_init(void) {
     if (!graphics_init()) { aurora_free(); return 0; }
+    sky_ready=menu_ready=0;
     landing=malloc(FRAME_BYTES);
     return 1;
 }
@@ -301,10 +315,19 @@ const uint32_t *aurora_render(const Aurora *ui,double elapsed) {
     clock_now=elapsed;
     if(elapsed<INTRO_TIME) { intro_draw(elapsed); return screen; }
     if(landing && elapsed<INTRO_TIME+INTRO_ALL) {
-        intro_sky(INTRO_TIME,1,0,bg);
-        sky_paint(screen,1);
-        menu(ui,0);
-        memcpy(landing,screen,FRAME_BYTES);
+        if(!sky_ready) {
+            intro_sky(INTRO_TIME,1,0,bg);
+            sky_ready=1;
+        }
+        // Split the two passes across frames during the opaque sky phase.
+        if(!menu_ready && elapsed>INTRO_TIME) {
+            uint32_t *frame=screen;
+            screen=landing;
+            sky_paint(screen,1);
+            menu(ui,0);
+            screen=frame;
+            menu_ready=1;
+        }
         intro_fly(INTRO_TIME,elapsed-INTRO_TIME,landing,bg);
     } else {
         free(landing); landing=NULL;

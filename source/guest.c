@@ -156,7 +156,9 @@ const char *guest_run_disc(const char *path,const char *disc,GuestReport *r) {
     if(!elf64_imports(file,(size_t)n,ram,RAM-STACK,&r->imports,r->module,&r->nid)) {
         error="Invalid PRX import table"; goto done;
     }
-    if(r->imports) { error="PRX imports unresolved"; goto done; }
+    if(r->imports && !elf64_link_fs(file,(size_t)n,ram,RAM-STACK+4096,r->toc)) {
+        error="PRX imports unresolved"; goto done;
+    }
     free(file); file = NULL;
     Ppu cpu;
     ppu_init(&cpu,ram,RAM+HEAP,r->entry);

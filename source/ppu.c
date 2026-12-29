@@ -253,7 +253,12 @@ PpuStatus ppu_step(Ppu *cpu) {
         default: return PPU_UNSUPPORTED;
         }
         break;
-    case 19: // exact unconditional blr only
+    case 19:
+        if ((insn & ~1u)==0x4e800420u) { // bctr / bctrl
+            if (lk) cpu->lr=next;
+            next=(uint32_t)cpu->ctr & ~3u;
+            break;
+        }
         if (insn != UINT32_C(0x4e800020)) return PPU_UNSUPPORTED;
         // A zero LR is the explicitly documented synthetic test return sentinel.
         if (cpu->lr == 0) { ++cpu->steps; return PPU_STOP; }

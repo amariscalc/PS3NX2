@@ -58,3 +58,32 @@ header=struct.pack(">16sHHIQQQIHHHHHH",b"\x7fELF\x02\x02\x01\x66",2,21,1,0x20000
 for flags,off,va,blob in [(5,4096,0x10000,text),(6,8192,0x20000,data)]:
     header+=struct.pack(">IIQQQQQQ",1,flags,off,va,va,len(blob),len(blob),4096)
 (usr/"BOOT.ELF").write_bytes(header.ljust(4096,b"\0")+text.ljust(4096,b"\0")+data)
+
+# A second disc calls the same services through imported OPDs and bctrl.
+if "--imports" in sys.argv:
+    import shutil
+    dest=root.parents[1]/"AuroraImports"/"PS3_GAME"
+    dest.mkdir(parents=True,exist_ok=True)
+    (dest/"USRDIR").mkdir(exist_ok=True)
+    for file in ("ICON0.PNG","USRDIR/AURORA.DAT"):
+        shutil.copyfile(root/file,dest/file)
+    (dest/"PARAM.SFO").write_bytes((root/"PARAM.SFO").read_bytes()
+        .replace(b"Aurora Lab",b"Import Lab").replace(b"NX2DEMO01",b"NX2DEMO02"))
+    data=bytearray(data.ljust(272,b"\0"))
+    struct.pack_into(">II16xII",data,128,32,0x1b434cec,0x200a0,0x200cc)
+    struct.pack_into(">BBHHHHH4xIII",data,160,44,0,1,9,4,0,0,0x200d0,0x200e0,0x200f0)
+    data[208:215]=b"sys_fs\0"
+    struct.pack_into(">4I",data,224,0x718bf5f8,0xa397d042,0x4d5ff8e2,0x2cb51f0d)
+    for j,num in enumerate([801,818,802,804]):
+        i=code.index(0x39600000|num)
+        # Branch to a private stub, load the descriptor and call through CTR.
+        code[i:i+2]=[0x48000000|((len(code)-i)*4),0x60000000]
+        code.extend([0x818200f0+4*j,0x818c0000,0x7d8903a6,0x4e800421])
+        code.append(0x48000000|(((i+2-len(code))*4)&0x03fffffc))
+    text=struct.pack(">%dI"%len(code),*code)
+    header=bytearray(header)
+    struct.pack_into(">H",header,56,3)
+    for i,blob in enumerate([text,data]):
+        struct.pack_into(">QQ",header,96+i*56,len(blob),len(blob))
+    header+=struct.pack(">IIQQQQQQ",0x60000002,4,8320,0x20080,0x20080,32,32,4)
+    (dest/"USRDIR/BOOT.ELF").write_bytes(header.ljust(4096,b"\0")+text.ljust(4096,b"\0")+data)

@@ -126,8 +126,30 @@ int elf64_selftest(void) {
 }
 
 // Inspect the process PRX parameter segment after mapping a static executable.
-int elf64_imports(const uint8_t *f,size_t n,const uint8_t *ram,size_t size,
-                  unsigned *imports,char module[48],uint32_t *nid) {
+// PSL1GHT libsysfs exports. Only calls implemented by the read-only VFS.
+static unsigned fs_call(uint32_t id) {
+    switch(id) {
+    case 0x718bf5f8: return 801;
+    case 0x4d5ff8e2: return 802;
+    case 0x2cb51f0d: return 804;
+    case 0xa397d042: return 818;
+    default: return 0;
+    }
+}
+typedef struct { uint32_t slot,call; } Binding;
+typedef struct { Binding list[128]; unsigned used; } Plan;
+static int writable_slot(const uint8_t *f,unsigned count,uint32_t slot) {
+    if(!slot || (slot&3)) return 0;
+    for(unsigned i=0;i<count;i++) {
+        const uint8_t *h=f+u64(f+32)+56*i;
+        uint64_t start=u64(h+16);
+        if(u32(h)==1 && (u32(h+4)&2) && slot>=start &&
+           within(slot-start,4,u64(h+40))) return 1;
+    }
+    return 0;
+}
+static int inspect(const uint8_t *f,size_t n,const uint8_t *ram,size_t size,
+                  unsigned *imports,char module[48],uint32_t *nid,Plan *plan) {
     if(n<64 || u16(f+54)!=56) return 0;
     uint64_t ph=u64(f+32);
     unsigned count=u16(f+56);
@@ -159,8 +181,48 @@ int elf64_imports(const uint8_t *f,size_t n,const uint8_t *ram,size_t size,
             }
             if(funcs+vars>1000000u-*imports) return 0;
             *imports+=funcs+vars;
+            if(plan && (funcs || vars)) {
+                uint32_t slots=u32(lib+24);
+                if(vars || funcs>128-plan->used || !within(name,7,size) ||
+                   memcmp(ram+name,"sys_fs",7) || !within(slots,4u*funcs,size)) return 0;
+                for(unsigned j=0;j<funcs;j++) {
+                    Binding b={slots+4*j,fs_call(u32(ram+ids+4*j))};
+                    if(!b.call || !writable_slot(f,count,b.slot)) return 0;
+                    for(unsigned k=0;k<plan->used;k++)
+                        if(plan->list[k].slot==b.slot) return 0;
+                    plan->list[plan->used++]=b;
+                }
+            }
             off+=step;
         }
+    }
+    return 1;
+}
+
+int elf64_imports(const uint8_t *f,size_t n,const uint8_t *ram,size_t size,
+                  unsigned *imports,char module[48],uint32_t *nid) {
+    return inspect(f,n,ram,size,imports,module,nid,NULL);
+}
+
+// Called after mapping. Reserve one page above the image for guest OPDs and
+// syscall veneers. Commit only after every import has been resolved.
+int elf64_link_fs(const uint8_t *f,size_t n,uint8_t *ram,size_t size,uint32_t toc) {
+    Plan plan={0};
+    unsigned imports=0;
+    char name[48];
+    uint32_t id;
+    if(size<4096 || size>UINT32_MAX || (size&3) ||
+       !inspect(f,n,ram,size-4096,&imports,name,&id,&plan) || !plan.used) return 0;
+    Ppu cpu;
+    ppu_init(&cpu,ram,size,0);
+    for(unsigned i=0;i<plan.used;i++) {
+        uint32_t opd=(uint32_t)size-4096+i*32;
+        ppu_write32(&cpu,plan.list[i].slot,opd);
+        ppu_write32(&cpu,opd,opd+8);
+        ppu_write32(&cpu,opd+4,toc);
+        ppu_write32(&cpu,opd+8,0x39600000u|plan.list[i].call);
+        ppu_write32(&cpu,opd+12,0x44000002u);
+        ppu_write32(&cpu,opd+16,0x4e800020u);
     }
     return 1;
 }
