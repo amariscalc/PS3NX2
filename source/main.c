@@ -8,6 +8,7 @@
 #include <string.h>
 #include "ppu.h"
 #include "guest.h"
+#include "report.h"
 #include "elf64.h"
 #include "platform_probe.h"
 #ifdef PS3NX2_RPCS3
@@ -115,6 +116,23 @@ static uint32_t guest_sticks(void *unused) {
     }
     return value;
 }
+// Titles from a disc follow the console clock. Bundled programs keep the
+// deterministic virtual clock their expected results depend on.
+static uint64_t guest_clock(void *unused) {
+    (void)unused;
+    return armTicksToNs(armGetSystemTick())/1000;
+}
+static void guest_idle(void *unused,uint32_t us) {
+    (void)unused;
+    svcSleepThread((s64)us*1000);
+}
+static int guest_poll(void *unused) {
+    (void)unused;
+    if (!appletMainLoop()) { application_ended=1; return 0; }
+    padUpdate(&pad);
+    return !(padGetButtonsDown(&pad)&HidNpadButton_Plus);
+}
+static int show(double);
 static void boot_elf(void) {
     static GuestReport r;
     const Title *title=ui.titles+ui.selected;
@@ -135,39 +153,20 @@ static void boot_elf(void) {
         snprintf(ui.result[2],192,"%s   %s   %s",title->id,title->version,title->category);
         return;
     }
-    const GuestIO io={NULL,present_guest,guest_buttons,play_guest,guest_sticks};
+    const GuestIO io={.present=present_guest,.buttons=guest_buttons,.audio=play_guest,.sticks=guest_sticks,
+        .budget=UINT64_MAX,.unbounded=1,.clock=title->disc[0]?guest_clock:NULL,.idle=guest_idle,.poll=guest_poll};
+    activity(title->title);
+    strcpy(ui.result[1],"En ejecución   /   Pulsa + para detener");
+    show(4.0);
     const char *err=guest_run_io(title->path,title->disc,&r,&io);
     finish_audio(!err && r.exited);
     FILE *log=fopen(ROOT "last-run.txt","w");
     if (log) {
-        fprintf(log,"PS3NX2 %s %s\n%s\nentry=%08X toc=%08X pc=%08X opcode=%08X steps=%llu last_sc=%llu exited=%d exit=%u\n%s\n",
-            PS3NX2_VERSION,title->title,err ? err : ppu_status(r.status),
-            (unsigned)r.entry,(unsigned)r.toc,(unsigned)r.pc,(unsigned)r.opcode,
-            (unsigned long long)r.steps,(unsigned long long)r.syscall_id,r.exited,(unsigned)r.exit_code,r.tty);
-        if (title->diagnostic[0])
-            fprintf(log,"ISO id=%s volume_bytes=%llu boot=%s boot_bytes=%llu\n",title->id,
-                (unsigned long long)title->volume_bytes,title->path,(unsigned long long)title->boot_bytes);
-        fprintf(log,"image_bytes=%u arena_bytes=%u tls_bytes=%u\n",r.image_size,r.arena_size,r.tls_size);
-        fprintf(log,"SPU steps=%u pc=%08X op=%08X GET=%u PUT=%u mailbox=%u/%u\n",
-            (unsigned)r.spu.steps,(unsigned)r.spu.pc,(unsigned)r.spu.opcode,
-            (unsigned)r.spu.get_bytes,(unsigned)r.spu.put_bytes,(unsigned)r.spu.received,(unsigned)r.spu.sent);
-        fprintf(log,"PPU thread=%08X workers=%u switches=%u joins=%u\n",(unsigned)r.thread_id,r.workers,r.switches,r.joins);
-        fprintf(log,"triangles=%u fragments=%u audio_blocks=%u jit_steps=%u\n",
-            r.triangles,r.fragments,r.audio_blocks,r.jit_steps);
-        fprintf(log,"vertices=%u indices=%u textured_fragments=%u clipped=%u jit_blocks=%u\n",
-            r.vertices,r.indices,r.texels,r.clipped,r.jit_blocks);
-        fprintf(log,"RSX methods=%u clears=%u last=%04x\n",r.methods,r.clears,r.last_method);
-        fprintf(log,"GCM frames=%u size=%ux%u pad_reads=%u\n",r.frames,r.width,r.height,r.polls);
-        fprintf(log,"VFS opens=%u bytes=%u\n",r.opens,r.bytes);
-        fprintf(log,"decoded_hits=%u decoded_transfers=%u decoded_branches=%u\n",
-            r.decoded_hits,r.decoded_transfers,r.decoded_branches);
-        fprintf(log,"decoded_steps=%u\n",r.decoded_steps);
-        fprintf(log,"jit_backend=%s candidates=%u failure=%s result=%08X pc=%08X\n",
-            r.jit_backend?r.jit_backend:"not_started",r.jit_candidates,
-            r.jit_failure?r.jit_failure:"none",(unsigned)r.jit_result,(unsigned)r.jit_pc);
-        fprintf(log,"prx_deferred=%u missing_module=%s missing_nid=%08X return_pc=%08X\n",
-            r.deferred,r.missing_module,(unsigned)r.missing_nid,(unsigned)r.missing_lr);
-        if(r.imports) fprintf(log,"PRX imports=%u first=%s NID=%08X\n",r.imports,r.module,(unsigned)r.nid);
+        fprintf(log,"PS3NX2 %s %s\nboot=%s\n",PS3NX2_VERSION,title->title,title->path);
+        if (title->disc[0])
+            fprintf(log,"id=%s volume_bytes=%llu boot_bytes=%llu status=%s\n",title->id,
+                (unsigned long long)title->volume_bytes,(unsigned long long)title->boot_bytes,title->diagnostic);
+        report_write(log,&r,err);
         fclose(log);
     }
     activity(err ? err : title->title);
@@ -175,8 +174,9 @@ static void boot_elf(void) {
         if(r.imports) snprintf(ui.result[1],192,"%u imports   /   %s   /   NID %08X",r.imports,r.module,(unsigned)r.nid);
         return;
     }
-    snprintf(ui.result[1],192,"%s   /   %llu pasos   /   PC %08X   /   Op %08X",
-        ppu_status(r.status),(unsigned long long)r.steps,(unsigned)r.pc,(unsigned)r.opcode);
+    snprintf(ui.result[1],192,"%s   /   %llu pasos   /   PC %08X   /   %s   /   %u MiB",
+        r.cancelled?"DETENIDO":ppu_status(r.status),(unsigned long long)r.steps,(unsigned)r.pc,
+        r.jit_blocks?"JIT ARM64":"Intérprete",r.arena_size>>20);
     r.tty[strcspn(r.tty,"\r\n")]=0;
     if (r.missing_lr || r.missing_module[0])
         snprintf(ui.result[2],192,"PRX   %s   /   NID %08X   /   LR %08X",r.missing_module,
@@ -188,8 +188,8 @@ static void boot_elf(void) {
         snprintf(ui.result[2],192,"LV2 exit %u   /   %u fotogramas   /   %u índices   /   %u triángulos",
             (unsigned)r.exit_code,r.frames,r.indices,r.triangles);
     else if (r.triangles && r.exited)
-        snprintf(ui.result[2],192,"LV2 exit %u   /   Triángulos %u   /   Fragmentos %u   /   JIT %u",
-            (unsigned)r.exit_code,r.triangles,r.fragments,r.jit_steps);
+        snprintf(ui.result[2],192,"LV2 exit %u   /   Triángulos %u   /   Fragmentos %u   /   Bloques nativos %u",
+            (unsigned)r.exit_code,r.triangles,r.fragments,r.jit_blocks);
     else if (r.audio_blocks && r.exited)
         snprintf(ui.result[2],192,"LV2 exit %u   /   Audio %u bloques   /   48 kHz estéreo",
             (unsigned)r.exit_code,r.audio_blocks);

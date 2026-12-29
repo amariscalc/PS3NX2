@@ -6,7 +6,7 @@ endif
 TOPDIR ?= $(CURDIR)
 include $(DEVKITPRO)/libounce/switch2_rules
 TARGET := PS3NX2
-APP_VERSION := 0.5.0-alpha.14
+APP_VERSION := 0.5.0-alpha.15
 DEFINES += -DPS3NX2_VERSION=\"$(APP_VERSION)\"
 BUILD := build
 SOURCES := source
@@ -15,12 +15,19 @@ INCLUDES := include
 WITH_RPCS3 ?= 1
 WITH_DRAKO3D ?= 0
 WITH_UAM2 ?= 0
+# libkaihen provides libounce's JIT mapping hooks. Without it jitCreate reports
+# JitUnavailable (0x4759) and PS3NX2 uses the predecoded interpreter.
+KAIHEN_LIB := $(DEVKITPRO)/portlibs/switch2/lib/libkaihen.a
+WITH_KAIHEN ?= $(if $(wildcard $(KAIHEN_LIB)),1,0)
 UAM2_LOCAL_ARCHIVE := $(TOPDIR)/third_party/uam2/build-switch2/source/libuam2rt.a
 UAM2_ARCHIVE ?= $(if $(wildcard $(UAM2_LOCAL_ARCHIVE)),$(UAM2_LOCAL_ARCHIVE),$(DEVKITPRO)/portlibs/switch2/lib/libuam2rt.a)
-BUILD_CONFIG := version=$(APP_VERSION);rpcs3=$(WITH_RPCS3);drako3d=$(WITH_DRAKO3D);uam2=$(WITH_UAM2);archive=$(if $(filter 1,$(WITH_UAM2)),$(UAM2_ARCHIVE))
+BUILD_CONFIG := version=$(APP_VERSION);rpcs3=$(WITH_RPCS3);drako3d=$(WITH_DRAKO3D);uam2=$(WITH_UAM2);kaihen=$(WITH_KAIHEN);archive=$(if $(filter 1,$(WITH_UAM2)),$(UAM2_ARCHIVE))
 ifeq ($(WITH_RPCS3),1)
 INCLUDES += third_party/rpcs3 third_party/rpcs3/rpcs3
 DEFINES += -DPS3NX2_RPCS3
+endif
+ifeq ($(WITH_KAIHEN),1)
+DEFINES += -DPS3NX2_KAIHEN
 endif
 ifeq ($(WITH_DRAKO3D),1)
 DEFINES += -DPS3NX2_DRAKO3D
@@ -33,8 +40,9 @@ INCLUDES += third_party/uam2/include
 DEFINES += -DPS3NX2_UAM2
 endif
 ARCH := $(SWITCH2_CPU) -mtp=soft -fPIE
-CFLAGS := -std=c11 -O2 -g -Wall -Wextra -ffunction-sections $(ARCH) $(DEFINES) $(INCLUDE) -D__SWITCH__
-CXXFLAGS := $(filter-out -std=c11,$(CFLAGS)) -std=gnu++23 -fno-rtti -fno-exceptions
+# Guest rounding must not depend on host contraction.
+CFLAGS := -std=gnu11 -O2 -ffp-contract=off -g -Wall -Wextra -ffunction-sections $(ARCH) $(DEFINES) $(INCLUDE) -D__SWITCH__
+CXXFLAGS := $(filter-out -std=gnu11,$(CFLAGS)) -std=gnu++23 -fno-rtti -fno-exceptions
 ASFLAGS := -g $(ARCH)
 LDFLAGS := -specs=$(DEVKITPRO)/libnx/switch.specs -g $(ARCH) -Wl,-Map,$(notdir $*.map)
 LIBS := -lnx -lm
@@ -48,6 +56,11 @@ endif
 ifeq ($(WITH_UAM2),1)
 LIBS := $(UAM2_ARCHIVE) $(LIBS)
 UAM2_LINK_DEP := $(UAM2_ARCHIVE)
+endif
+ifeq ($(WITH_KAIHEN),1)
+# Named before libounce, whose weak hooks it implements.
+LIBS := -lkaihen $(LIBS)
+LIBDIRS := $(DEVKITPRO)/portlibs/switch2 $(LIBDIRS)
 endif
 APP_TITLE := PS3NX2
 APP_AUTHOR := @amariscalc
@@ -87,6 +100,9 @@ endif
 ifeq ($(WITH_UAM2),1)
 	@test -f third_party/uam2/include/uam2rt.h || { echo "Initialize UAM2 submodule first"; exit 1; }
 	@test -f "$(UAM2_ARCHIVE)" || { echo "Build libuam2rt first (see docs/UAM2.md): $(UAM2_ARCHIVE)"; exit 1; }
+endif
+ifneq ($(WITH_KAIHEN),1)
+	@echo "libkaihen not found: building without native JIT (sudo dkp-pacman -S libkaihen)"
 endif
 	@mkdir -p $@
 	@if ! test -f $@/.ps3nx2-config || [ "$$(cat $@/.ps3nx2-config)" != "$(BUILD_CONFIG)" ]; then \
