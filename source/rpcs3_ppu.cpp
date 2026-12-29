@@ -133,6 +133,13 @@ extern "C" Rpcs3PpuKind rpcs3_ppu_classify(uint32_t instruction) {
     case ppu_itype::SUBF:
     case ppu_itype::MULLW:
     case ppu_itype::MULLD:
+    case ppu_itype::EXTSH:
+    case ppu_itype::SLW:
+    case ppu_itype::SRW:
+    case ppu_itype::SLD:
+    case ppu_itype::SRD:
+    case ppu_itype::CNTLZW:
+    case ppu_itype::CNTLZD:
     case ppu_itype::EXTSW:
     case ppu_itype::EXTSB:
     case ppu_itype::LBZX:
