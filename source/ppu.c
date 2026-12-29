@@ -37,6 +37,16 @@ PpuStatus ppu_write32(Ppu *cpu, uint64_t address, uint32_t value) {
     p[2] = (uint8_t)(value >> 8);  p[3] = (uint8_t)value;
     return PPU_OK;
 }
+static int span(const Ppu *c, uint64_t a, size_t n) {
+    return a <= c->size && n <= c->size-a;
+}
+static void compare(Ppu *c, unsigned field, uint64_t a, uint64_t b, int wide, int sign) {
+    if (!wide) { a=(uint32_t)a; b=(uint32_t)b; }
+    uint64_t bias = sign ? UINT64_C(1) << (wide ? 63 : 31) : 0;
+    unsigned shift=28-4*field;
+    unsigned value=a==b ? 2 : (a^bias)<(b^bias) ? 8 : 4;
+    c->cr=(c->cr & ~(15u<<shift)) | (value<<shift);
+}
 PpuStatus ppu_step(Ppu *cpu) {
     uint32_t insn;
     PpuStatus status = ppu_read32(cpu, cpu->pc, &insn);
@@ -61,14 +71,78 @@ PpuStatus ppu_step(Ppu *cpu) {
     case 7: // mulli
         cpu->gpr[rt] = cpu->gpr[ra] * (uint64_t)(int64_t)imm;
         break;
-    case 11: { // cmpwi / cmpdi, guest XER.SO stays zero in this subset
+    case 4: { // VMX modulo byte addition and bitwise XOR
+        unsigned xo = insn & 2047;
+        if (xo != 0 && xo != 1220) return PPU_UNSUPPORTED;
+        for (unsigned i=0;i<16;i++) {
+            uint8_t a=cpu->vr[ra][i], b=cpu->vr[rb][i];
+            cpu->vr[rt][i]=(uint8_t)(xo ? a^b : a+b);
+        }
+        break;
+    }
+    case 10: case 11:
         if (rt & 2) return PPU_UNSUPPORTED;
-        unsigned shift = 28 - 4 * (rt >> 2);
-        uint64_t a = cpu->gpr[ra], b = (uint64_t)(int64_t)imm;
-        if (!(rt & 1)) { a = (uint32_t)a; b = (uint32_t)b; }
-        uint64_t sign = UINT64_C(1) << ((rt & 1) ? 63 : 31);
-        uint32_t field = a == b ? 2 : (a ^ sign) < (b ^ sign) ? 8 : 4;
-        cpu->cr = (cpu->cr & ~(15u << shift)) | (field << shift);
+        compare(cpu,rt>>2,cpu->gpr[ra],op==10 ? uimm : (uint64_t)(int64_t)imm,rt&1,op==11);
+        break;
+    case 21: { // rlwinm
+        unsigned mb=(insn>>6)&31, me=(insn>>1)&31;
+        uint32_t v=(uint32_t)cpu->gpr[rt];
+        uint32_t mask=UINT32_MAX>>mb, end=UINT32_MAX<<(31-me);
+        mask=mb<=me ? mask & end : mask | end;
+        cpu->gpr[ra]=((v<<rb)|(v>>((32-rb)&31))) & mask;
+        if (lk) compare(cpu,0,cpu->gpr[ra],0,1,1);
+        break;
+    }
+    case 25: cpu->gpr[ra]=cpu->gpr[rt] | ((uint64_t)uimm<<16); break;
+    case 26: cpu->gpr[ra]=cpu->gpr[rt] ^ uimm; break;
+    case 28:
+        cpu->gpr[ra]=cpu->gpr[rt]&uimm;
+        compare(cpu,0,cpu->gpr[ra],0,1,1);
+        break;
+    case 30: {
+        unsigned xo=(insn>>2)&7, sh=rb|((insn&2)<<4);
+        unsigned m=((insn>>6)&31)|(insn&32);
+        if (xo>1) return PPU_UNSUPPORTED;
+        uint64_t v=cpu->gpr[rt];
+        cpu->gpr[ra]=((v<<sh)|(v>>((64-sh)&63))) &
+                     (xo ? UINT64_MAX<<(63-m) : UINT64_MAX>>m);
+        if (lk) compare(cpu,0,cpu->gpr[ra],0,1,1);
+        break;
+    }
+    case 34: case 38: case 40: case 42: case 44: {
+        uint64_t a=base+(uint64_t)(int64_t)imm;
+        size_t n=op<40 ? 1 : 2;
+        if (!span(cpu,a,n) || (a&(n-1))) return PPU_BAD_ADDRESS;
+        uint8_t *p=cpu->memory+a;
+        if (op==38) p[0]=(uint8_t)cpu->gpr[rt];
+        else if (op==44) { p[0]=(uint8_t)(cpu->gpr[rt]>>8); p[1]=(uint8_t)cpu->gpr[rt]; }
+        else {
+            uint64_t v=n==1 ? p[0] : (p[0]<<8)|p[1];
+            cpu->gpr[rt]=op==42 ? (v^0x8000)-0x8000 : v;
+        }
+        break;
+    }
+    case 48: case 52: {
+        uint32_t bits;
+        float f;
+        uint64_t a=base+(uint64_t)(int64_t)imm;
+        if (op==48) {
+            if (ppu_read32(cpu,a,&bits)!=PPU_OK) return PPU_BAD_ADDRESS;
+            memcpy(&f,&bits,4); cpu->fpr[rt]=f;
+        } else {
+            f=(float)cpu->fpr[rt]; memcpy(&bits,&f,4);
+            if (ppu_write32(cpu,a,bits)!=PPU_OK) return PPU_BAD_ADDRESS;
+        }
+        break;
+    }
+    case 59: { // host rounding, no FPSCR or record forms
+        unsigned xo=(insn>>1)&31, fc=(insn>>6)&31;
+        if (lk || (xo==25 ? rb!=0 : fc!=0)) return PPU_UNSUPPORTED;
+        double a=cpu->fpr[ra];
+        if (xo==21) cpu->fpr[rt]=(float)(a+cpu->fpr[rb]);
+        else if (xo==20) cpu->fpr[rt]=(float)(a-cpu->fpr[rb]);
+        else if (xo==25) cpu->fpr[rt]=(float)(a*cpu->fpr[fc]);
+        else return PPU_UNSUPPORTED;
         break;
     }
     case 16: { // bc, including bdnz and beq/bne
@@ -131,6 +205,35 @@ PpuStatus ppu_step(Ppu *cpu) {
     }
     case 31:
         switch (insn & 0x7ff) {
+        case 0: case 32u<<1:
+            if (rt&2) return PPU_UNSUPPORTED;
+            compare(cpu,rt>>2,cpu->gpr[ra],cpu->gpr[rb],rt&1,(insn&64)==0);
+            break;
+        case 103u<<1: case 231u<<1: {
+            uint64_t a=(base+cpu->gpr[rb]) & ~UINT64_C(15);
+            if (!span(cpu,a,16)) return PPU_BAD_ADDRESS;
+            if ((insn&2047)==206) memcpy(cpu->vr[rt],cpu->memory+a,16);
+            else memcpy(cpu->memory+a,cpu->vr[rt],16);
+            break;
+        }
+        case 87u<<1: case 215u<<1: {
+            uint64_t a=base+cpu->gpr[rb];
+            if (!span(cpu,a,1)) return PPU_BAD_ADDRESS;
+            if ((insn&2047)==174) cpu->gpr[rt]=cpu->memory[a];
+            else cpu->memory[a]=(uint8_t)cpu->gpr[rt];
+            break;
+        }
+        case 316u<<1: cpu->gpr[ra]=cpu->gpr[rt]^cpu->gpr[rb]; break;
+        case 28u<<1: cpu->gpr[ra]=cpu->gpr[rt]&cpu->gpr[rb]; break;
+        case 40u<<1: cpu->gpr[rt]=cpu->gpr[rb]-cpu->gpr[ra]; break;
+        case 233u<<1: cpu->gpr[rt]=cpu->gpr[ra]*cpu->gpr[rb]; break;
+        case 235u<<1: {
+            uint64_t v=(uint32_t)(cpu->gpr[ra]*cpu->gpr[rb]);
+            cpu->gpr[rt]=(v^0x80000000u)-0x80000000u;
+            break;
+        }
+        case 954u<<1: cpu->gpr[ra]=((cpu->gpr[rt]&255)^128)-128; break;
+        case 986u<<1: cpu->gpr[ra]=((cpu->gpr[rt]&UINT32_MAX)^0x80000000u)-0x80000000u; break;
         case 266u << 1: cpu->gpr[rt] = cpu->gpr[ra] + cpu->gpr[rb]; break;
         case 444u << 1: cpu->gpr[ra] = cpu->gpr[rt] | cpu->gpr[rb]; break;
         case 339u << 1:

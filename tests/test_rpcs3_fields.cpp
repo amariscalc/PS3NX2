@@ -5,6 +5,8 @@
 
 int main() {
     assert(rpcs3_ppu_encoding_selftest());
+    assert(rpcs3_spu_selftest());
+    puts("PASS: isolated SPU arithmetic and local store");
     assert(rpcs3_ppu_classify(0x38600028u) == RPCS3_PPU_ADDI);
     assert(rpcs3_ppu_classify(0x3c600028u) == RPCS3_PPU_ADDIS);
     assert(rpcs3_ppu_classify(0x48000004u) == RPCS3_PPU_B);

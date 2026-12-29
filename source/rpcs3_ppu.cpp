@@ -34,6 +34,54 @@ extern "C" Rpcs3PpuKind rpcs3_ppu_classify(uint32_t instruction) {
     case ppu_itype::MFSPR:
     case ppu_itype::MTSPR:
     case ppu_itype::OR: return RPCS3_PPU_X;
+    case ppu_itype::VADDUBM:
+    case ppu_itype::VXOR:
+        return static_cast<Rpcs3PpuKind>(4);
+    case ppu_itype::CMPLI:
+        return static_cast<Rpcs3PpuKind>(10);
+    case ppu_itype::RLWINM:
+        return static_cast<Rpcs3PpuKind>(21);
+    case ppu_itype::ORIS:
+        return static_cast<Rpcs3PpuKind>(25);
+    case ppu_itype::XORI:
+        return static_cast<Rpcs3PpuKind>(26);
+    case ppu_itype::ANDI:
+        return static_cast<Rpcs3PpuKind>(28);
+    case ppu_itype::RLDICL:
+    case ppu_itype::RLDICR:
+        return static_cast<Rpcs3PpuKind>(30);
+    case ppu_itype::CMP:
+    case ppu_itype::CMPL:
+    case ppu_itype::XOR:
+    case ppu_itype::AND:
+    case ppu_itype::SUBF:
+    case ppu_itype::MULLW:
+    case ppu_itype::MULLD:
+    case ppu_itype::EXTSW:
+    case ppu_itype::EXTSB:
+    case ppu_itype::LBZX:
+    case ppu_itype::STBX:
+    case ppu_itype::LVX:
+    case ppu_itype::STVX:
+        return static_cast<Rpcs3PpuKind>(31);
+    case ppu_itype::LBZ:
+        return static_cast<Rpcs3PpuKind>(34);
+    case ppu_itype::STB:
+        return static_cast<Rpcs3PpuKind>(38);
+    case ppu_itype::LHZ:
+        return static_cast<Rpcs3PpuKind>(40);
+    case ppu_itype::LHA:
+        return static_cast<Rpcs3PpuKind>(42);
+    case ppu_itype::STH:
+        return static_cast<Rpcs3PpuKind>(44);
+    case ppu_itype::LFS:
+        return static_cast<Rpcs3PpuKind>(48);
+    case ppu_itype::STFS:
+        return static_cast<Rpcs3PpuKind>(52);
+    case ppu_itype::FADDS:
+    case ppu_itype::FSUBS:
+    case ppu_itype::FMULS:
+        return static_cast<Rpcs3PpuKind>(59);
     case ppu_itype::UNK: return RPCS3_PPU_UNKNOWN;
     case ppu_itype::ADDI: return RPCS3_PPU_ADDI;
     case ppu_itype::ADDIS: return RPCS3_PPU_ADDIS;

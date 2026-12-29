@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: MIT
 #include <switch.h>
 #include <stdio.h>
+#include <dirent.h>
+#include <strings.h>
+#include <string.h>
 #include "ppu.h"
 #include "guest.h"
 #include "elf64.h"
@@ -84,12 +87,39 @@ static void show_status(void) {
 #include "uam2_shader.h"
 #endif
 
+#define ROOT "sdmc:/switch/PS3NX2/"
+static char files[32][128] = {"BOOT.ELF"};
+static unsigned selected, count = 1;
+
+static void scan_files(void) {
+    DIR *dir=opendir(ROOT);
+    if (!dir) return;
+    struct dirent *e;
+    while (count<32 && (e=readdir(dir))) {
+        size_t n=strlen(e->d_name);
+        if (n<5 || n>=sizeof files[0] || strcasecmp(e->d_name+n-4,".elf") ||
+            !strcasecmp(e->d_name,"BOOT.ELF") || strchr(e->d_name,'/') ||
+            strchr(e->d_name,':')) continue;
+        memcpy(files[count++],e->d_name,n+1);
+    }
+    closedir(dir);
+}
+
 static void boot_elf(void) {
     static GuestReport r;
-    const char *path = "sdmc:/switch/PS3NX2/BOOT.ELF";
+    char path[192];
+    snprintf(path,sizeof path,ROOT "%s",files[selected]);
     printf("Loading %s\n",path);
     consoleUpdate(NULL);
     const char *err = guest_run_file(path,&r);
+    FILE *log=fopen(ROOT "last-run.txt","w");
+    if (log) {
+        fprintf(log,"PS3NX2 %s %s\n%s\nentry=%08X toc=%08X pc=%08X opcode=%08X steps=%llu last_sc=%llu exited=%d exit=%u\n%s\n",
+            PS3NX2_VERSION,files[selected],err ? err : ppu_status(r.status),
+            (unsigned)r.entry,(unsigned)r.toc,(unsigned)r.pc,(unsigned)r.opcode,
+            (unsigned long long)r.steps,(unsigned long long)r.syscall_id,r.exited,(unsigned)r.exit_code,r.tty);
+        fclose(log);
+    } else puts("Cannot write last-run.txt");
     if (err) { puts(err); return; }
     printf("Entry %08X TOC %08X\n%s\n", (unsigned)r.entry,(unsigned)r.toc,r.tty);
     printf("%s after %llu steps | PC %08X op %08X\n",ppu_status(r.status),
@@ -122,6 +152,7 @@ int main(int argc, char **argv) {
     printf("PS3NX2 " PS3NX2_VERSION " - diagnostics\n");
     printf("Author: @amariscalc\nArchitecture: AArch64 / libounce\n");
 #ifdef PS3NX2_RPCS3
+    printf("D-pad up: isolated SPU test\n");
     printf("PPU fields and dispatch lookup: RPCS3\nExecution: experimental interpreter\n");
 #else
     printf("PPU fields: local bootstrap (upstream disabled)\n");
@@ -139,12 +170,20 @@ int main(int argc, char **argv) {
     printf("Shaders: not enabled (WITH_UAM2=1)\n");
 #endif
     printf("No PS3 game execution or RSX renderer yet.\n\n");
-    printf("ZL: run sdmc:/switch/PS3NX2/BOOT.ELF\nA: execute synthetic PowerPC program\nX: load and interpret synthetic ELF\nB: test host runtime capabilities\n+ : return to hbmenu\n\n");
+    scan_files();
+    printf("D-pad left/right: select | ZL: run BOOT.ELF\nA: execute synthetic PowerPC program\nX: load and interpret synthetic ELF\nB: test host runtime capabilities\n+ : return to hbmenu\n\n");
     while (appletMainLoop()) {
         padUpdate(&pad);
         u64 down = padGetButtonsDown(&pad);
         if (down & HidNpadButton_Plus) break;
+        if (down & (HidNpadButton_Left|HidNpadButton_Right)) {
+            selected=(selected+((down&HidNpadButton_Right)?1:count-1))%count;
+            printf("ELF %u/%u: %s\n",selected+1,count,files[selected]);
+        }
         if (down & HidNpadButton_ZL) boot_elf();
+#ifdef PS3NX2_RPCS3
+        if (down & HidNpadButton_Up) printf("SPU local store: %s\n",rpcs3_spu_selftest() ? "PASS" : "FAIL");
+#endif
         if (down & HidNpadButton_A) {
 #ifdef PS3NX2_RPCS3
             printf("RPCS3 opcode encoder: %s\n",

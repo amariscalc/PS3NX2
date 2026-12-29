@@ -35,6 +35,7 @@ Rpcs3PpuKind rpcs3_ppu_classify(uint32_t instruction);
 
 // The input is a host-order 32-bit instruction, not a byte pointer.
 Rpcs3PpuFields rpcs3_ppu_decode_fields(uint32_t instruction);
+int rpcs3_spu_selftest(void);
 int rpcs3_ppu_encoding_selftest(void);
 #ifdef __cplusplus
 }

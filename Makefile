@@ -6,7 +6,7 @@ endif
 TOPDIR ?= $(CURDIR)
 include $(DEVKITPRO)/libounce/switch2_rules
 TARGET := PS3NX2
-APP_VERSION := 0.3.0
+APP_VERSION := 0.4.0
 DEFINES += -DPS3NX2_VERSION=\"$(APP_VERSION)\"
 BUILD := build
 SOURCES := source
@@ -60,7 +60,7 @@ CFILES := $(foreach dir,$(SOURCES),$(notdir $(wildcard $(dir)/*.c)))
 CPPFILES := $(foreach dir,$(SOURCES),$(notdir $(wildcard $(dir)/*.cpp)))
 SFILES := $(foreach dir,$(SOURCES),$(notdir $(wildcard $(dir)/*.s)))
 ifneq ($(WITH_RPCS3),1)
-CPPFILES := $(filter-out rpcs3_ppu.cpp rpcs3_platform.cpp,$(CPPFILES))
+CPPFILES := $(filter-out rpcs3_spu.cpp rpcs3_ppu.cpp rpcs3_platform.cpp,$(CPPFILES))
 CFILES := $(filter-out rpcs3_platform_tid.c,$(CFILES))
 endif
 ifneq ($(WITH_DRAKO3D),1)

@@ -9,6 +9,8 @@ typedef enum {
 } PpuStatus;
 
 typedef struct Ppu {
+    uint8_t vr[32][16];
+    double fpr[32];
     uint64_t ctr;
     uint32_t cr;
     PpuStatus (*syscall_fn)(struct Ppu *);

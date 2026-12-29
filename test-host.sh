@@ -24,7 +24,7 @@ if [[ -f "$upstream/rpcs3/Emu/Cell/PPUOpcodes.h" ]]; then
     "${CC:-cc}" -std=c11 -Wall -Wextra -Werror -O2 \
         -c source/rpcs3_platform_tid.c -o "$tmp/rpcs3_platform_tid.o"
     "${CXX:-c++}" -std=gnu++23 -Wall -Wextra -Werror -O2 -Iinclude \
-        tests/test_rpcs3_fields.cpp "$tmp/rpcs3_ppu.o" "$tmp/rpcs3_platform.o" "$tmp/rpcs3_platform_tid.o" -o "$tmp/test_rpcs3_fields"
+        -isystem "$upstream" -isystem "$upstream/rpcs3" -fno-rtti -fno-exceptions source/rpcs3_spu.cpp tests/test_rpcs3_fields.cpp "$tmp/rpcs3_ppu.o" "$tmp/rpcs3_platform.o" "$tmp/rpcs3_platform_tid.o" -o "$tmp/test_rpcs3_fields"
     "$tmp/test_rpcs3_fields"
     for src in source/ppu.c source/elf64.c tests/test_ppu.c; do
         "${CC:-cc}" -std=c11 -Wall -Wextra -Werror -pedantic -O2 -DPS3NX2_RPCS3 \
@@ -67,3 +67,16 @@ else
     echo "SKIP: UAM2 source not initialized"
 fi
 python3 -B tests/test_pack.py
+
+python3 tools/memory_demo.py "$tmp/MEMORY.ELF"
+"${CC:-cc}" -std=c11 -O2 -Wall -Wextra -Werror -Iinclude source/ppu.c source/elf64.c source/guest.c tests/test_core40.c -o "$tmp/core40"
+"$tmp/core40"
+"$tmp/core40" "$tmp/MEMORY.ELF"
+if [[ -x "$tmp/guest-rpcs3" ]]; then
+    "${CC:-cc}" -std=c11 -O2 -Wall -Wextra -Werror -Iinclude -c tests/test_core40.c -o "$tmp/core40.o"
+    "${CXX:-c++}" "$tmp/ppu.o" "$tmp/elf64.o" "$tmp/guest.o" "$tmp/core40.o" \
+        "$tmp/rpcs3_ppu.o" "$tmp/rpcs3_platform.o" "$tmp/rpcs3_platform_tid.o" -o "$tmp/core-rpcs3"
+    "$tmp/core-rpcs3"
+    "$tmp/core-rpcs3" "$tmp/MEMORY.ELF"
+    if [[ -n "${C_GUEST:-}" ]]; then "$tmp/core-rpcs3" "$C_GUEST"; fi
+fi

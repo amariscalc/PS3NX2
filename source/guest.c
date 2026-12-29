@@ -7,11 +7,62 @@
 
 enum { RAM = 32*1024*1024, STACK = 1024*1024, MAX_FILE = 16*1024*1024 };
 
+enum { PAGE=65536, PAGES=256, HEAP=PAGE*PAGES };
+typedef struct {
+    GuestReport *report;
+    uint16_t blocks[PAGES];
+} Session;
+
+// One fixed user arena. Allocation ownership is tracked in 64 KiB units.
+static PpuStatus memory_call(Ppu *cpu, Session *session) {
+    uint64_t *g=cpu->gpr;
+    uint16_t *blocks=session->blocks;
+    uint64_t arg=g[3];
+    g[3]=0x80010002u; // CELL_EINVAL
+    if (g[11]==352) {
+        uint32_t available=0;
+        for (unsigned i=0;i<PAGES;i++) if (!blocks[i]) available+=PAGE;
+        if ((arg&3) || arg>cpu->size-8) return PPU_BAD_ADDRESS;
+        ppu_write32(cpu,arg,HEAP);
+        ppu_write32(cpu,arg+4,available);
+    } else if (g[11]==349) {
+        if (arg<RAM || arg>=RAM+HEAP || arg%PAGE) return PPU_OK;
+        unsigned i=(unsigned)(arg-RAM)/PAGE, count=blocks[i];
+        if (!count || count==UINT16_MAX) return PPU_OK;
+        memset(blocks+i,0,count*sizeof(*blocks));
+    } else {
+        unsigned stride=g[4]==0x400 ? 16 : g[4]==0x200 ? 1 : 0;
+        if (!stride || !arg || arg%(stride*PAGE)) return PPU_OK;
+        if ((g[5]&3) || g[5]>cpu->size-4) return PPU_BAD_ADDRESS;
+        g[3]=0x80010004u; // CELL_ENOMEM
+        if (arg>HEAP) return PPU_OK;
+        unsigned count=(unsigned)arg/PAGE;
+        for (unsigned i=0;i+count<=PAGES;i+=stride) {
+            unsigned j=0;
+            while (j<count && !blocks[i+j]) ++j;
+            if (j!=count) continue;
+            uint32_t addr=RAM+i*PAGE;
+            memset(cpu->memory+addr,0,(size_t)arg);
+            memset(blocks+i,0xff,count*sizeof(*blocks));
+            blocks[i]=(uint16_t)count;
+            ppu_write32(cpu,g[5],addr);
+            g[3]=0;
+            break;
+        }
+        return PPU_OK;
+    }
+    g[3]=0;
+    return PPU_OK;
+}
+
 static PpuStatus lv2(Ppu *cpu) {
-    GuestReport *r = cpu->user;
+    Session *session = cpu->user;
+    GuestReport *r = session->report;
     uint64_t *g = cpu->gpr;
     r->syscall_id = g[11];
     switch (g[11]) {
+    case 1: g[3]=1; return PPU_OK;
+    case 348: case 349: case 352: return memory_call(cpu,session);
     case 22: // _sys_process_exit, single process only
         r->exited = 1;
         r->exit_code = (uint32_t)g[3];
@@ -46,7 +97,7 @@ const char *guest_run_file(const char *path, GuestReport *r) {
     if (n<64 || n>MAX_FILE || fseek(f,0,SEEK_SET)) goto done;
     error = "Insufficient memory";
     file = malloc((size_t)n);
-    ram = calloc(1,RAM);
+    ram = calloc(1,RAM+HEAP);
     if (!file || !ram) goto done;
     error = "ELF read failed";
     if (fread(file,1,(size_t)n,f)!=(size_t)n) goto done;
@@ -59,11 +110,12 @@ const char *guest_run_file(const char *path, GuestReport *r) {
     }
     free(file); file = NULL;
     Ppu cpu;
-    ppu_init(&cpu,ram,RAM,r->entry);
+    ppu_init(&cpu,ram,RAM+HEAP,r->entry);
     cpu.gpr[1] = RAM-0x200;
     cpu.gpr[2] = r->toc;
     cpu.syscall_fn = lv2;
-    cpu.user = r;
+    Session session = {.report=r};
+    cpu.user = &session;
     r->status = ppu_run(&cpu,1000000);
     r->steps = cpu.steps;
     r->pc = cpu.pc;

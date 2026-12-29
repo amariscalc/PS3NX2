@@ -2,11 +2,25 @@
 
 Experimental native PlayStation 3 emulation research for Nintendo Switch 2, by **@amariscalc**.
 
+## 0.4.0 experimental runtime
+
+With the existing `ounce-devkit-ps3nx2:uam2` image and initialized RPCS3 and Drako3D submodules, run `bash package-040.sh` from WSL. It uses a separate Clang container to cross-compile one freestanding C function and verifies its return value with the local interpreter before building the NRO. Copy the contents of `release-040/switch/PS3NX2` to `sdmc:/switch/PS3NX2` after backing up any files with matching names.
+
+Use left/right on the D-pad to select a file and ZL to run. The list includes BOOT.ELF and up to 31 other ELF files in that folder. Each run replaces last-run.txt in the same directory.
+
+| Program | Expected LV2 exit | Exercises |
+| --- | ---: | --- |
+| BOOT.ELF | 42 | TOC, stack, loop and TTY |
+| CDEMO.ELF | 73 | Clang-generated PPC64 leaf function with a custom startup stub |
+| MEMORY.ELF | 73 | Allocate 64 KiB, store and load a word, free and compare available memory |
+
+The CPU core adds selected integer, single-precision and vector operations. Floating point uses host rounding without FPSCR emulation. The VMX subset handles aligned vector block transfers, XOR and wrapping byte addition. The graphics test still runs independently of the PPU. Press D-pad up to run an isolated SPU test with 256 KiB of local storage using the pinned RPCS3 opcode fields. It covers ILA, AI, A, STQD, LQD and a test stop code. PPU to SPU scheduling, DMA, general C runtime, PSL1GHT library services and RSX commands remain unimplemented.
+
 ## Boot a freestanding PPU ELF
 
 Press **ZL** to load `sdmc:/switch/PS3NX2/BOOT.ELF`. Run `python3 tools/demo.py BOOT.ELF` to generate the original test executable. Copy it alongside PS3NX2.nro in that SD directory. Keep a backup of any existing BOOT.ELF. The example uses a PPU descriptor, TOC-relative data, a stack frame, a counted loop, TTY output and process exit. Expect 33 instructions and exit code 42.
 
-The loader accepts static, big-endian PPC64 ELF64 images with up to 32 program headers. CELL_LV2 images use a pair of 32-bit words for the entry and TOC. Direct-entry images with a generic OS ABI also work. The current model uses 32 MiB of flat guest RAM including a 1 MiB stack reserve, a 16 MiB file limit and one million instructions per run. It implements a small subset of LV2 calls 403 (bounded ASCII TTY capture) and 22 (exit). Unsupported instructions and calls stop the interpreter and report the guest PC. There is no dynamic linking, SELF loading, SPU execution or game support.
+The loader accepts static, big-endian PPC64 ELF64 images with up to 32 program headers. CELL_LV2 images use a pair of 32-bit words for the entry and TOC. Direct-entry images with a generic OS ABI also work. The current model uses 32 MiB including a 1 MiB stack reserve plus a separate 16 MiB guest heap, a 16 MiB file limit and one million instructions per run. It models parts of LV2 calls 1, 22, 348, 349, 352 and 403. Heap accounting does not enforce page permissions. Unsupported instructions and calls stop the interpreter and report the guest PC. There is no dynamic linking, SELF loading, SPU execution or game support.
 
 ## GPU presentation experiment
 
