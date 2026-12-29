@@ -121,12 +121,42 @@ PpuStatus ppu_step(Ppu *cpu) {
     case 7: // mulli
         cpu->gpr[rt] = cpu->gpr[ra] * (uint64_t)(int64_t)imm;
         break;
-    case 4: { // VMX modulo byte addition and bitwise XOR
-        unsigned xo = insn & 2047;
-        if (xo != 0 && xo != 1220) return PPU_UNSUPPORTED;
-        for (unsigned i=0;i<16;i++) {
-            uint8_t a=cpu->vr[ra][i], b=cpu->vr[rb][i];
-            cpu->vr[rt][i]=(uint8_t)(xo ? a^b : a+b);
+    case 4: { // VMX integer arithmetic and logical operations
+        unsigned xo=insn&2047, width=0;
+        int subtract=0;
+        switch (xo) {
+        case 0: width=1; break;
+        case 64: width=2; break;
+        case 128: width=4; break;
+        case 1024: width=1; subtract=1; break;
+        case 1088: width=2; subtract=1; break;
+        case 1152: width=4; subtract=1; break;
+        case 1028: case 1092: case 1156: case 1220: case 1284: break;
+        default: return PPU_UNSUPPORTED;
+        }
+        if (width) {
+            for (unsigned i=0;i<16;i+=width) {
+                uint32_t a=0,b=0;
+                for (unsigned j=0;j<width;j++) {
+                    a=(a<<8)|cpu->vr[ra][i+j];
+                    b=(b<<8)|cpu->vr[rb][i+j];
+                }
+                uint32_t v=subtract?a-b:a+b;
+                for (unsigned j=0;j<width;j++)
+                    cpu->vr[rt][i+j]=(uint8_t)(v>>(8*(width-1-j)));
+            }
+        } else {
+            for (unsigned i=0;i<16;i++) {
+                uint8_t a=cpu->vr[ra][i],b=cpu->vr[rb][i],v;
+                switch (xo) {
+                case 1028: v=a&b; break;
+                case 1092: v=a&~b; break;
+                case 1156: v=a|b; break;
+                case 1220: v=a^b; break;
+                default: v=~(a|b); break;
+                }
+                cpu->vr[rt][i]=v;
+            }
         }
         break;
     }
