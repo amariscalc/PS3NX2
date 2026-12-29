@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: MIT
 #include "rpcs3_ppu.h"
 #include "raw_spu.h"
+extern "C" {
+#include "ppu.h"
+}
 #include "Emu/Cell/SPUOpcodes.h"
 #include <bit>
 #include <cstdlib>
@@ -11,16 +14,21 @@ struct RawSpu {
     u32 r[128][4], words[65536];
     u32 in[4], count, out, pc, stop, mfc[8];
     bool full, running, tag_ready;
-    uint8_t *ram;
-    size_t size;
+    Ppu memory; // address translation only
     SpuStats *stats;
 };
 
 RawSpu *raw_create(uint8_t *ram, size_t size, SpuStats *stats) {
     auto *s=static_cast<RawSpu*>(std::calloc(1,sizeof(RawSpu)));
-    if (s) { s->ram=ram; s->size=size; s->stats=stats; }
+    if (s) { ppu_init(&s->memory,ram,size,0); s->stats=stats; }
     return s;
 }
+RawSpu *raw_attach(Ppu *cpu, SpuStats *stats) {
+    auto *s=raw_create(nullptr,0,stats);
+    if (s) s->memory.map=cpu->map;
+    return s;
+}
+int raw_running(const RawSpu *s) { return s && s->running; }
 void raw_destroy(RawSpu *s) { std::free(s); }
 
 // Local store and problem-state registers relative to each RawSPU base.
@@ -66,15 +74,18 @@ static int dma(RawSpu& s,u32 command) {
     const u32 local=s.mfc[0], ea=s.mfc[2], n=s.mfc[3];
     if (command!=0x40 && command!=0x20) return SPU_UNKNOWN;
     if (s.mfc[1] || s.mfc[4]>=32 || !n || n>16384 || ((local|ea|n)&15) ||
-        local>sizeof(s.words)-n || ea>s.size || n>s.size-ea) return SPU_INVALID;
+        local>sizeof(s.words)-n) return SPU_INVALID;
+    uint8_t *ram=ppu_at(&s.memory,ea,n);
+    if (!ram) return SPU_INVALID;
     if (command==0x40) s.stats->get_bytes+=n;
     else s.stats->put_bytes+=n;
     for (u32 i=0;i<n;i+=4) {
         auto &w=s.words[(local+i)/4];
-        auto *p=s.ram+ea+i;
+        auto *p=ram+i;
         if(command==0x40) w=(u32(p[0])<<24)|(u32(p[1])<<16)|(u32(p[2])<<8)|p[3];
         else { p[0]=w>>24; p[1]=w>>16; p[2]=w>>8; p[3]=w; }
     }
+    if (command==0x20) ppu_dirty(&s.memory,ea,n);
     return SPU_OK;
 }
 
@@ -83,7 +94,7 @@ int raw_tick(RawSpu *ptr) {
     RawSpu &s=*ptr;
     auto &stats=*s.stats;
     for (unsigned i=0;i<16 && s.running;i++) {
-        if (stats.steps>=1000000) return SPU_LIMIT;
+        if (stats.limit!=UINT32_MAX && stats.steps>=1000000) return SPU_LIMIT;
         stats.pc=s.pc;
         stats.opcode=s.words[s.pc/4];
         spu_opcode_t op{stats.opcode};

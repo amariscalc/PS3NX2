@@ -4,12 +4,14 @@
 #include "ppu.h"
 #include "guest_io.h"
 #include "raw_spu.h"
+enum { TRACE=48 };
+typedef struct { uint32_t id,thread,lr,arg[3],result; } GuestCall;
 typedef struct {
     SpuStats spu;
     unsigned image_size,arena_size,tls_size;
     unsigned frames, width, height, polls;
     unsigned methods, clears, last_method;
-    unsigned triangles,fragments,audio_blocks,jit_steps;
+    unsigned triangles,fragments,audio_blocks;
     unsigned vertices,indices,texels,clipped,jit_blocks;
     unsigned workers, switches, joins;
     uint32_t thread_id;
@@ -17,8 +19,21 @@ typedef struct {
     char missing_module[48];
     uint32_t missing_nid,missing_lr;
     const char *jit_backend,*jit_failure;
-    uint32_t jit_result,jit_pc;
-    unsigned jit_candidates,decoded_steps,decoded_hits,decoded_transfers,decoded_branches;
+    uint32_t jit_result;
+    unsigned jit_inlined,jit_called;
+    uint64_t blocks,block_hits,blocks_retired;
+    // Loader
+    int container;                 // 1 when the boot file was an unencrypted SELF
+    unsigned hle_imports,unresolved_variables,modules;
+    uint32_t sdk;
+    char module_path[128];
+    const char *module_error;
+    // State at the stop, plus the last service calls
+    int cancelled;
+    uint32_t lr,ctr,cr;
+    uint64_t gpr[32];
+    uint64_t calls;
+    GuestCall trace[TRACE];
     char module[48];
     uint32_t nid;
     uint32_t entry, toc, pc, opcode, exit_code;

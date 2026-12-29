@@ -57,7 +57,7 @@ static PpuStatus clip_triangle(Ppu *cpu,Session *s,unsigned id,unsigned a0,unsig
 // Keep the original stream intact while clipping may generate several triangles.
 static PpuStatus emit_vertex(Ppu *cpu,Session *s,unsigned id) {
     Geometry *g=&s->geo;
-    if (++s->report->vertices>262144) return PPU_BUDGET;
+    if (++s->report->vertices>262144 && !s->unbounded) return PPU_BUDGET;
     if (!vertex_shader(g,g->assembly+g->count)) return PPU_UNSUPPORTED;
     if (++g->count<(g->drawing==8?4u:3u)) return PPU_OK;
     PpuStatus rc=clip_triangle(cpu,s,id,g->odd,1-g->odd,2);

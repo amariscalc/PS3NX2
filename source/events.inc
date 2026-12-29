@@ -19,7 +19,7 @@ static PpuStatus event_call(Ppu *c,Session *s) {
         ppu_read32(c,b+20,&type);
         if (shared!=512 || (protocol!=1 && protocol!=2)) return PPU_UNSUPPORTED;
         if (type!=0x10000 && type!=0x20000) return reply(c,invalid);
-        for (unsigned i=0;i<16;i++) if (!s->flags[i].id) {
+        for (unsigned i=0;i<FLAGS;i++) if (!s->flags[i].id) {
             EventFlag *f=s->flags+i;
             *f=(EventFlag){0x98000000u+(++s->serial),type==0x10000,g[5]};
             ppu_write32(c,a,f->id);
@@ -37,7 +37,7 @@ static PpuStatus event_call(Ppu *c,Session *s) {
         }
     }
     EventFlag *f=NULL;
-    for (unsigned i=0;i<16;i++)
+    for (unsigned i=0;i<FLAGS;i++)
         if (s->flags[i].id && s->flags[i].id==(unsigned)a) f=s->flags+i;
     if (!f) {
         if ((sc==85 || sc==86) && g[6]) put64(c,g[6],0);
@@ -87,11 +87,7 @@ static PpuStatus event_call(Ppu *c,Session *s) {
                 return reply(c,busy);
             }
             if (f->single && oldest(s,f->id)) return reply(c,0x80010009u);
-            if (g[7]>86400000000ull) return reply(c,invalid);
-            t->blocked=f->id;
-            t->ticket=++s->tickets;
-            t->deadline=g[7]?guest_now(s)+g[7]:0;
-            t->state=WAITING;
+            park(s,t,f->id,g[7]);
         }
     }
     return reply(c,0);

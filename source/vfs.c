@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: MIT
 #include "vfs.h"
 #include "iso9660.h"
-#include <string.h>
+#include <dirent.h>
 #include <limits.h>
+#include <stdlib.h>
+#include <string.h>
 #include <sys/stat.h>
 #define ROOT "sdmc:/switch/PS3NX2/"
 #define E_NOENT 0x80010006u
@@ -10,94 +12,219 @@
 #define E_INVAL 0x80010002u
 #define E_ACCESS 0x80010029u
 #define E_IO 0x8001002bu
+#define E_MFILE 0x8001002cu
+typedef struct VfsDir { unsigned count,next; struct { uint8_t type; char name[256]; } item[]; } VfsDir;
+enum { DIR_ITEMS=4096 };
+
+// Maps a guest path to a host path, or to a member of the disc image.
+// Returns 0 when rejected, 1 for a host path, 2 for an image member.
 static int resolve(const char *p,const Vfs *fs,char *out,size_t cap) {
-    const char *root=NULL;
-    if (!strncmp(p,"/dev_hdd0/",10)) {root=ROOT "dev_hdd0";p+=10;}
-    else if (!strncmp(p,"/dev_usb000/",12)) {root=ROOT "dev_usb000";p+=12;}
-    else if (!strncmp(p,"/dev_bdvd/PS3_GAME/",19)) {root=fs->disc;p+=19;}
-    if (!root || !*root || !*p) return 0;
-    for (const char *q=p;;) {
-        size_t n=strcspn(q,"/");
-        if (!n || q[n-1]=='.' || q[n-1]==' ') return 0;
-        for (size_t i=0;i<n;++i)
-            if ((unsigned char)q[i]<32 || q[i]==':' || q[i]=='\\') return 0;
-        q+=n;
-        if (!*q) break;
-        q++;
+    static const struct { const char *guest,*host; } mounts[]={
+        {"/dev_hdd0",ROOT "dev_hdd0"},{"/dev_usb000",ROOT "dev_usb000"},{"/dev_flash",ROOT "dev_flash"},
+        {"/dev_bdvd/PS3_GAME",NULL},{"/app_home","USRDIR"}};
+    char clean[1024];
+    size_t n=0;
+    for (const char *q=p;*q;q++) { // collapse repeated separators
+        if (*q=='/' && n && clean[n-1]=='/') continue;
+        if (n+1>=sizeof clean) return 0;
+        clean[n++]=*q;
     }
-    int n=snprintf(out,cap,"%s/%s",root,p);
-    return n>0 && (size_t)n<cap;
+    if (n>1 && clean[n-1]=='/') --n;
+    clean[n]=0;
+    for (unsigned i=0;i<sizeof mounts/sizeof *mounts;i++) {
+        size_t k=strlen(mounts[i].guest);
+        if (strncmp(clean,mounts[i].guest,k) || (clean[k] && clean[k]!='/')) continue;
+        const char *rest=clean+k+(clean[k]=='/');
+        for (const char *q=rest;*q;) {
+            size_t len=strcspn(q,"/");
+            if (!len || q[len-1]=='.' || q[len-1]==' ') return 0;
+            for (size_t j=0;j<len;++j)
+                if ((unsigned char)q[j]<32 || q[j]==':' || q[j]=='\\') return 0;
+            q+=len+(q[len]=='/');
+        }
+        const char *root=mounts[i].host,*sub="";
+        if (i>=3) { sub=root?root:""; root=fs->disc; }
+        if (!root || !*root) return 0;
+        int image=i>=3 && iso_name(fs->disc);
+        int w=image?snprintf(out,cap,"%s%s%s",sub,*sub && *rest?"/":"",rest):
+                    snprintf(out,cap,"%s%s%s%s%s",root,*sub?"/":"",sub,*rest?"/":"",rest);
+        if (w<0 || (size_t)w>=cap) return 0;
+        return image?2:1;
+    }
+    return 0;
+}
+int vfs_load(Vfs *fs,const char *guest,uint8_t **data,size_t *size) {
+    char path[1024];
+    int kind=resolve(guest,fs,path,sizeof path);
+    IsoExtent e={0};
+    FILE *f=!kind?NULL:kind==2?iso_open_member(fs->disc,path,&e):fopen(path,"rb");
+    if (!f) return 0;
+    long n=-1;
+    if (kind==2) n=(long)e.size;
+    else if (!fseek(f,0,SEEK_END)) { n=ftell(f); if (fseek(f,0,SEEK_SET)) n=-1; }
+    uint8_t *p=n>0 && n<=64*1024*1024?malloc((size_t)n):NULL;
+    int ok=p && fread(p,1,(size_t)n,f)==(size_t)n;
+    fclose(f);
+    if (!ok) { free(p); return 0; }
+    *data=p;
+    *size=(size_t)n;
+    return 1;
+}
+static int add_item(VfsDir **d,const char *name,size_t n,int directory) {
+    VfsDir *x=*d;
+    if (n>255 || x->count==DIR_ITEMS) return 1;
+    if (!(x->count&(x->count-1))) {
+        x=realloc(x,sizeof *x+(x->count?2*(size_t)x->count:1)*sizeof *x->item);
+        if (!x) return 0;
+        *d=x;
+    }
+    x->item[x->count].type=directory?1:2;
+    memset(x->item[x->count].name,0,256);
+    memcpy(x->item[x->count++].name,name,n);
+    return 1;
+}
+static VfsDir *list_directory(const Vfs *fs,const char *path,int image) {
+    VfsDir *d=calloc(1,sizeof *d);
+    int ok=d!=NULL;
+    if (ok && image) {
+        IsoVolume v;
+        IsoExtent e;
+        FILE *f=fopen(fs->disc,"rb");
+        ok=f && !iso_mount(&v,f);
+        if (ok) { if (*path) ok=iso_lookup(&v,path,&e) && (e.flags&2); else e=v.game; }
+        uint8_t sector[2048];
+        for (uint64_t off=0;ok && off<e.size;off+=2048) {
+            size_t len=e.size-off<2048?(size_t)(e.size-off):2048;
+            ok=iso_fetch(&v,e.start+off,sector,len);
+            for (size_t i=0;ok && i<len && sector[i];i+=sector[i]) {
+                const uint8_t *p=sector+i;
+                if (p[0]>len-i || p[0]<34 || p[32]>p[0]-33) { ok=0; break; }
+                size_t n=p[32];
+                const char *name=(const char*)p+33;
+                if (n==1 && (unsigned char)*name<2) { ok=add_item(&d,*name?"..":".",*name?2:1,1); continue; }
+                if (n>=2 && name[n-2]==';') n-=2;
+                if (n && name[n-1]=='.') --n;
+                ok=add_item(&d,name,n,p[25]&2);
+            }
+        }
+        if (f) fclose(f);
+    } else if (ok) {
+        DIR *h=opendir(path);
+        ok=h!=NULL;
+        struct dirent *e;
+        while (ok && (e=readdir(h))) {
+            char full[1300];
+            struct stat st;
+            int n=snprintf(full,sizeof full,"%s/%s",path,e->d_name);
+            if (n<0 || (size_t)n>=sizeof full || stat(full,&st)) continue;
+            ok=add_item(&d,e->d_name,strlen(e->d_name),S_ISDIR(st.st_mode));
+        }
+        if (h) closedir(h);
+    }
+    if (!ok) { free(d); return NULL; }
+    return d;
 }
 static void store64(Ppu *cpu,uint64_t p,uint64_t value) {
     ppu_write32(cpu,p,(uint32_t)(value>>32));
     ppu_write32(cpu,p+4,(uint32_t)value);
 }
 void vfs_close(Vfs *fs) {
-    for(unsigned i=0;i<8;i++) if(fs->fd[i]) {
+    for(unsigned i=0;i<VFS_FILES;i++) if(fs->fd[i]) {
         fclose(fs->fd[i]); fs->fd[i]=NULL;
     }
+    for(unsigned i=0;i<VFS_DIRS;i++) { free(fs->dir[i]); fs->dir[i]=NULL; }
 }
 // CellFsStat is packed on four-byte boundaries. Ownership and timestamps
 // are virtualized so no host account information reaches the guest.
 static PpuStatus metadata(Ppu *cpu,uint64_t size,int directory) {
     uint64_t out=cpu->gpr[4];
-    memset(cpu->memory+out,0,52);
+    memset(ppu_at(cpu,out,52),0,52);
+    ppu_dirty(cpu,out,52);
     ppu_write32(cpu,out,directory?0040555:0100444);
     store64(cpu,out+36,size);
     store64(cpu,out+44,2048);
     cpu->gpr[3]=0;
     return PPU_OK;
 }
+static int valid(const Ppu *c,uint64_t a,size_t n) { return a && !(a&3) && ppu_at(c,a,n); }
 PpuStatus vfs_call(Ppu *cpu,Vfs *fs) {
     uint64_t *g=cpu->gpr, arg=g[3];
-    if ((g[11]==808 || g[11]==809) &&
-        (!g[4] || (g[4]&3) || cpu->size<52 || g[4]>cpu->size-52)) return PPU_BAD_ADDRESS;
-    if(g[11]==801 || g[11]==808) {
-        if(arg>=cpu->size) return PPU_BAD_ADDRESS;
-        if(g[11]==801) {
-            if(cpu->size<4 || g[5]>cpu->size-4 || (g[5]&3)) return PPU_BAD_ADDRESS;
-            if(g[4]!=0) {g[3]=E_ACCESS;return PPU_OK;}
+    unsigned sc=(unsigned)g[11];
+    if ((sc==808 || sc==809) && !valid(cpu,g[4],52)) return PPU_BAD_ADDRESS;
+    if (sc==801 || sc==805 || sc==808) {
+        if (sc!=808 && !valid(cpu,g[sc==801?5:4],4)) return PPU_BAD_ADDRESS;
+        const char *p=NULL;
+        for (size_t n=1;n<=1024;n++) {
+            const uint8_t *at=ppu_at(cpu,arg,n);
+            if (!at) return PPU_BAD_ADDRESS;
+            if (!at[n-1]) { p=(const char*)at; break; }
         }
-        size_t left=cpu->size-arg;
-        const char *p=(const char*)cpu->memory+arg;
         char path[1024];
-        if(!memchr(p,0,left<512?left:512) || !resolve(p,fs,path,sizeof path)) {
-            g[3]=E_ACCESS; return PPU_OK;
-        }
-        int image=iso_name(fs->disc) && !strncmp(p,"/dev_bdvd/PS3_GAME/",19);
-        if (g[11]==808) {
+        int kind=p?resolve(p,fs,path,sizeof path):0;
+        if (!kind || (sc==801 && g[4])) { g[3]=E_ACCESS; return PPU_OK; } // read-only access
+        int image=kind==2;
+        if (sc==808) {
             if (image) {
                 FILE *file=fopen(fs->disc,"rb");
                 IsoVolume v;
-                IsoExtent member;
-                int found=file && !iso_mount(&v,file) && iso_lookup(&v,p+19,&member);
+                IsoExtent member={0};
+                int found=file && !iso_mount(&v,file);
+                if (found && *path) found=iso_lookup(&v,path,&member);
+                else member=v.game;
                 if (file) fclose(file);
                 if (found) return metadata(cpu,member.size,member.flags&2);
             } else {
                 struct stat st;
-                if (!stat(path,&st)) return metadata(cpu,st.st_size,S_ISDIR(st.st_mode));
+                if (!stat(path,&st)) return metadata(cpu,(uint64_t)st.st_size,S_ISDIR(st.st_mode));
             }
             g[3]=E_NOENT;return PPU_OK;
         }
+        if (sc==805) {
+            unsigned i=0;
+            while (i<VFS_DIRS && fs->dir[i]) ++i;
+            if (i==VFS_DIRS) { g[3]=E_MFILE; return PPU_OK; }
+            fs->dir[i]=list_directory(fs,path,image);
+            if (!fs->dir[i]) { g[3]=E_NOENT; return PPU_OK; }
+            ppu_write32(cpu,g[4],3+VFS_FILES+i);
+            g[3]=0; return PPU_OK;
+        }
         unsigned i=0;
-        while(i<8 && fs->fd[i]) ++i;
-        if(i==8) {g[3]=0x8001002cu;return PPU_OK;}
+        while(i<VFS_FILES && fs->fd[i]) ++i;
+        if(i==VFS_FILES) {g[3]=E_MFILE;return PPU_OK;}
         IsoExtent e={0};
-        FILE *f=image?iso_open_member(fs->disc,p+19,&e):fopen(path,"rb");
-        fs->image[i]=image;
+        FILE *f=image?iso_open_member(fs->disc,path,&e):fopen(path,"rb");
+        fs->image[i]=(unsigned)image;
         fs->base[i]=e.start;
         fs->length[i]=e.size;
         if(!f) {g[3]=E_NOENT;return PPU_OK;}
         fs->fd[i]=f; fs->opens++;
         ppu_write32(cpu,g[5],i+3); g[3]=0; return PPU_OK;
     }
-    if(arg<3 || arg>=11 || !fs->fd[arg-3]) {g[3]=E_BADF;return PPU_OK;}
+    if (sc==806 || sc==807) {
+        uint64_t i=arg-3-VFS_FILES;
+        if (i>=VFS_DIRS || !fs->dir[i]) {g[3]=E_BADF;return PPU_OK;}
+        VfsDir *d=fs->dir[i];
+        if (sc==807) { free(d); fs->dir[i]=NULL; g[3]=0; return PPU_OK; }
+        uint8_t *out=ppu_at(cpu,g[4],258);
+        if (!g[4] || !out || !valid(cpu,g[5],8)) return PPU_BAD_ADDRESS;
+        memset(out,0,258);
+        int more=d->next<d->count;
+        if (more) {
+            out[0]=d->item[d->next].type;
+            out[1]=(uint8_t)strlen(d->item[d->next].name);
+            memcpy(out+2,d->item[d->next++].name,256);
+        }
+        ppu_dirty(cpu,g[4],258);
+        store64(cpu,g[5],more?258:0);
+        g[3]=0; return PPU_OK;
+    }
+    if(arg<3 || arg>=3+VFS_FILES || !fs->fd[arg-3]) {g[3]=E_BADF;return PPU_OK;}
     FILE *f=fs->fd[arg-3];
-    if(g[11]==804) {
+    if(sc==804) {
         fs->fd[arg-3]=NULL; g[3]=fclose(f)?E_IO:0; return PPU_OK;
     }
     unsigned slot=(unsigned)arg-3;
-    if (g[11]==809) {
+    if (sc==809) {
         if (fs->image[slot]) return metadata(cpu,fs->length[slot],0);
         long old=ftell(f);
         if (old<0 || fseek(f,0,SEEK_END)) {g[3]=E_IO;return PPU_OK;}
@@ -105,7 +232,7 @@ PpuStatus vfs_call(Ppu *cpu,Vfs *fs) {
         if (fseek(f,old,SEEK_SET) || size<0) {g[3]=E_IO;return PPU_OK;}
         return metadata(cpu,(uint64_t)size,0);
     }
-    if(cpu->size<8 || g[6]>cpu->size-8 || (g[6]&3)) return PPU_BAD_ADDRESS;
+    if(!valid(cpu,g[6],8)) return PPU_BAD_ADDRESS;
     uint64_t available=UINT64_MAX;
     if (fs->image[slot]) {
         long at=ftell(f);
@@ -113,25 +240,28 @@ PpuStatus vfs_call(Ppu *cpu,Vfs *fs) {
         if (at<0 || (uint64_t)at<start || (uint64_t)at-start>len) {g[3]=E_IO;return PPU_OK;}
         uint64_t offset=(uint64_t)at-start;
         available=len-offset;
-        if (g[11]==818) {
+        if (sc==818) {
             int64_t delta=(int64_t)g[4];
             uint64_t from=g[5]==0?0:g[5]==1?offset:len;
             if (g[5]>2 || delta<-(int64_t)from || delta>(int64_t)(len-from) ||
-                !iso_seek(f,start+from+delta)) {g[3]=E_INVAL;return PPU_OK;}
-            store64(cpu,g[6],from+delta);
+                !iso_seek(f,start+from+(uint64_t)delta)) {g[3]=E_INVAL;return PPU_OK;}
+            store64(cpu,g[6],from+(uint64_t)delta);
             g[3]=0;return PPU_OK;
         }
     }
-    if(g[11]==802) {
-        if(g[4]>cpu->size || g[5]>cpu->size-g[4]) return PPU_BAD_ADDRESS;
-        if(g[5]>16*1024*1024u || fs->bytes>16*1024*1024u-g[5]) {g[3]=E_INVAL;return PPU_OK;}
-        size_t count=(size_t)g[5];
+    if(sc==802) {
+        size_t count=(size_t)(g[5]&UINT32_MAX);
+        if(!fs->unbounded && (count>16*1024*1024u || fs->bytes>16*1024*1024u-count)) {g[3]=E_INVAL;return PPU_OK;}
         if (count>available) count=(size_t)available;
-        size_t n=fread(cpu->memory+g[4],1,count,f);
+        // Only the bytes that exist need a mapped destination.
+        uint8_t *to=ppu_at(cpu,g[4],count);
+        if (count && !to) return PPU_BAD_ADDRESS;
+        size_t n=count?fread(to,1,count,f):0;
+        ppu_dirty(cpu,g[4],n);
         fs->bytes+=(unsigned)n;
         store64(cpu,g[6],n); g[3]=ferror(f)?E_IO:0; return PPU_OK;
     }
-    if(g[11]!=818) return PPU_UNSUPPORTED;
+    if(sc!=818) return PPU_UNSUPPORTED;
     int64_t delta=(int64_t)g[4];
     if(g[5]>2 || delta>INT_MAX || delta<INT_MIN ||
        fseek(f,(long)delta,g[5]==0?SEEK_SET:g[5]==1?SEEK_CUR:SEEK_END)) {

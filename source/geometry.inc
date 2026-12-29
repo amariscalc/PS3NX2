@@ -97,12 +97,12 @@ static int vertex_shader(Geometry *g,Vertex *out) {
     }
     return 0;
 }
-static int fragment_shader(Ppu *cpu,Session *s,Geometry *g,unsigned channels[4]) {
+static int fragment_shader(Ppu *cpu,Geometry *g,unsigned channels[4]) {
     if ((g->fp&3)!=1 || g->fp-1>VRAM-16) return 0;
     uint32_t w[4];
     for (unsigned i=0;i<4;i++) {
         uint32_t v;
-        if (ppu_read32(cpu,(VIDEO+s->extra)+g->fp-1+4*i,&v)) return 0;
+        if (ppu_read32(cpu,VIDEO+g->fp-1+4*i,&v)) return 0;
         w[i]=(v<<16)|(v>>16);
     }
     // MOV R0, COL0; full RGBA mask, unconditional, end of program.
@@ -136,7 +136,7 @@ static PpuStatus triangle(Ppu *cpu,Session *s,unsigned id) {
     Vertex *v=g->vertices;
     unsigned ch[4],w=s->buffers[id].width,h=s->buffers[id].height;
     if (s->offset!=s->buffers[id].offset || s->pitch!=s->buffers[id].pitch ||
-        s->clip[0]!=(w<<16) || s->clip[1]!=(h<<16) || !fragment_shader(cpu,s,g,ch))
+        s->clip[0]!=(w<<16) || s->clip[1]!=(h<<16) || !fragment_shader(cpu,g,ch))
         return PPU_UNSUPPORTED;
     Sampler tex={0};
     if (g->textured) {
@@ -174,7 +174,7 @@ static PpuStatus triangle(Ppu *cpu,Session *s,unsigned id) {
     if (maxy<b) b=maxy;
     double area=edge(v,v+1,v[2].pos[0],v[2].pos[1]);
     if (area==0 || l>=r || t>=b) return PPU_OK;
-    if ((r-l)*(b-t)>64000000u-s->pixels) return PPU_BUDGET;
+    if (!s->unbounded && (r-l)*(b-t)>64000000u-s->pixels) return PPU_BUDGET;
     s->pixels+=(r-l)*(b-t);
     ++s->report->triangles;
     for (unsigned y=t;y<b;y++) for (unsigned x=l;x<r;x++) {
@@ -191,12 +191,12 @@ static PpuStatus triangle(Ppu *cpu,Session *s,unsigned id) {
             double z=0;
             for (i=0;i<3;i++) z+=a[i]*v[i].pos[2]/area;
             unsigned depth=z<=0?0:z>=1?0xffffff:(unsigned)(z*16777215+.5);
-            uint8_t *p=cpu->memory+(VIDEO+s->extra)+g->zbase+y*g->zpitch+4*x;
+            uint8_t *p=s->vram+g->zbase+y*g->zpitch+4*x;
             unsigned old=((unsigned)p[0]<<16)|((unsigned)p[1]<<8)|p[2];
             if (!depth_pass(g->zfunc,depth,old)) continue;
             if (g->zwrite) { p[0]=depth>>16; p[1]=depth>>8; p[2]=depth; }
         }
-        uint8_t *pixel=cpu->memory+(VIDEO+s->extra)+s->offset+y*s->pitch+4*x;
+        uint8_t *pixel=s->vram+s->offset+y*s->pitch+4*x;
         uint8_t result[4];
         if (g->textured) {
             double uv[2]={0};

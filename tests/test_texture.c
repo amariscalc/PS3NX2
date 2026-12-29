@@ -10,7 +10,8 @@ static void test_mapping(void) {
     Ppu c;
     uint8_t ram[256]={0};
     ppu_init(&c,ram,sizeof ram,0);
-    Session s={.io_base=0x100000,.io_size=4096,.current_display=6};
+    static Session s;
+    s=(Session){.io_base=0x100000,.io_size=4096,.current_display=6};
     uint32_t v;
     c.gpr[11]=GCM_TO_OFFSET;
     c.gpr[3]=0x100023;
@@ -57,7 +58,9 @@ int main(void) {
     uint8_t ram[64]={0xfc,0,0x0f,0x0f,0x07,0xe0,0,0};
     Ppu cpu;
     ppu_init(&cpu,ram,sizeof ram,0);
-    Session s={.io_size=sizeof ram};
+    static Session s;
+    s.io_size=sizeof ram;
+    s.vram=ram;
     Geometry *g=&s.geo;
     g->tex[2]=0x30303;
     g->tex[3]=0x80000000;

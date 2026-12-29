@@ -1,62 +1,101 @@
 // SPDX-License-Identifier: MIT
 // Included by guest.c. A single host thread owns all guest memory and devices.
-static int pointer(const Ppu *c,uint64_t p,unsigned n,unsigned alignment) {
-    return p && !(p&(alignment-1)) && p<=c->size-n;
+static int pointer(const Ppu *c,uint64_t p,uint64_t n,unsigned alignment) {
+    return p && !(p&(alignment-1)) && n<UINT32_MAX && ppu_at(c,p,(size_t)n);
 }
 static void put64(Ppu *c,uint32_t addr,uint64_t v) {
     ppu_write32(c,addr,(uint32_t)(v>>32));
     ppu_write32(c,addr+4,(uint32_t)v);
 }
+static uint32_t get32(const Ppu *c,uint64_t a) { uint32_t v=0; ppu_read32(c,a,&v); return v; }
 static PpuStatus reply(Ppu *c,uint32_t rc) {
     c->gpr[3]=rc;
     return PPU_OK;
 }
 
+// Virtual time is one microsecond per instruction plus skipped idle time.
+// Titles started from a disc use the host clock instead.
+static uint64_t guest_now(Session *s) {
+    if (s->io && s->io->clock) return s->io->clock(s->io->user);
+    uint64_t running=s->slice?s->threads[s->current].cpu.steps-s->slice_base:0;
+    return s->skipped_us+s->report->steps+running;
+}
+static uint64_t guest_timebase(Ppu *c) {
+    uint64_t now=guest_now(c->user);
+    return now/10*798+now%10*798/10;
+}
+static int heap_free(Session *s,uint32_t base);
+static void release_stack(Session *s,GuestThread *t) {
+    if (t->region && guest_map_remove(s->map,t->region)) t->region=0;
+    if (t->tls) { heap_free(s,t->tls); t->tls=0; }
+}
+static uint32_t map_stack(Session *s,GuestThread *t,uint32_t size) {
+    uint32_t bytes=(size+65535)&~65535u;
+    t->region=guest_map_reserve(s->map,0xd0000000u,0xe0000000u,bytes,65536);
+    if (!t->region || !guest_map_add(s->map,t->region,bytes)) { t->region=0; return 0; }
+    // The stack ends at the top of the region, as on LV2.
+    return t->region+bytes-size;
+}
+
+// Shared by the LV2 call and the runtime library.
+static uint32_t create_thread(Ppu *c,Session *s,uint32_t opd,uint32_t tls,uint64_t arg,uint64_t unknown,
+                              int priority,uint64_t stack,uint64_t flags,GuestThread **made) {
+    uint32_t entry=get32(c,opd),toc=get32(c,(uint64_t)opd+4);
+    if (priority<-512 || priority>3071) return E_INVAL;
+    if (stack>16*1024*1024) return E_NOMEM;
+    unsigned i=1;
+    while (i<THREADS && s->threads[i].state!=UNUSED) ++i;
+    if (i==THREADS) return E_AGAIN;
+    GuestThread *t=&s->threads[i];
+    memset(t,0,sizeof *t);
+    t->size=stack?((uint32_t)stack+4095)&~4095u:4096;
+    t->base=map_stack(s,t,t->size);
+    if (!t->base) return E_NOMEM;
+    t->state=CREATED;
+    t->joinable=(unsigned)flags&1;
+    t->priority=priority;
+    t->id=0x1000000u+(++s->report->workers);
+    ppu_init(&t->cpu,NULL,0,entry);
+    t->cpu.map=s->map;
+    t->cpu.user=s;
+    t->cpu.syscall_fn=c->syscall_fn;
+    t->cpu.timebase=guest_timebase;
+    t->cpu.gpr[1]=t->base+t->size-512;
+    t->cpu.gpr[2]=toc;
+    t->cpu.gpr[3]=arg;
+    t->cpu.gpr[4]=unknown;
+    t->cpu.gpr[13]=tls;
+    // Falling off the entry function ends the thread with its return value.
+    t->cpu.lr=s->exit_veneer;
+    *made=t;
+    return 0;
+}
+static PpuStatus exit_thread(Session *s,GuestThread *self,uint64_t value) {
+    self->result=value;
+    release_stack(s,self);
+    if (self->waiter) {
+        GuestThread *parent=&s->threads[self->waiter-1];
+        if (parent->output) put64(&parent->cpu,parent->output,value);
+        parent->state=READY;
+        self->state=UNUSED;
+    } else self->state=self->joinable?FINISHED:UNUSED;
+    return PPU_OK;
+}
 static PpuStatus thread_call(Ppu *c,Session *s) {
     uint64_t *g=c->gpr;
     GuestThread *self=&s->threads[s->current];
-    const uint32_t invalid=0x80010002u, missing=0x80010005u;
     switch (g[11]) {
     case 52: { // _sys_ppu_thread_create: param -> {OPD pointer, TLS}
         if (!pointer(c,g[3],8,8) || !pointer(c,g[4],8,4)) return PPU_BAD_ADDRESS;
         if (g[9]>1) return PPU_UNSUPPORTED;
-        if (g[7]>3071) return reply(c,invalid);
-        if (g[8]>WORK_STACK) return reply(c,0x80010004u);
-        uint32_t opd,tls,entry,toc;
-        if (ppu_read32(c,g[4],&opd) || ppu_read32(c,g[4]+4,&tls) ||
-            !pointer(c,opd,8,4) || ppu_read32(c,opd,&entry) ||
-            ppu_read32(c,opd+4,&toc) || !pointer(c,entry,4,4)) return PPU_BAD_ADDRESS;
-        unsigned i=1;
-        while (i<THREADS && s->threads[i].state!=UNUSED) ++i;
-        if (i==THREADS) return reply(c,0x80010001u);
-        GuestThread *t=&s->threads[i];
-        memset(t,0,sizeof *t);
-        t->state=CREATED;
-        t->joinable=(unsigned)g[9];
-        t->id=0x1000000u+(++s->report->workers);
-        t->size=g[8]?((uint32_t)g[8]+4095)&~4095u:4096;
-        t->base=RAM+s->extra+HEAP+(i-1)*WORK_STACK;
-        memset(c->memory+t->base,0,t->size);
-        ppu_init(&t->cpu,c->memory,c->size,entry);
-        t->cpu.user=s;
-        t->cpu.syscall_fn=c->syscall_fn;
-        t->cpu.gpr[1]=t->base+t->size-512;
-        t->cpu.gpr[2]=toc;
-        t->cpu.gpr[3]=g[5];
-        t->cpu.gpr[4]=g[6];
-        t->cpu.gpr[13]=tls;
-        put64(c,(uint32_t)g[3],t->id);
-        return reply(c,0);
+        uint32_t opd=get32(c,g[4]),tls=get32(c,g[4]+4);
+        if (!pointer(c,opd,8,4) || !pointer(c,get32(c,opd),4,4)) return PPU_BAD_ADDRESS;
+        GuestThread *t;
+        uint32_t rc=create_thread(c,s,opd,tls,g[5],g[6],(int32_t)g[7],g[8],g[9],&t);
+        if (!rc) put64(c,(uint32_t)g[3],t->id);
+        return reply(c,rc);
     }
-    case 41: // _sys_ppu_thread_exit
-        self->result=g[3];
-        if (self->waiter) {
-            GuestThread *parent=&s->threads[self->waiter-1];
-            put64(c,parent->output,self->result);
-            parent->state=READY;
-            self->state=UNUSED;
-        } else self->state=self->joinable?FINISHED:UNUSED;
-        return PPU_OK;
+    case 41: return exit_thread(s,self,g[3]);
     case 43:
         s->yielded=1;
         return reply(c,0);
@@ -72,23 +111,33 @@ static PpuStatus thread_call(Ppu *c,Session *s) {
     }
     unsigned i=0;
     while (i<THREADS && (s->threads[i].state==UNUSED || s->threads[i].id!=(uint32_t)g[3])) ++i;
-    if (i==THREADS) return reply(c,missing);
+    if (i==THREADS) return reply(c,E_SRCH);
     GuestThread *t=&s->threads[i];
-    if (g[11]==53) {
-        if (t->state!=CREATED) return reply(c,invalid);
+    switch (g[11]) {
+    case 47:
+        if ((int32_t)g[4]<-512 || (int32_t)g[4]>3071) return reply(c,E_INVAL);
+        t->priority=(int32_t)g[4];
+        return reply(c,0);
+    case 48:
+        if (!pointer(c,g[4],4,4)) return PPU_BAD_ADDRESS;
+        ppu_write32(c,g[4],(uint32_t)t->priority);
+        return reply(c,0);
+    case 56: return reply(c,0); // the name is only visible to a debugger
+    case 53:
+        if (t->state!=CREATED) return reply(c,E_INVAL);
         t->state=READY;
         return reply(c,0);
     }
-    if (!t->joinable || t->waiter) return reply(c,invalid);
+    if (!t->joinable || t->waiter) return reply(c,E_INVAL);
     if (g[11]==45) {
         t->joinable=0;
         if (t->state==FINISHED) t->state=UNUSED;
         return reply(c,0);
     }
-    if (self==t) return reply(c,0x80010008u);
-    if (!pointer(c,g[4],8,8)) return PPU_BAD_ADDRESS;
+    if (self==t) return reply(c,E_DEADLK);
+    if (g[4] && !pointer(c,g[4],8,8)) return PPU_BAD_ADDRESS;
     if (t->state==FINISHED) {
-        put64(c,(uint32_t)g[4],t->result);
+        if (g[4]) put64(c,(uint32_t)g[4],t->result);
         t->state=UNUSED;
     } else {
         self->state=WAITING;
@@ -99,36 +148,59 @@ static PpuStatus thread_call(Ppu *c,Session *s) {
     return reply(c,0);
 }
 
+// Run a guest function on the calling thread. finish_callback() resumes the
+// caller once the function returns through the shared return veneer.
+static PpuStatus guest_call(Ppu *c,Session *s,uint32_t opd,unsigned kind,uint32_t arg,uint32_t extra) {
+    GuestThread *t=&s->threads[s->current];
+    if (!pointer(c,opd,8,4) || !pointer(c,get32(c,opd),4,4)) return PPU_BAD_ADDRESS;
+    if (t->depth==CALLBACKS) return PPU_UNSUPPORTED;
+    t->frames[t->depth++]=(Callback){c->lr,c->gpr[1],c->gpr[2],kind,arg,extra};
+    // A minimal frame protects the caller's link area.
+    c->gpr[1]-=128;
+    put64(c,(uint32_t)c->gpr[1],c->gpr[1]+128);
+    c->lr=s->return_veneer;
+    c->gpr[2]=get32(c,(uint64_t)opd+4);
+    c->pc=get32(c,opd);
+    return PPU_OK;
+}
+
 #include "sync.inc"
 
 static PpuStatus schedule(Session *s) {
     GuestReport *r=s->report;
-    while (r->steps<1000000) {
+    const unsigned quantum=s->unbounded?4096:256;
+    uint64_t polled=0;
+    while (r->steps<s->budget) {
         GuestThread *t=&s->threads[s->current];
         Ppu *c=&t->cpu;
         r->thread_id=t->id;
 #ifdef PS3NX2_RPCS3
         c->io=s->active?io:NULL;
-        c->tick=s->active?tick:NULL;
 #endif
         s->yielded=0;
-        for (unsigned q=0;q<256 && r->steps<1000000;q++) {
-            if (c->tick) {
-                PpuStatus rc=c->tick(c);
-                if (rc!=PPU_OK) return rc;
-            }
-#if defined(NATIVE_ARM) || defined(TEST_X64)
-            if (!c->tick && r->steps<=1000000-16) {
-                unsigned n=s->cache.failure ? portable_step(&s->cache,c,256-q)
-                                            : native_step(&s->cache,c,256-q);
-                if (n) { r->jit_steps+=n; r->steps+=n; q+=n-1; continue; }
-            }
-#endif
+        if (t->state==READY) for (uint64_t q=0;q<quantum && r->steps<s->budget;) {
+            uint64_t left=quantum-q;
+            if (left>s->budget-r->steps) left=s->budget-r->steps;
+            if (s->active && left>16) left=16;
             uint64_t before=c->steps;
-            PpuStatus rc=ppu_step(c);
-            r->steps+=c->steps-before;
+            s->slice=1;
+            s->slice_base=before;
+            PpuStatus rc=ppu_cache_run(s->cache,c,left);
+            uint64_t ran=c->steps-before;
+            s->slice=0;
+            r->steps+=ran;
+            q+=ran;
             if (rc!=PPU_OK) return rc;
+#ifdef PS3NX2_RPCS3
+            // SPUs advance in step with the PPU, sixteen instructions per PPU instruction.
+            for (uint64_t k=0;k<ran && s->active;k++) if ((rc=tick(c))!=PPU_OK) return rc;
+            c->io=s->active?io:NULL;
+#endif
             if (s->yielded || t->state!=READY) break;
+        }
+        if (s->io && s->io->poll && r->steps-polled>=2000000) {
+            polled=r->steps;
+            if (!s->io->poll(s->io->user)) { r->cancelled=1; return PPU_STOP; }
         }
         advance_idle(s);
         unsigned next=s->current;
@@ -138,8 +210,23 @@ static PpuStatus schedule(Session *s) {
             if (s->threads[next].state==READY) break;
             waiting|=s->threads[next].state==WAITING;
         } while (next!=s->current);
-        if (s->threads[next].state!=READY) return waiting?PPU_DEADLOCK:PPU_STOP;
-        if (r->steps==1000000) return PPU_BUDGET;
+        if (s->threads[next].state!=READY) {
+            if (!waiting) return PPU_STOP;
+#ifdef PS3NX2_RPCS3
+            // Parked PPU threads can still be released by a running SPU.
+            if (s->active && spu_running(s)) {
+                PpuStatus rc=tick(c);
+                if (rc!=PPU_OK) return rc;
+                continue;
+            }
+#endif
+            if (s->io && s->io->clock && timed_wait(s)) {
+                if (s->io->poll && !s->io->poll(s->io->user)) { r->cancelled=1; return PPU_STOP; }
+                continue;
+            }
+            return PPU_DEADLOCK;
+        }
+        if (r->steps>=s->budget) return PPU_BUDGET;
         if (next!=s->current) {
             // Conservatively drop reservations before another context can write.
             c->reserved_bytes=0;

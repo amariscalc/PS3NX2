@@ -4,6 +4,20 @@
 static void deliver_event(Ppu *cpu,const QueueEvent *event) {
     for (unsigned j=0;j<4;j++) cpu->gpr[4+j]=event->word[j];
 }
+static int queue_send(Session *s,unsigned id,const QueueEvent *event) {
+    EventQueue *q=NULL;
+    for (unsigned i=0;i<QUEUES;i++) if (id && s->queues[i].id==id) q=s->queues+i;
+    if (!q) return 0;
+    GuestThread *t=oldest(s,id);
+    if (t) {
+        deliver_event(&t->cpu,event);
+        wake(t);
+        return 1;
+    }
+    if (q->count==q->capacity) return 0;
+    q->items[(q->head+q->count++)%q->capacity]=*event;
+    return 1;
+}
 static PpuStatus queue_call(Ppu *c,Session *s) {
     const unsigned invalid=0x80010002u, missing=0x80010005u, busy=0x8001000au;
     const unsigned connected=0x80010015u, disconnected=0x80010016u;
@@ -17,8 +31,9 @@ static PpuStatus queue_call(Ppu *c,Session *s) {
             ppu_read32(c,b,&protocol);
             ppu_read32(c,b+4,&type);
             if (!g[6] || g[6]>127) return reply(c,invalid);
-            if (g[5] || protocol!=1 || type!=1) return PPU_UNSUPPORTED;
-            for (unsigned i=0;i<8;i++) if (!s->queues[i].id) {
+            if (protocol<1 || protocol>2 || type<1 || type>2) return reply(c,invalid);
+            if (g[5]) return PPU_UNSUPPORTED; // IPC key
+            for (unsigned i=0;i<QUEUES;i++) if (!s->queues[i].id) {
                 QueueEvent *items=calloc(g[6],sizeof *items);
                 if (!items) break;
                 unsigned id=0x8d000000u+(++s->serial);
@@ -28,7 +43,7 @@ static PpuStatus queue_call(Ppu *c,Session *s) {
             }
         } else {
             if (b!=1) return reply(c,invalid);
-            for (unsigned i=0;i<16;i++) if (!s->ports[i].id) {
+            for (unsigned i=0;i<PORTS;i++) if (!s->ports[i].id) {
                 unsigned id=0x0e000000u+(++s->serial);
                 s->ports[i]=(EventPort){id,0,g[5]?g[5]:(1ull<<32)|id};
                 ppu_write32(c,a,id);
@@ -40,7 +55,7 @@ static PpuStatus queue_call(Ppu *c,Session *s) {
     EventPort *port=NULL;
     unsigned qid=(unsigned)a;
     if (sc>=135) {
-        for (unsigned i=0;i<16;i++)
+        for (unsigned i=0;i<PORTS;i++)
             if (s->ports[i].id && s->ports[i].id==(unsigned)a) port=s->ports+i;
         if (!port) return reply(c,missing);
         if (sc==135) {
@@ -58,7 +73,7 @@ static PpuStatus queue_call(Ppu *c,Session *s) {
         }
     }
     EventQueue *q=NULL;
-    for (unsigned i=0;i<8;i++) if (qid && s->queues[i].id==qid) q=s->queues+i;
+    for (unsigned i=0;i<QUEUES;i++) if (qid && s->queues[i].id==qid) q=s->queues+i;
     if (!q) return reply(c,missing);
     GuestThread *t;
     switch (sc) {
@@ -69,7 +84,7 @@ static PpuStatus queue_call(Ppu *c,Session *s) {
             t->cpu.gpr[3]=0x80010013u;
             wake(t);
         }
-        for (unsigned i=0;i<16;i++) if (s->ports[i].queue==qid) s->ports[i].queue=0;
+        for (unsigned i=0;i<PORTS;i++) if (s->ports[i].queue==qid) s->ports[i].queue=0;
         free(q->items);
         *q=(EventQueue){0};
         break;
@@ -79,12 +94,7 @@ static PpuStatus queue_call(Ppu *c,Session *s) {
             q->head=(q->head+1)%q->capacity;
             --q->count;
         } else {
-            if (g[5]>86400000000ull) return reply(c,invalid);
-            t=s->threads+s->current;
-            t->blocked=qid;
-            t->ticket=++s->tickets;
-            t->deadline=g[5]?guest_now(s)+g[5]:0;
-            t->state=WAITING;
+            park(s,s->threads+s->current,qid,g[5]);
         }
         break;
     case 131: {
@@ -103,14 +113,7 @@ static PpuStatus queue_call(Ppu *c,Session *s) {
     case 136: port->queue=qid; break;
     case 138: {
         QueueEvent event={{port->name,b,g[5],g[6]}};
-        if ((t=oldest(s,qid))) {
-            deliver_event(&t->cpu,&event);
-            wake(t);
-        } else {
-            if (q->count==q->capacity) return reply(c,busy);
-            q->items[(q->head+q->count)%q->capacity]=event;
-            ++q->count;
-        }
+        if (!queue_send(s,qid,&event)) return reply(c,busy);
         break;
     }
     default: return PPU_UNSUPPORTED;

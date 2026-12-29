@@ -48,17 +48,17 @@ int main(int argc,char **argv) {
             r.frames,p.hits,p.blocks,r.exit_code);
         assert(!err && r.exited && r.exit_code==42 && r.imports==15);
         assert(r.image_size==(argc==3?260u:31u)*1024*1024);
-        assert(r.arena_size==r.image_size+27u*1024*1024);
+        // Sparse mapping: the image, stacks, video memory and services, not the 260 MiB span.
+        assert(r.arena_size<100u*1024*1024);
         assert(r.tls_size==(argc==3?276u:0u));
         assert(!strcmp(r.tty,i==2?"PULSE   00 / 10 ":"PULSE   10 / 10 "));
         assert(r.frames==600 && r.polls==600 && r.triangles==7200 && r.texels);
-#ifdef PS3NX2_SIMULATE_JIT_FAILURE
-        printf("Portable steps=%u hits=%u transfers=%u branches=%u\n",
-            r.decoded_steps,r.decoded_hits,r.decoded_transfers,r.decoded_branches);
-        assert(r.decoded_steps>52 && r.decoded_hits && r.decoded_transfers);
-        assert(r.decoded_steps && !r.jit_steps && !r.jit_blocks && r.jit_failure);
-#elif defined(PS3NX2_TEST_JIT)
-        assert(r.jit_steps && r.jit_blocks);
+        // Same totals as the alpha.14 interpreter. WIDE adds a 27 instruction memory check.
+        assert(r.steps==(i==2?148356u:149756u)+(argc==3?27u:0u) && r.block_hits>r.blocks);
+        if (!i) printf("steps=%llu blocks=%llu native=%u inlined=%u called=%u committed=%u MiB\n",(unsigned long long)r.steps,
+            (unsigned long long)r.blocks,r.jit_blocks,r.jit_inlined,r.jit_called,r.arena_size>>20);
+#ifdef __aarch64__
+        assert(!r.jit_failure && r.jit_blocks);
 #endif
         assert(r.audio_blocks==p.blocks && p.blocks==(i==2?0u:80u));
     }

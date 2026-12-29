@@ -1,72 +1,147 @@
 #!/usr/bin/env bash
+# Host regression. Builds each configuration once, then runs every suite.
+#   WITH_RPCS3=1   require the RPCS3 submodule (RawSPU and decoder cross-check)
+#   ARM64=0        skip the AArch64 pass (needs a cross compiler and qemu-aarch64)
+#   ORACLE=0       skip the PowerPC differential (needs a cross compiler and qemu-ppc64)
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")"
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-"${CC:-cc}" -std=c11 -Wall -Wextra -Werror -pedantic -O2 -Iinclude source/ppu.c source/elf64.c tests/test_ppu.c -o "$tmp/test_ppu"
-"$tmp/test_ppu"
-"${CC:-cc}" -std=c11 -Wall -Wextra -Werror -pedantic -O2 -pthread -Iinclude source/platform_probe.c tests/test_platform.c -o "$tmp/test_platform"
-"$tmp/test_platform"
-
-python3 tools/demo.py "$tmp/demo.elf"
-"${CC:-cc}" -std=c11 -O2 -Wall -Wextra -Werror -Iinclude source/ppu.c source/elf64.c source/guest.c source/vfs.c tests/test_guest.c -o "$tmp/guest"
-python3 tools/thread_demo.py "$tmp/THREADS.ELF"
-"$tmp/guest" "$tmp/demo.elf" "$tmp/THREADS.ELF"
-
-# The upstream-backed mode is required when WITH_RPCS3=1.
 upstream=third_party/rpcs3
-if [[ -f "$upstream/rpcs3/Emu/Cell/PPUOpcodes.h" ]]; then
-    "${CXX:-c++}" -std=gnu++23 -Wall -Wextra -Werror -O2 -fno-rtti -fno-exceptions \
-        -Iinclude -isystem "$upstream" -isystem "$upstream/rpcs3" \
-        -c source/rpcs3_ppu.cpp -o "$tmp/rpcs3_ppu.o"
-    "${CXX:-c++}" -std=gnu++23 -Wall -Wextra -Werror -O2 -fno-rtti -fno-exceptions \
-        -isystem "$upstream" -isystem "$upstream/rpcs3" \
-        -c source/rpcs3_platform.cpp -o "$tmp/rpcs3_platform.o"
-    "${CC:-cc}" -std=c11 -Wall -Wextra -Werror -O2 \
-        -c source/rpcs3_platform_tid.c -o "$tmp/rpcs3_platform_tid.o"
-    "${CXX:-c++}" -std=gnu++23 -Wall -Wextra -Werror -O2 -Iinclude \
-        -isystem "$upstream" -isystem "$upstream/rpcs3" -fno-rtti -fno-exceptions -c source/rpcs3_spu.cpp -o "$tmp/spu.o"
-    "${CXX:-c++}" -std=gnu++23 -O2 -Iinclude "$tmp/spu.o" tests/test_rpcs3_fields.cpp "$tmp/rpcs3_ppu.o" "$tmp/rpcs3_platform.o" "$tmp/rpcs3_platform_tid.o" -o "$tmp/test_rpcs3_fields"
-    "$tmp/test_rpcs3_fields"
-    for src in source/ppu.c source/elf64.c tests/test_ppu.c; do
-        "${CC:-cc}" -std=c11 -Wall -Wextra -Werror -pedantic -O2 -DPS3NX2_RPCS3 \
-            -Iinclude -c "$src" -o "$tmp/$(basename "$src" .c).o"
-    done
-    "${CXX:-c++}" "$tmp/ppu.o" "$tmp/elf64.o" "$tmp/test_ppu.o" \
-        "$tmp/rpcs3_ppu.o" "$tmp/rpcs3_platform.o" "$tmp/rpcs3_platform_tid.o" -o "$tmp/test_rpcs3_ppu"
-    "$tmp/test_rpcs3_ppu"
-    python3 tools/demo.py "$tmp/demo-rpcs3.elf"
-    for src in source/guest.c source/vfs.c tests/test_guest.c; do
-        "${CC:-cc}" -std=c11 -Wall -Wextra -Werror -pedantic -O2 -DPS3NX2_RPCS3 \
-            -Iinclude -c "$src" -o "$tmp/$(basename "$src" .c).o"
-    done
-    "${CXX:-c++}" "$tmp/ppu.o" "$tmp/elf64.o" "$tmp/guest.o" "$tmp/vfs.o" "$tmp/spu.o" "$tmp/test_guest.o" \
-        "$tmp/rpcs3_ppu.o" "$tmp/rpcs3_platform.o" "$tmp/rpcs3_platform_tid.o" -o "$tmp/guest-rpcs3"
-    python3 tools/thread_demo.py "$tmp/THREADS.ELF"
-    "$tmp/guest-rpcs3" "$tmp/demo-rpcs3.elf" "$tmp/THREADS.ELF"
-    python3 tools/spu_demo.py "$tmp/SPUDMA.ELF"
-    python3 tools/spu_demo.py "$tmp/SPU5.ELF" --multi
-    python3 tools/spu_demo.py "$tmp/SPUVEC.ELF" --vector
-    python3 tools/spu_demo.py "$tmp/SPUKERN.ELF" --multi --kernel
-    "${CC:-cc}" -std=c11 -O2 -Wall -Wextra -Werror -Iinclude -c tests/test_dma.c -o "$tmp/dma.o"
-    "${CXX:-c++}" "$tmp/ppu.o" "$tmp/elf64.o" "$tmp/guest.o" "$tmp/vfs.o" "$tmp/spu.o" "$tmp/dma.o" \
-        "$tmp/rpcs3_ppu.o" "$tmp/rpcs3_platform.o" "$tmp/rpcs3_platform_tid.o" -o "$tmp/dma"
-    "$tmp/dma" "$tmp/SPUDMA.ELF" "$tmp/SPU5.ELF" "$tmp/SPUVEC.ELF" "$tmp/SPUKERN.ELF"
-    echo "PASS: PPU and ELF regression suite with RPCS3 bitfields and dispatch"
+core=(ppu ppu_cache ppu_jit guest_map elf64 self loader guest vfs)
+cflags=(-std=c11 -ffp-contract=off -D_DEFAULT_SOURCE -O2 -Wall -Wextra -Werror -Iinclude)
+have_rpcs3=0
+if [[ -f "$upstream/rpcs3/Emu/Cell/PPUOpcodes.h" ]]; then have_rpcs3=1
 elif [[ "${WITH_RPCS3:-0}" == 1 ]]; then
     echo "Missing RPCS3 submodule; run git submodule update --init third_party/rpcs3" >&2
     exit 1
-else
-    echo "SKIP: RPCS3 source not initialized"
-fi
+else echo "SKIP: RPCS3 source not initialized"; fi
+
+# build <directory> <cc> <c++> <rpcs3 0/1> [extra flags]
+build() {
+    local dir=$1 cc=$2 cxx=$3 full=$4; shift 4
+    mkdir -p "$dir"
+    local define=(); [[ $full == 1 ]] && define=(-DPS3NX2_RPCS3)
+    for unit in "${core[@]}" catalog report platform_probe; do
+        "$cc" "${cflags[@]}" "${define[@]}" "$@" -c "source/$unit.c" -o "$dir/$unit.o"
+    done
+    if [[ $full == 1 ]]; then
+        for unit in rpcs3_ppu rpcs3_platform rpcs3_spu; do
+            "$cxx" -std=gnu++23 -O2 -Wall -Wextra -Werror -fno-rtti -fno-exceptions -Iinclude \
+                -isystem "$upstream" -isystem "$upstream/rpcs3" "$@" -c "source/$unit.cpp" -o "$dir/$unit.o"
+        done
+        "$cc" "${cflags[@]}" "$@" -c source/rpcs3_platform_tid.c -o "$dir/rpcs3_platform_tid.o"
+    fi
+}
+# program <directory> <cc> <c++> <rpcs3 0/1> <test name> [extra flags]
+program() {
+    local dir=$1 cc=$2 cxx=$3 full=$4 name=$5; shift 5
+    "$cc" "${cflags[@]}" "$@" -Itests -c "tests/$name.c" -o "$dir/$name.main.o"
+    local objects=("$dir/$name.main.o")
+    for unit in "${core[@]}" catalog report platform_probe; do objects+=("$dir/$unit.o"); done
+    if [[ $full == 1 ]]; then
+        objects+=("$dir"/{rpcs3_ppu,rpcs3_platform,rpcs3_spu,rpcs3_platform_tid}.o)
+        "$cxx" "${objects[@]}" "$@" -lm -o "$dir/$name"
+    else "$cc" "${objects[@]}" "$@" -lm -o "$dir/$name"; fi
+}
+# suite <directory> <cc> <c++> <rpcs3 0/1> <runner or ""> [extra flags]
+suite() {
+    local dir=$1 cc=$2 cxx=$3 full=$4 run=$5; shift 5
+    local b=("$dir" "$cc" "$cxx" "$full")
+    build "${b[@]}" "$@"
+    for name in test_ppu test_platform test_jit test_guest test_core40 test_catalog test_iso test_imports test_display \
+                test_triangle test_audio test_sync test_pulse test_mesh test_layout test_runtime; do
+        program "${b[@]}" "$name" "$@"
+    done
+    local g="$dir/guest" ; mkdir -p "$g"
+    $run "$dir/test_ppu"
+    $run "$dir/test_platform"
+    $run "$dir/test_jit"
+    python3 tools/demo.py "$g/demo.elf"
+    python3 tools/thread_demo.py "$g/THREADS.ELF"
+    $run "$dir/test_guest" "$g/demo.elf" "$g/THREADS.ELF"
+    python3 tools/memory_demo.py "$g/MEMORY.ELF"
+    python3 tools/libc_demo.py "$g/LIBC.ELF"
+    $run "$dir/test_core40"
+    $run "$dir/test_core40" "$g/MEMORY.ELF"
+    $run "$dir/test_core40" "$g/LIBC.ELF"
+    if [[ -n "${C_GUEST:-}" ]]; then $run "$dir/test_core40" "$C_GUEST"; fi
+    python3 tools/vfs_demo.py "$g/library"
+    $run "$dir/test_catalog" "$g/library/"
+    python3 tools/iso_fixture.py "$g/library/games/AuroraLab/PS3_GAME" "$g/images/games"
+    $run "$dir/test_iso" "$g/images/"
+    python3 tools/vfs_demo.py "$g/imports" --imports
+    local disc="$g/imports/games/AuroraImports/PS3_GAME"
+    $run "$dir/test_imports" "$disc/USRDIR/BOOT.ELF" "$disc"
+    python3 tools/display_demo.py "$g/DISPLAY.ELF"
+    $run "$dir/test_display" "$g/DISPLAY.ELF"
+    python3 tools/display_demo.py "$g/triangle.elf" --triangle
+    $run "$dir/test_triangle" "$g/triangle.elf"
+    python3 tools/thread_demo.py "$g/sync.elf" --sync
+    python3 tools/thread_demo.py "$g/QUEUE.ELF" --queue
+    $run "$dir/test_sync" "$g/sync.elf"
+    $run "$dir/test_sync" "$g/QUEUE.ELF"
+    for layout in stereo pair six eight; do
+        python3 tools/audio_demo.py "$g/audio.elf" "$layout"
+        $run "$dir/test_audio" "$g/audio.elf"
+    done
+    python3 -B tools/display_demo.py "$g/PULSE.ELF" --pulse
+    python3 tools/wide_demo.py "$g/PULSE.ELF" "$g/WIDE.ELF"
+    $run "$dir/test_pulse" "$g/PULSE.ELF"
+    $run "$dir/test_pulse" "$g/WIDE.ELF" wide
+    $run "$dir/test_layout" "$g/WIDE.ELF"
+    python3 -B tools/display_demo.py "$g/mesh.elf" --mesh
+    for primitive in strip fan quads; do
+        python3 -B tools/display_demo.py "$g/${primitive^^}.ELF" --mesh "--$primitive"
+    done
+    python3 -B tests/mesh_variants.py "$g"
+    $run "$dir/test_mesh" "$g"/{mesh,wide,array,point,badtex,badindex}.elf "$g"/{STRIP,FAN,QUADS}.ELF
+    if [[ -x "$tmp/ppc/title.elf" || -f "$tmp/ppc/title.elf" ]]; then $run "$dir/test_runtime" "$tmp/ppc"; fi
+    if [[ $full == 1 ]]; then
+        program "${b[@]}" test_dma "$@"
+        python3 tools/spu_demo.py "$g/SPUDMA.ELF"
+        python3 tools/spu_demo.py "$g/SPU5.ELF" --multi
+        python3 tools/spu_demo.py "$g/SPUVEC.ELF" --vector
+        python3 tools/spu_demo.py "$g/SPUKERN.ELF" --multi --kernel
+        $run "$dir/test_dma" "$g/SPUDMA.ELF" "$g/SPU5.ELF" "$g/SPUVEC.ELF" "$g/SPUKERN.ELF"
+        "$cxx" -std=gnu++23 -O2 -Iinclude "$@" tests/test_rpcs3_fields.cpp \
+            "$dir"/{rpcs3_ppu,rpcs3_platform,rpcs3_spu,rpcs3_platform_tid,ppu,guest_map}.o -lm -o "$dir/test_rpcs3_fields"
+        $run "$dir/test_rpcs3_fields"
+    fi
+    echo "PASS: suite $(basename "$dir")"
+}
+
+# A complete PS3-style program and module, compiled as big-endian PPC64.
+ppc=${PPC_CC:-powerpc64-linux-gnu-gcc}
+if command -v "$ppc" >/dev/null; then
+    PPC_CC=$ppc bash tools/build_title.sh "$tmp/ppc"
+else echo "SKIP: $ppc not installed, compiled guest title not built"; fi
+if [[ ${ORACLE:-1} == 1 ]] && command -v "$ppc" >/dev/null && command -v qemu-ppc64 >/dev/null; then
+    "$ppc" -O1 -static -maltivec -mcpu=power7 -Itests tests/oracle_ppu.c -o "$tmp/oracle" 2>/dev/null
+    "${CC:-cc}" "${cflags[@]}" -Itests tests/test_ppu_diff.c source/{ppu,guest_map}.c -lm -o "$tmp/diff"
+    "$tmp/diff" gen "$tmp/cases"
+    qemu-ppc64 -cpu power7 "$tmp/oracle" < "$tmp/cases" > "$tmp/results"
+    "$tmp/diff" check "$tmp/cases" "$tmp/results"
+else echo "SKIP: PowerPC differential (install gcc-powerpc64-linux-gnu and qemu-user)"; fi
+
+suite "$tmp/portable" "${CC:-cc}" "${CXX:-c++}" 0 ""
+if [[ $have_rpcs3 == 1 ]]; then suite "$tmp/rpcs3" "${CC:-cc}" "${CXX:-c++}" 1 ""; fi
+if [[ ${ARM64:-1} == 1 ]] && command -v aarch64-linux-gnu-gcc >/dev/null && command -v qemu-aarch64 >/dev/null; then
+    arm=0
+    if [[ $have_rpcs3 == 1 ]] && command -v aarch64-linux-gnu-g++ >/dev/null; then arm=1; fi
+    suite "$tmp/arm64" aarch64-linux-gnu-gcc aarch64-linux-gnu-g++ "$arm" qemu-aarch64 -static
+    if [[ -f "$tmp/cases" && -f "$tmp/results" ]]; then
+        aarch64-linux-gnu-gcc "${cflags[@]}" -static -Itests tests/test_ppu_diff.c source/{ppu,guest_map}.c -lm -o "$tmp/diff-arm64"
+        qemu-aarch64 "$tmp/diff-arm64" check "$tmp/cases" "$tmp/results"
+    fi
+else echo "SKIP: AArch64 pass (install gcc/g++-aarch64-linux-gnu and qemu-user)"; fi
+
+# Host-only pieces: adapters, UI previews and mocked services.
 if [[ -f third_party/drako3d/include/drako3d.h ]]; then
     "${CC:-cc}" -std=c11 -Wall -Wextra -Werror -O2 -Iinclude \
         -Ithird_party/drako3d/include -c source/drako_transfer.c -o "$tmp/drako_transfer.o"
     echo "PASS: Drako3D adapter compiles against pinned API (GPU execution NOT tested)"
-else
-    echo "SKIP: Drako3D source not initialized"
-fi
-
+else echo "SKIP: Drako3D source not initialized"; fi
 "${CC:-cc}" -std=c11 -O2 -Wall -Wextra -Werror -Iinclude \
     source/dksh_validate.c tests/test_dksh.c -o "$tmp/test_dksh"
 "$tmp/test_dksh"
@@ -74,137 +149,17 @@ if [[ -f third_party/uam2/include/uam2rt.h ]]; then
     "${CC:-cc}" -std=c11 -O2 -Wall -Wextra -Werror -Iinclude \
         -Ithird_party/uam2/include -c source/uam2_shader.c -o "$tmp/uam2_shader.o"
     echo "PASS: UAM2 adapter compiles against pinned API (shader compilation NOT tested)"
-else
-    echo "SKIP: UAM2 source not initialized"
-fi
+else echo "SKIP: UAM2 source not initialized"; fi
 python3 -B tests/test_pack.py
-
-python3 tools/memory_demo.py "$tmp/MEMORY.ELF"
-python3 tools/libc_demo.py "$tmp/LIBC.ELF"
-"${CC:-cc}" -std=c11 -O2 -Wall -Wextra -Werror -Iinclude source/ppu.c source/elf64.c source/guest.c source/vfs.c tests/test_core40.c -o "$tmp/core40"
-"$tmp/core40"
-"$tmp/core40" "$tmp/MEMORY.ELF"
-"$tmp/core40" "$tmp/LIBC.ELF"
-if [[ -x "$tmp/guest-rpcs3" ]]; then
-    "${CC:-cc}" -std=c11 -O2 -Wall -Wextra -Werror -Iinclude -c tests/test_core40.c -o "$tmp/core40.o"
-    "${CXX:-c++}" "$tmp/ppu.o" "$tmp/elf64.o" "$tmp/guest.o" "$tmp/vfs.o" "$tmp/spu.o" "$tmp/core40.o" \
-        "$tmp/rpcs3_ppu.o" "$tmp/rpcs3_platform.o" "$tmp/rpcs3_platform_tid.o" -o "$tmp/core-rpcs3"
-    "$tmp/core-rpcs3"
-    "$tmp/core-rpcs3" "$tmp/MEMORY.ELF"
-    "$tmp/core-rpcs3" "$tmp/LIBC.ELF"
-    if [[ -n "${C_GUEST:-}" ]]; then "$tmp/core-rpcs3" "$C_GUEST"; fi
-fi
-
-"${CC:-cc}" -std=c11 -O2 -Wall -Wextra -Werror -Iinclude -DPS3NX2_VERSION='"preview"' \
-    -DPS3NX2_DRAKO3D -DPS3NX2_SHADERS source/aurora.c source/catalog.c tests/preview_aurora.c -lm -o "$tmp/preview"
+"${CC:-cc}" "${cflags[@]}" -DPS3NX2_VERSION='"preview"' -DPS3NX2_DRAKO3D -DPS3NX2_SHADERS \
+    source/{aurora,catalog,self}.c tests/preview_aurora.c -lm -o "$tmp/preview"
 for frame in "1 0" "2.2 0" "2.9 0" "4 0" "4 1" "4 2"; do
     "$tmp/preview" $frame > "$tmp/frame"
     test "$(wc -c < "$tmp/frame")" -eq 8294400
 done
 echo "PASS: Aurora opening, transition and all three views"
-
-python3 tools/vfs_demo.py "$tmp/library"
-"${CC:-cc}" -std=c11 -O2 -Wall -Wextra -Werror -Iinclude -c source/catalog.c -o "$tmp/catalog.o"
-"${CC:-cc}" -std=c11 -O2 -Wall -Wextra -Werror -Iinclude -c tests/test_catalog.c -o "$tmp/check_library.o"
-if [[ -x "$tmp/guest-rpcs3" ]]; then
-    "${CXX:-c++}" "$tmp/ppu.o" "$tmp/elf64.o" "$tmp/guest.o" "$tmp/vfs.o" "$tmp/spu.o" \
-        "$tmp/rpcs3_ppu.o" "$tmp/rpcs3_platform.o" "$tmp/rpcs3_platform_tid.o" \
-        "$tmp/catalog.o" "$tmp/check_library.o" -lm -o "$tmp/check_library"
-else
-    "${CC:-cc}" -std=c11 -O2 -Iinclude source/{ppu,guest,vfs,elf64}.c "$tmp/catalog.o" "$tmp/check_library.o" -lm -o "$tmp/check_library"
-fi
-"$tmp/check_library" "$tmp/library/"
-python3 tools/iso_fixture.py "$tmp/library/games/AuroraLab/PS3_GAME" "$tmp/images/games"
-"${CC:-cc}" -std=c11 -O2 -Wall -Wextra -Werror -Iinclude -c tests/test_iso.c -o "$tmp/iso.o"
-if [[ -x "$tmp/guest-rpcs3" ]]; then
-    "${CXX:-c++}" "$tmp"/{ppu,elf64,guest,vfs,spu,iso,catalog,rpcs3_ppu,rpcs3_platform,rpcs3_platform_tid}.o -lm -o "$tmp/iso"
-else
-    "${CC:-cc}" -std=c11 -O2 -Iinclude source/{ppu,guest,vfs,elf64}.c "$tmp/iso.o" "$tmp/catalog.o" -lm -o "$tmp/iso"
-fi
-"$tmp/iso" "$tmp/images/"
-
-python3 tools/vfs_demo.py "$tmp/imports" --imports
-disc="$tmp/imports/games/AuroraImports/PS3_GAME"
-"${CC:-cc}" -std=c11 -O2 -Wall -Wextra -Werror -Iinclude source/{ppu,guest,vfs,elf64}.c tests/test_imports.c -o "$tmp/import-test"
-"$tmp/import-test" "$disc/USRDIR/BOOT.ELF" "$disc"
-if [[ -x "$tmp/guest-rpcs3" ]]; then
-    python3 tools/vfs_demo.py "$tmp/imports" --imports
-    "${CC:-cc}" -std=c11 -Iinclude -c tests/test_imports.c -o "$tmp/import.o"
-    "${CXX:-c++}" "$tmp"/{ppu,elf64,guest,vfs,spu,import,rpcs3_ppu,rpcs3_platform,rpcs3_platform_tid}.o -o "$tmp/import-rpcs3"
-    "$tmp/import-rpcs3" "$disc/USRDIR/BOOT.ELF" "$disc"
-fi
-
-python3 tools/display_demo.py "$tmp/DISPLAY.ELF"
-"${CC:-cc}" -std=c11 -O2 -Wall -Wextra -Werror -Iinclude -c tests/test_display.c -o "$tmp/display.o"
-"${CC:-cc}" -std=c11 -O2 -Iinclude source/{ppu,guest,vfs,elf64}.c "$tmp/display.o" -o "$tmp/display"
-"$tmp/display" "$tmp/DISPLAY.ELF"
-if [[ -x "$tmp/guest-rpcs3" ]]; then
-    "${CXX:-c++}" "$tmp"/{ppu,elf64,guest,vfs,spu,display,rpcs3_ppu,rpcs3_platform,rpcs3_platform_tid}.o -o "$tmp/display-rpcs3"
-    python3 tools/display_demo.py "$tmp/DISPLAY.ELF"
-    "$tmp/display-rpcs3" "$tmp/DISPLAY.ELF"
-fi
-
-# Exercise the additional guest paths with both decoders.
-for mode in portable rpc; do
-    if [[ $mode == rpc && ! -x "$tmp/guest-rpcs3" ]]; then continue; fi
-    python3 tools/display_demo.py "$tmp/triangle.elf" --triangle
-    python3 tools/thread_demo.py "$tmp/sync.elf" --sync
-    python3 tools/thread_demo.py "$tmp/QUEUE.ELF" --queue
-    python3 -B tools/display_demo.py "$tmp/PULSE.ELF" --pulse
-    python3 tools/wide_demo.py "$tmp/PULSE.ELF" "$tmp/WIDE.ELF"
-    python3 -B tools/display_demo.py "$tmp/mesh.elf" --mesh
-    for primitive in strip fan quads; do
-        python3 -B tools/display_demo.py "$tmp/${primitive^^}.ELF" --mesh "--$primitive"
-    done
-    python3 -B tests/mesh_variants.py "$tmp"
-    echo "Guest decoder: $mode"
-    for name in triangle audio sync pulse mesh; do
-        "${CC:-cc}" -std=c11 -O2 -Wall -Wextra -Werror -Iinclude -c "tests/test_$name.c" -o "$tmp/probe.o"
-        if [[ $mode == rpc ]]; then
-            "${CXX:-c++}" "$tmp"/{ppu,elf64,guest,vfs,spu,probe,rpcs3_ppu,rpcs3_platform,rpcs3_platform_tid}.o -o "$tmp/probe"
-        else
-            "${CC:-cc}" -std=c11 -O2 -Iinclude source/{ppu,guest,vfs,elf64}.c "$tmp/probe.o" -o "$tmp/probe"
-        fi
-        if [[ $name == mesh ]]; then
-            "$tmp/probe" "$tmp"/{mesh,wide,array,point,badtex,badindex}.elf "$tmp"/{STRIP,FAN,QUADS}.ELF
-        elif [[ $name == pulse ]]; then
-            "$tmp/probe" "$tmp/PULSE.ELF"
-            "$tmp/probe" "$tmp/WIDE.ELF" wide
-        elif [[ $name == sync ]]; then
-            "$tmp/probe" "$tmp/sync.elf"
-            "$tmp/probe" "$tmp/QUEUE.ELF"
-        elif [[ $name == audio ]]; then
-            for layout in stereo pair six eight; do
-                python3 tools/audio_demo.py "$tmp/audio.elf" "$layout"
-                "$tmp/probe" "$tmp/audio.elf"
-            done
-        else
-            "$tmp/probe" "$tmp/$name.elf"
-        fi
-    done
-done
-if [[ $(uname -sm) == 'Linux x86_64' ]]; then
-    python3 tools/display_demo.py "$tmp/triangle.elf" --triangle
-    "${CC:-cc}" -std=c11 -O2 -Wall -Wextra -Werror -D_GNU_SOURCE -DPS3NX2_TEST_JIT -Iinclude \
-        source/{ppu,guest,vfs,elf64}.c tests/test_triangle.c -o "$tmp/jit"
-    "$tmp/jit" "$tmp/triangle.elf"
-    "${CC:-cc}" -std=c11 -O2 -Wall -Wextra -Werror -D_GNU_SOURCE -DPS3NX2_TEST_JIT -Iinclude \
-        source/{ppu,guest,vfs,elf64}.c tests/test_pulse.c -o "$tmp/jit-pulse"
-    "$tmp/jit-pulse" "$tmp/PULSE.ELF"
-    "$tmp/jit-pulse" "$tmp/WIDE.ELF" wide
-    "${CC:-cc}" -std=c11 -O2 -Wall -Wextra -Werror -D_GNU_SOURCE -DPS3NX2_TEST_JIT -Iinclude source/ppu.c tests/test_jit.c -o "$tmp/parity"
-    "$tmp/parity"
-    fallback=(-std=c11 -O2 -Wall -Wextra -Werror -D_GNU_SOURCE -DPS3NX2_TEST_JIT -DPS3NX2_SIMULATE_JIT_FAILURE -Iinclude)
-    "${CC:-cc}" "${fallback[@]}" source/ppu.c tests/test_jit.c -o "$tmp/decoded"
-    "$tmp/decoded"
-    "${CC:-cc}" "${fallback[@]}" source/{ppu,guest,vfs,elf64}.c tests/test_pulse.c -o "$tmp/decoded-wide"
-    "$tmp/decoded-wide" "$tmp/WIDE.ELF" wide
-    echo "PASS: decoded ALU fallback after simulated JIT failure"
-    echo "PASS: native x86-64 PPU block executed in triangle guest"
-fi
-"${CC:-cc}" -std=c11 -O2 -Wall -Wextra -Werror -Iinclude tests/test_texture.c source/{ppu,vfs,elf64}.c -o "$tmp/texture"
+"${CC:-cc}" "${cflags[@]}" tests/test_texture.c source/{ppu,ppu_cache,ppu_jit,guest_map,elf64,self,loader,vfs}.c -lm -o "$tmp/texture"
 "$tmp/texture"
 "${CC:-cc}" -std=c11 -O2 -Wall -Wextra -Werror tests/test_audio_out.c -o "$tmp/audio-out"
 "$tmp/audio-out"
-"${CC:-cc}" -std=c11 -O2 -Wall -Wextra -Werror -Iinclude tests/test_layout.c source/{elf64,ppu}.c -o "$tmp/layout"
-"$tmp/layout" "$tmp/WIDE.ELF"
+echo "PASS: all host suites"

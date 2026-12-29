@@ -21,7 +21,7 @@ def build(name,kind):
         # Synthetic public header tables only, with no executable payload.
         elf=boot[:64]
         table=bytearray(boot[64:176])
-        struct.pack_into(">Q",table,16,0xffffffffffffffff if kind=="overflow" else 0x15000000)
+        struct.pack_into(">Q",table,16,0xffffffffffffffff if kind=="overflow" else 0x25000000)
         boot=bytearray(512)
         struct.pack_into(">4sIHHIQQ",boot,0,b"SCE\0",2,0,1,0,512,0)
         struct.pack_into(">QQQQ",boot,32,3,112,144,480 if kind=="outside" else 208)

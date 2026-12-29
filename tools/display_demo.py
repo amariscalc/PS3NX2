@@ -117,11 +117,14 @@ code.extend([0x38600001, 0x39600016, 0x44000002])
 text = struct.pack(">%dI"%len(code), *code)
 ident = b"\x7fELF\x02\x02\x01\x66".ljust(16,b"\0")
 elf = struct.pack(">16sHHIQQQIHHHHHH",ident,2,21,1,0x20000,64,0,0,64,56,4 if mesh else 3,0,0,0)
-for flags,off,va,blob in [(5,4096,0x10000,text),(6,8192,0x20000,data)]:
-    elf += struct.pack(">IIQQQQQQ",1,flags,off,va,va,len(blob),len(blob),4096)
+# The data segment also reserves the 1 MiB command and asset window at 0x100000.
+asset_base = 0x140000 if pulse else 0x110000
+window = (asset_base if mesh else 0x200000)-0x20000
+for flags,off,va,blob,size in [(5,4096,0x10000,text,len(text)),(6,8192,0x20000,data,window)]:
+    elf += struct.pack(">IIQQQQQQ",1,flags,off,va,va,len(blob),size,4096)
 elf += struct.pack(">IIQQQQQQ",0x60000002,4,8320,0x20080,0x20080,32,32,4)
 if mesh:
-    elf+=struct.pack(">IIQQQQQQ",1,6,12288,0x140000 if pulse else 0x110000,0x140000 if pulse else 0x110000,len(assets),len(assets),4096)
+    elf+=struct.pack(">IIQQQQQQ",1,6,12288,asset_base,asset_base,len(assets),0x200000-asset_base,4096)
 assert len(text)<=4096 and len(data)<=4096
 image=elf.ljust(4096,b"\0")+text.ljust(4096,b"\0")+data
 Path(sys.argv[1]).write_bytes(image.ljust(12288,b"\0")+assets if mesh else image)

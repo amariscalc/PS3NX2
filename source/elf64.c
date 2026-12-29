@@ -71,7 +71,8 @@ static Elf64Status load(const uint8_t *f, size_t n, uint8_t *ram,
             const uint8_t *desc = f+d.offset+(start-d.vaddr);
             uint32_t target = u32(desc);
             rtoc = u32(desc+4);
-            if ((target & 3) || rtoc >= ram_size) return ELF64_RANGE;
+            // The TOC base sits 32 KiB into the table, so it may pass the last segment.
+            if (target & 3) return ELF64_RANGE;
             for (size_t j=0;j<used;j++) {
                 Segment t = list[j];
                 if ((t.flags&1) && target >= t.vaddr && within(target-t.vaddr,4,t.filesz)) {
@@ -85,7 +86,8 @@ static Elf64Status load(const uint8_t *f, size_t n, uint8_t *ram,
     }
     if (!entry_ok) return ELF64_FORMAT;
     if (plan) {
-        if (rtoc>=layout.image_size) return ELF64_RANGE;
+        layout.entry=(uint32_t)start;
+        layout.toc=rtoc;
         *plan=layout;
         return ELF64_OK;
     }
@@ -145,173 +147,5 @@ int elf64_selftest(void) {
         entry!=77 || memcmp(before,ram,sizeof(ram))) return 0;
     if (elf64_load_ppc(fixture,65,ram,sizeof(ram),&entry) != ELF64_FORMAT ||
         entry!=77 || memcmp(before,ram,sizeof(ram))) return 0;
-    return 1;
-}
-
-// Inspect the process PRX parameter segment after mapping a static executable.
-// PSL1GHT libsysfs exports. Only calls implemented by the read-only VFS.
-#include "guest_io.h"
-static unsigned import_call(const char *module,uint32_t id) {
-    if (!strcmp(module,"cellGcmSys")) {
-        switch(id) {
-        case 0x21ac3697: return GCM_TO_OFFSET;
-        case 0x2a6fba9c: return GCM_TO_ADDRESS;
-        case 0x93806525: return GCM_CURRENT;
-        case 0x15bae46b: return GCM_INIT;
-        case 0xe315a0b2: return GCM_CONFIG;
-        case 0xa53d12ae: return GCM_BUFFER;
-        case 0xdc09357e: return GCM_FLIP;
-        case 0x4ae8d215: return GCM_MODE;
-        case 0x72a577ce: return GCM_STATUS;
-        case 0xb2e761d4: return GCM_RESET;
-        case 0x983fb9aa: return GCM_WAIT;
-        default: return 0;
-        }
-    }
-    if (!strcmp(module,"cellAudio")) {
-        switch(id) {
-        case 0x0b168f92: return AUDIO_INIT;
-        case 0xca5ac370: return AUDIO_QUIT;
-        case 0xcd7bc431: return AUDIO_OPEN;
-        case 0x89be28f2: return AUDIO_START;
-        case 0x5b1e2c73: return AUDIO_STOP;
-        case 0x4129fe2d: return AUDIO_CLOSE;
-        case 0xdab029aa: return AUDIO_ADD;
-        case 0x9e4b1db8: return AUDIO_ADD2;
-        case 0x832df17e: return AUDIO_ADD6;
-        default: return 0;
-        }
-    }
-    if (!strcmp(module,"sys_io")) {
-        switch(id) {
-        case 0xa703a51d: return PAD_INFO2;
-        case 0x1cf98800: return PAD_INIT;
-        case 0x8b72cda1: return PAD_READ;
-        case 0x4d9b75d5: return PAD_END;
-        default: return 0;
-        }
-    }
-    if (!strcmp(module,"sys_libc")) {
-        switch (id) {
-        case 0x5909e3c4: return LIBC_SET;
-        case 0x831d70a5: return LIBC_COPY;
-        case 0x5b162b7f: return LIBC_MOVE;
-        case 0xc3e14cbe: return LIBC_COMPARE;
-        default: return 0;
-        }
-    }
-    if (strcmp(module,"sys_fs")) return 0;
-    switch(id) {
-    case 0x718bf5f8: return 801;
-    case 0x4d5ff8e2: return 802;
-    case 0x2cb51f0d: return 804;
-    case 0x7de6dced: return 808;
-    case 0xef3efa34: return 809;
-    case 0xa397d042: return 818;
-    default: return 0;
-    }
-}
-typedef struct { uint32_t slot,call; } Binding;
-typedef struct { Binding list[128]; unsigned used; PrxDeferred *deferred; } Plan;
-static int writable_slot(const uint8_t *f,unsigned count,uint32_t slot) {
-    if(!slot || (slot&3)) return 0;
-    for(unsigned i=0;i<count;i++) {
-        const uint8_t *h=f+u64(f+32)+56*i;
-        uint64_t start=u64(h+16);
-        if(u32(h)==1 && (u32(h+4)&2) && slot>=start &&
-           within(slot-start,4,u64(h+40))) return 1;
-    }
-    return 0;
-}
-static int inspect(const uint8_t *f,size_t n,const uint8_t *ram,size_t size,
-                  unsigned *imports,char module[48],uint32_t *nid,Plan *plan) {
-    if(n<64 || u16(f+54)!=56) return 0;
-    uint64_t ph=u64(f+32);
-    unsigned count=u16(f+56);
-    if(count>32 || !within(ph,56u*count,n)) return 0;
-    for(unsigned i=0;i<count;i++) {
-        const uint8_t *h=f+ph+i*56;
-        if(u32(h)!=0x60000002 || !u64(h+32)) continue;
-        uint64_t addr=u64(h+16);
-        if(u64(h+32)<32 || !within(addr,32,size)) return 0;
-        const uint8_t *prx=ram+addr;
-        if(u32(prx+4)!=0x1b434cec) return 0;
-        uint32_t off=u32(prx+24),end=u32(prx+28);
-        if(end<off || end>size || end-off>65536) return 0;
-        while(off<end) {
-            const uint8_t *lib=ram+off;
-            unsigned step=lib[0] ? lib[0] : 44;
-            if(step<28 || step>end-off) return 0;
-            unsigned funcs=u16(lib+6),vars=u16(lib+8)+u16(lib+10);
-            uint32_t name=u32(lib+16),ids=u32(lib+20);
-            if(name>=size || (funcs && !within(ids,4u*funcs,size))) return 0;
-            if(!*imports && (funcs||vars)) {
-                unsigned k=0;
-                for(; k<47 && k<size-name && ram[name+k];k++) {
-                    unsigned c=ram[name+k];
-                    module[k]=c>=32 && c<127 ? (char)c : '?';
-                }
-                module[k]=0;
-                *nid=funcs?u32(ram+ids):0;
-            }
-            if(funcs+vars>1000000u-*imports) return 0;
-            *imports+=funcs+vars;
-            if(plan && (funcs || vars)) {
-                uint32_t slots=u32(lib+24);
-                if(vars || funcs>128-plan->used || !memchr(ram+name,0,size-name<48?size-name:48) || !within(slots,4u*funcs,size)) return 0;
-                for(unsigned j=0;j<funcs;j++) {
-                    Binding b={slots+4*j,import_call((const char *)ram+name,u32(ram+ids+4*j))};
-                    if(!writable_slot(f,count,b.slot)) return 0;
-                    if(!b.call) {
-                        if (!plan->deferred) return 0;
-                        unsigned index=plan->deferred->count++;
-                        PrxFunction *fn=plan->deferred->functions+index;
-                        fn->nid=u32(ram+ids+4*j);
-                        for (unsigned k=0;k<47 && ram[name+k];k++) {
-                            unsigned ch=ram[name+k];
-                            fn->module[k]=ch>=32 && ch<127?(char)ch:'?';
-                        }
-                        b.call=PRX_TRAP+index;
-                    }
-                    for(unsigned k=0;k<plan->used;k++)
-                        if(plan->list[k].slot==b.slot) return 0;
-                    plan->list[plan->used++]=b;
-                }
-            }
-            off+=step;
-        }
-    }
-    return 1;
-}
-
-int elf64_imports(const uint8_t *f,size_t n,const uint8_t *ram,size_t size,
-                  unsigned *imports,char module[48],uint32_t *nid) {
-    return inspect(f,n,ram,size,imports,module,nid,NULL);
-}
-
-// Called after mapping. Reserve one page above the image for guest OPDs and
-// syscall veneers. Commit only after every import has been resolved.
-int elf64_link_fs(const uint8_t *f,size_t n,uint8_t *ram,size_t size,uint32_t toc) {
-    return elf64_link_guest(f,n,ram,size,toc,NULL);
-}
-int elf64_link_guest(const uint8_t *f,size_t n,uint8_t *ram,size_t size,uint32_t toc,PrxDeferred *deferred) {
-    if (deferred) memset(deferred,0,sizeof *deferred);
-    Plan plan={.deferred=deferred};
-    unsigned imports=0;
-    char name[48];
-    uint32_t id;
-    if(size<4096 || size>UINT32_MAX || (size&3) ||
-       !inspect(f,n,ram,size-4096,&imports,name,&id,&plan) || !plan.used) return 0;
-    Ppu cpu;
-    ppu_init(&cpu,ram,size,0);
-    for(unsigned i=0;i<plan.used;i++) {
-        uint32_t opd=(uint32_t)size-4096+i*32;
-        ppu_write32(&cpu,plan.list[i].slot,opd);
-        ppu_write32(&cpu,opd,opd+8);
-        ppu_write32(&cpu,opd+4,toc);
-        ppu_write32(&cpu,opd+8,0x39600000u|plan.list[i].call);
-        ppu_write32(&cpu,opd+12,0x44000002u);
-        ppu_write32(&cpu,opd+16,0x4e800020u);
-    }
     return 1;
 }

@@ -3,7 +3,7 @@
 static const uint8_t *rsx_data(Ppu *cpu,Session *s,unsigned main,uint64_t off,unsigned bytes) {
     unsigned limit=main?s->io_size:VRAM;
     if (off>limit || bytes>limit-off) return NULL;
-    return cpu->memory+(main?s->io_base:(VIDEO+s->extra))+off;
+    return main?ppu_at(cpu,s->io_base+off,bytes):s->vram+off;
 }
 typedef struct {
     const uint8_t *data;

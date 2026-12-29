@@ -38,7 +38,7 @@ static PpuStatus audio_call(Ppu *c,Session *s) {
             unsigned channels=g[11]==AUDIO_ADD2?2:g[11]==AUDIO_ADD6?6:port_channels;
             if (channels>port_channels) return reply(c,err+4);
             if (!pointer(c,g[4],256*channels*4,4)) return PPU_BAD_ADDRESS;
-            if (s->report->audio_blocks>=1875) return PPU_BUDGET;
+            if (!s->unbounded && s->report->audio_blocks>=1875) return PPU_BUDGET;
             double gain=c->fpr[1];
             if (!isfinite(gain)) gain=0;
             gain=gain>16?16:gain< -16?-16:gain;

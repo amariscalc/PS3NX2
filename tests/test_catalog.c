@@ -1,6 +1,6 @@
 #include "catalog.h"
 #include "guest.h"
-#include "elf64.h"
+#include "loader.h"
 #include "vfs.h"
 #include <assert.h>
 #include <stdio.h>
@@ -31,16 +31,21 @@ int main(int argc,char **argv) {
     assert(vfs_call(&cpu,&fs)==PPU_OK && cpu.gpr[3]==0x80010029);
     cpu.gpr[3]=0;cpu.gpr[4]=1;
     assert(vfs_call(&cpu,&fs)==PPU_OK && cpu.gpr[3]==0x80010029);
-    uint8_t elf[120]={0};
-    elf[39]=64;elf[55]=56;elf[57]=1;
-    put(elf+64,0x60000002);put(elf+84,64);put(elf+100,40);
-    put(ram+68,0x1b434cec);put(ram+88,128);put(ram+92,172);
-    ram[128]=44;ram[135]=1;put(ram+144,200);put(ram+148,256);
-    memcpy(ram+200,"cellDemo",9);put(ram+256,0x12345678);
-    unsigned count=0;uint32_t nid=0;char name[48]={0};
-    assert(elf64_imports(elf,sizeof elf,ram,sizeof ram,&count,name,&nid));
-    assert(count==1 && nid==0x12345678 && !strcmp(name,"cellDemo"));
-    put(ram+148,511);
-    assert(!elf64_imports(elf,sizeof elf,ram,sizeof ram,&count,name,&nid));
-    puts("PASS: catalog, SFO, PNG, VFS, PRX import inspection");
+    // One library with one unknown function, linked in a sparse address space.
+    GuestMap *map=guest_map_create();
+    assert(map && guest_map_add(map,VENEER_BASE,VENEER_SIZE) && guest_map_add(map,0x10000,65536));
+    uint8_t *m=guest_map_at(map,0x10000,65536);
+    ppu_init(&cpu,NULL,0,0);
+    cpu.map=map;
+    m[128]=44;m[135]=1;put(m+144,0x10000+200);put(m+148,0x10000+256);put(m+152,0x10000+300);
+    memcpy(m+200,"cellDemo",9);put(m+256,0x12345678);
+    static Linker link;
+    assert(loader_link_imports(&cpu,&link,0x10080,0x100ac,0) && link.function_imports==1);
+    assert(link.trap_count==1 && link.traps[0].nid==0x12345678 && !strcmp(link.traps[0].module,"cellDemo"));
+    assert(m[300]==0x4f && m[301]==0xf0);
+    put(m+148,0x1ffff);
+    assert(!loader_link_imports(&cpu,&link,0x10080,0x100ac,0));
+    loader_release(&link);
+    guest_map_destroy(map);
+    puts("PASS: catalog, SFO, PNG, VFS, PRX import linking");
 }

@@ -20,7 +20,7 @@ static int cancel(void *user,const uint8_t *p,unsigned w,unsigned h,unsigned pit
 }
 int main(int argc,char **argv) {
     unsigned count=0;
-    GuestIO io={&count,present,buttons,NULL,NULL};
+    GuestIO io={.user=&count,.present=present,.buttons=buttons};
     GuestReport r;
     assert(argc==2);
     const char *err=guest_run_io(argv[1],NULL,&r,&io);

@@ -26,13 +26,13 @@ static PpuStatus rsx_method(Ppu *cpu,Session *s,unsigned id,uint32_t method,uint
         if (lo[i]>=hi[i]) return PPU_OK;
     }
     unsigned area=(hi[0]-lo[0])*(hi[1]-lo[1]);
-    if (area>64000000u-s->pixels) return PPU_BUDGET;
+    if (!s->unbounded && area>64000000u-s->pixels) return PPU_BUDGET;
     s->pixels+=area;
     if (v==1) {
         Geometry *g=&s->geo;
         if (!valid_depth(g,dim[0],dim[1])) return PPU_BAD_ADDRESS;
         for (unsigned y=lo[1];y<hi[1];y++) for (unsigned x=lo[0];x<hi[0];x++) {
-            uint8_t *p=cpu->memory+(VIDEO+s->extra)+g->zbase+y*g->zpitch+x*4;
+            uint8_t *p=s->vram+g->zbase+y*g->zpitch+x*4;
             p[0]=g->zclear>>24; p[1]=g->zclear>>16; p[2]=g->zclear>>8;
         }
         ++s->report->clears;
@@ -40,7 +40,7 @@ static PpuStatus rsx_method(Ppu *cpu,Session *s,unsigned id,uint32_t method,uint
     }
     // The matching display buffer was bounds checked at registration.
     for (unsigned y=lo[1];y<hi[1];++y) {
-        uint8_t *p=cpu->memory+(VIDEO+s->extra)+s->offset+y*s->pitch+4*lo[0];
+        uint8_t *p=s->vram+s->offset+y*s->pitch+4*lo[0];
         for (unsigned x=lo[0];x<hi[0];++x,p+=4) {
             p[0]=(uint8_t)(s->color>>24); p[1]=(uint8_t)(s->color>>16);
             p[2]=(uint8_t)(s->color>>8); p[3]=(uint8_t)s->color;
@@ -57,12 +57,12 @@ static PpuStatus rsx_submit(Ppu *c,Session *s,unsigned id,uint32_t end) {
         uint32_t header;
         if (ppu_read32(c,pos,&header)) return PPU_BAD_ADDRESS;
         pos+=4;
-        if (++s->words>262144) return PPU_BUDGET;
+        if (++s->words>262144 && !s->unbounded) return PPU_BUDGET;
         if (!header) continue;
         if (header&0xa003e003u) return PPU_UNSUPPORTED;
         unsigned count=(header>>18)&2047, method=header&0x1ffc;
         if (!count || count>(end-pos)/4) return PPU_BAD_ADDRESS;
-        if (count>262144-s->words) return PPU_BUDGET;
+        if (!s->unbounded && count>262144-s->words) return PPU_BUDGET;
         s->words+=count;
         for (unsigned i=0;i<count;++i,pos+=4) {
             uint32_t v;

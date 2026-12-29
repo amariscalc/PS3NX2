@@ -79,7 +79,33 @@ static void artwork(Title *t) {
     stbi_image_free(img);
 }
 #include "elf64.h"
+#include "self.h"
 #include "self_info.inc"
+// A decrypted executable supplied by the user: <TITLE_ID>.ELF or <image name>.ELF
+// in the same folder as the image.
+static int external_boot(Title *t) {
+    const char *slash=strrchr(t->disc,'/'),*dot=strrchr(t->disc,'.');
+    int folder=slash?(int)(slash-t->disc+1):0,stem=dot?(int)(dot-t->disc):0;
+    for (unsigned i=0;i<4;i++) {
+        char path[512];
+        const char *ext=i&1?".elf":".ELF";
+        if (i<2 && !*t->id) continue;
+        int n=i<2?snprintf(path,sizeof path,"%.*s%s%s",folder,t->disc,t->id,ext):snprintf(path,sizeof path,"%.*s%s",stem,t->disc,ext);
+        if (n<=0 || (size_t)n>=sizeof path) continue;
+        FILE *f=fopen(path,"rb");
+        if (!f) continue;
+        uint8_t h[64]={0};
+        int ok=fread(h,1,64,f)==64 && !memcmp(h,"\177ELF\2\2",6) && !h[18] && h[19]==21 && !fseek(f,0,SEEK_END);
+        long size=ok?ftell(f):0;
+        fclose(f);
+        if (!ok) continue;
+        strcpy(t->path,path);
+        t->boot_bytes=(uint64_t)size;
+        t->runnable=1;
+        return 1;
+    }
+    return 0;
+}
 void catalog_iso(Title *t,const char *path) {
     memset(t,0,sizeof *t);
     if (strlen(path)>=sizeof t->disc) {
@@ -98,7 +124,7 @@ void catalog_iso(Title *t,const char *path) {
         for (unsigned i=0;i<2;i++) {
             IsoExtent e;
             if (!iso_find(&v,files[i],&e)) continue;
-            uint8_t h[20];
+            uint8_t h[32];
             t->boot_report[0]=0;
             strcpy(t->path,files[i]);
             t->boot_bytes=e.size;
@@ -106,18 +132,21 @@ void catalog_iso(Title *t,const char *path) {
                 reason="ISO: truncated boot header"; continue;
             }
             if (!memcmp(h,"SCE\0",4)) {
-                reason="SELF container unsupported";
                 inspect_self(&v,e,t->boot_report,sizeof t->boot_report);
+                if (self_encrypted(h,32)) reason="Encrypted SELF. Add a decrypted ELF named after the title ID";
+                else if (e.size>64*1024*1024) reason="SELF exceeds 64 MiB guest limit";
+                else { t->runnable=1; reason="Development SELF candidate"; break; }
             }
             else if (memcmp(h,"\177ELF",4)) reason="Unknown boot format";
             else if (h[4]!=2 || h[5]!=2 || h[18] || h[19]!=21) reason="Expected big-endian PPC64 ELF";
-            else if (e.size>16*1024*1024) reason="ELF exceeds 16 MiB guest limit";
+            else if (e.size>64*1024*1024) reason="ELF exceeds 64 MiB guest limit";
             else { t->runnable=1; reason="PPC64 ELF candidate"; break; }
         }
         size_t size=0;
         uint8_t *sfo=read_asset(path,"PARAM.SFO",262144,&size);
         if (sfo) { parse_sfo(t,sfo,size); free(sfo); }
         artwork(t);
+        if (!t->runnable && external_boot(t)) reason="Decrypted PPC64 ELF supplied beside the image";
     }
     fclose(f);
     snprintf(t->diagnostic,sizeof t->diagnostic,"%s",reason);

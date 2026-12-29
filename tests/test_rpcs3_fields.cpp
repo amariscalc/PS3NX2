@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: MIT
 #include "rpcs3_ppu.h"
+extern "C" {
+#include "ppu.h"
+}
 #include <cassert>
 #include <cstdio>
 
@@ -7,26 +10,18 @@ int main() {
     assert(rpcs3_ppu_encoding_selftest());
     assert(rpcs3_spu_selftest());
     puts("PASS: isolated SPU arithmetic and local store");
-    assert(rpcs3_ppu_classify(0x38600028u) == RPCS3_PPU_ADDI);
-    assert(rpcs3_ppu_classify(0x3c600028u) == RPCS3_PPU_ADDIS);
-    assert(rpcs3_ppu_classify(0x48000004u) == RPCS3_PPU_B);
-    assert(rpcs3_ppu_classify(0x48000007u) == RPCS3_PPU_B);
-    assert(rpcs3_ppu_classify(0x4e800020u) == RPCS3_PPU_BCLR);
-    assert(rpcs3_ppu_classify(0x60630002u) == RPCS3_PPU_ORI);
-    assert(rpcs3_ppu_classify(0x7c642a14u) == RPCS3_PPU_ADD);
-    assert(rpcs3_ppu_classify(0x7c642a15u) == RPCS3_PPU_NOT_IMPLEMENTED);
-    assert(rpcs3_ppu_classify(0x80800080u) == RPCS3_PPU_LWZ);
-    assert(rpcs3_ppu_classify(0x90600080u) == RPCS3_PPU_STW);
-    assert(rpcs3_ppu_classify(0x44000002u) == RPCS3_PPU_SC);
-    assert(rpcs3_ppu_classify(0u) == RPCS3_PPU_UNKNOWN);
-    // Exercise every upstream lookup key. No unsupported instruction is executed.
-    for (uint32_t key = 0; key < 0x20000; ++key) {
-        const auto word = (key >> 6) | ((key & 63) << 26);
-        auto kind = rpcs3_ppu_classify(word);
-        assert(kind == RPCS3_PPU_UNKNOWN || kind == RPCS3_PPU_NOT_IMPLEMENTED ||
-               static_cast<uint32_t>(kind) == (word >> 26));
+    // Both decoders must agree on every one of RPCS3's 131072 lookup keys.
+    // eciwx, ecowx and dcbi are listed upstream but trap in user mode.
+    unsigned known=0;
+    for (uint32_t key=0;key<0x20000;++key) {
+        const uint32_t word=(key>>6)|((key&63)<<26);
+        const uint32_t xo=(word>>1)&1023;
+        const bool excluded=(word>>26)==31 && (xo==310 || xo==438 || xo==470);
+        const bool ours=ppu_decode(word,nullptr)!=nullptr;
+        assert(ours==(rpcs3_ppu_known(word) && !excluded));
+        known+=ours;
     }
-    puts("PASS: actual RPCS3 131072-entry instruction lookup");
+    printf("PASS: decoder agrees with RPCS3 on 131072 keys (%u executable)\n",known);
     uint32_t word = 0x12345678;
     // Deterministic field parity, including signed immediates and branches.
     for (unsigned i = 0; i < 65536; ++i) {
