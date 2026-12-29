@@ -405,6 +405,34 @@ PpuStatus ppu_step(Ppu *cpu) {
             cpu->gpr[rt]=(v^0x80000000u)-0x80000000u;
             break;
         }
+        case 922u<<1: case (922u<<1)|1: // extsh
+            cpu->gpr[ra]=((cpu->gpr[rt]&65535)^32768)-32768;
+            if (lk) compare(cpu,0,cpu->gpr[ra],0,1,1);
+            break;
+        case 24u<<1: case (24u<<1)|1: // slw
+        case 536u<<1: case (536u<<1)|1: // srw
+        case 27u<<1: case (27u<<1)|1: // sld
+        case 539u<<1: case (539u<<1)|1: { // srd
+            unsigned xo=(insn>>1)&1023;
+            unsigned wide=xo==27 || xo==539;
+            unsigned n=(unsigned)cpu->gpr[rb]&(wide?127:63);
+            uint64_t v=wide?cpu->gpr[rt]:(uint32_t)cpu->gpr[rt];
+            if (n>=(wide?64:32)) v=0;
+            else if (xo==24 || xo==27) v<<=n;
+            else v>>=n;
+            cpu->gpr[ra]=wide?v:(uint32_t)v;
+            if (lk) compare(cpu,0,cpu->gpr[ra],0,1,1);
+            break;
+        }
+        case 26u<<1: case (26u<<1)|1: // cntlzw
+        case 58u<<1: case (58u<<1)|1: { // cntlzd
+            unsigned width=((insn>>1)&1023)==26?32:64, n=0;
+            uint64_t v=cpu->gpr[rt];
+            while (n<width && !(v&(UINT64_C(1)<<(width-1-n)))) ++n;
+            cpu->gpr[ra]=n;
+            if (lk) compare(cpu,0,n,0,1,1);
+            break;
+        }
         case 954u<<1: cpu->gpr[ra]=((cpu->gpr[rt]&255)^128)-128; break;
         case 986u<<1: cpu->gpr[ra]=((cpu->gpr[rt]&UINT32_MAX)^0x80000000u)-0x80000000u; break;
         case 266u << 1: cpu->gpr[rt] = cpu->gpr[ra] + cpu->gpr[rb]; break;
