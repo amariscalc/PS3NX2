@@ -10,6 +10,7 @@
 #include "guest.h"
 #include "report.h"
 #include "elf64.h"
+#include "platform.h"
 #include "platform_probe.h"
 #ifdef PS3NX2_RPCS3
 #include "rpcs3_ppu.h"
@@ -120,11 +121,11 @@ static uint32_t guest_sticks(void *unused) {
 // deterministic virtual clock their expected results depend on.
 static uint64_t guest_clock(void *unused) {
     (void)unused;
-    return armTicksToNs(armGetSystemTick())/1000;
+    return platform_microseconds();
 }
 static void guest_idle(void *unused,uint32_t us) {
     (void)unused;
-    svcSleepThread((s64)us*1000);
+    platform_sleep(us);
 }
 static int guest_poll(void *unused) {
     (void)unused;

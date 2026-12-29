@@ -35,27 +35,8 @@ static double nan_result(double a,double b,double m) {
 static void fp_record(Ppu *c,uint32_t op) {
     if (op&1) c->cr=(c->cr&0xf0ffffffu)|(c->fpscr>>28)<<24;
 }
-#if defined(__aarch64__)
-static uint64_t enter_mode(unsigned rn) {
-    static const unsigned char mode[]={0,3,1,2}; // nearest, zero, +inf, -inf
-    uint64_t old;
-    __asm__ volatile("mrs %0, fpcr":"=r"(old));
-    __asm__ volatile("msr fpcr, %0"::"r"((old&~UINT64_C(0xc00000))|(uint64_t)mode[rn]<<22));
-    return old;
-}
-static void leave_mode(uint64_t old) { __asm__ volatile("msr fpcr, %0"::"r"(old)); }
-#elif defined(__x86_64__)
-static uint64_t enter_mode(unsigned rn) {
-    static const unsigned char mode[]={0,3,2,1};
-    uint32_t old=__builtin_ia32_stmxcsr();
-    __builtin_ia32_ldmxcsr((old&~0x6000u)|(uint32_t)mode[rn]<<13);
-    return old;
-}
-static void leave_mode(uint64_t old) { __builtin_ia32_ldmxcsr((uint32_t)old); }
-#else
-static uint64_t enter_mode(unsigned rn) { (void)rn; return 0; }
-static void leave_mode(uint64_t old) { (void)old; }
-#endif
+static uint64_t enter_mode(unsigned rn) { return platform_float_enter(rn,0); }
+static void leave_mode(uint64_t old) { platform_float_leave(old); }
 static inline int is_single(double d) { return (double)(float)d==d; }
 
 typedef enum { FADD, FSUB, FMUL, FDIV, FSQRT, FMADD, FMSUB } Arith;

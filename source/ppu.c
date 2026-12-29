@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Cell PPU interpreter. One handler per instruction, shared by single stepping
 // and by the predecoded block cache in ppu_cache.c.
+#include "platform.h"
 #include "ppu.h"
 #include <math.h>
 #include <string.h>
