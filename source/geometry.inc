@@ -1,22 +1,47 @@
 // SPDX-License-Identifier: MIT
-// NV4097 immediate triangles. The supported VP writes position and diffuse
-// color with MOV instructions. FP MOV consumes interpolated diffuse color.
+#include "texture.inc"
+#include "blend.inc"
+
+// Vector input and constant sources, with RSX component order and negation.
+static int vector_source(Geometry *g,unsigned src,unsigned in,unsigned index,double out[4]) {
+    const float *reg;
+    if ((src&3)==2) reg=g->attr[in];
+    else if ((src&3)==3 && index<32) reg=g->constants[index];
+    else return 0;
+    for (unsigned j=0;j<4;j++) {
+        double x=reg[(src>>(14-2*j))&3];
+        if (!isfinite(x)) return 0;
+        out[j]=(src&65536)?-x:x;
+    }
+    return 1;
+}
 static int vertex_shader(Geometry *g,Vertex *out) {
-    unsigned written=0;
+    unsigned masks[8]={0};
+    memset(out,0,sizeof *out);
     for (unsigned pc=g->start*4;pc+3<g->loaded;pc+=4) {
         const uint32_t *p=g->vp+pc;
-        unsigned in=(p[1]>>8)&15, dst=(p[3]>>2)&31;
-        unsigned src=((p[1]&255)<<9)|(p[2]>>23);
-        if ((p[0]&0x7fe06000)!=0x40000000 || (p[1]>>22)!=1 ||
-            (src&255)!=2 || (src>>16) || dst>1 || ((p[3]>>13)&15)!=15)
-            return 0;
-        for (unsigned j=0;j<4;j++) {
-            float x=g->attr[in][(src>>(14-2*j))&3];
-            if (!isfinite(x)) return 0;
-            (dst?out->color:out->pos)[j]=x;
+        unsigned in=(p[1]>>8)&15, dst=(p[3]>>2)&31,idx=(p[1]>>12)&1023;
+        unsigned src=((p[1]&255)<<9)|(p[2]>>23),op=p[1]>>22,mask=(p[3]>>13)&15;
+        if ((p[0]&0x7fe06000)!=0x40000000 || (dst!=0 && dst!=1 && dst!=7)) return 0;
+        double a[4],b[4],*d=dst==0?out->pos:dst==1?out->color:out->uv;
+        if (!vector_source(g,src,in,idx,a)) return 0;
+        if (op!=1) {
+            if (!vector_source(g,(p[2]>>6)&0x1ffff,in,idx,b)) return 0;
+            if (op==2) {
+                for (unsigned j=0;j<4;j++) a[j]*=b[j];
+            } else if (op==5 || op==7) {
+                double dot=0;
+                for (unsigned j=0;j<(op==5?3u:4u);j++) dot+=a[j]*b[j];
+                for (unsigned j=0;j<4;j++) a[j]=dot;
+            } else return 0;
         }
-        written|=1u<<dst;
-        if (p[3]&1) return written==3;
+        for (unsigned j=0;j<4;j++) if (mask&(8>>j)) d[j]=a[j];
+        masks[dst]|=mask;
+        if (p[3]&1) {
+            g->has_uv=(masks[7]&12)==12;
+            g->has_color=masks[1]==15;
+            return masks[0]==15 && (g->has_color || g->has_uv);
+        }
     }
     return 0;
 }
@@ -29,7 +54,9 @@ static int fragment_shader(Ppu *cpu,Geometry *g,unsigned channels[4]) {
         w[i]=(v<<16)|(v>>16);
     }
     // MOV R0, COL0; full RGBA mask, unconditional, end of program.
-    if (w[0]!=0x01003e01 || (w[1]&0xe01e01ff)!=0x001c0001 || w[2] || w[3]) return 0;
+    g->textured=w[0]==0x17009e01; // TEX R0, TEX0, texture unit 0
+    if (g->textured ? !g->has_uv : (!g->has_color || w[0]!=0x01003e01)) return 0;
+    if ((w[1]&0xe01e01ff)!=0x001c0001 || w[2] || w[3]) return 0;
     for (unsigned i=0;i<4;i++) channels[i]=(w[1]>>(9+2*i))&3;
     return 1;
 }
@@ -59,6 +86,13 @@ static PpuStatus triangle(Ppu *cpu,Session *s,unsigned id) {
     if (s->offset!=s->buffers[id].offset || s->pitch!=s->buffers[id].pitch ||
         s->clip[0]!=(w<<16) || s->clip[1]!=(h<<16) || !fragment_shader(cpu,g,ch))
         return PPU_UNSUPPORTED;
+    Sampler tex={0};
+    if (g->textured) {
+        PpuStatus rc=sampler(cpu,s,&tex);
+        if (rc!=PPU_OK) return rc;
+        for (unsigned i=0;i<3;i++) for (unsigned k=0;k<2;k++)
+            if (fabs(v[i].uv[ch[k]])>65536) return PPU_UNSUPPORTED;
+    }
     if (g->ztest && (!valid_depth(g,w,h) || !g->zfunc)) return PPU_BAD_ADDRESS;
     unsigned l=s->scissor[0]&65535,t=s->scissor[1]&65535;
     unsigned r=l+(s->scissor[0]>>16),b=t+(s->scissor[1]>>16);
@@ -66,11 +100,26 @@ static PpuStatus triangle(Ppu *cpu,Session *s,unsigned id) {
     if (b>h) b=h;
     for (unsigned i=0;i<3;i++) {
         double *p=v[i].pos;
-        if (p[3]<1e-8 || p[3]>1e8 || p[2]<0 || p[2]>p[3] ||
-            p[0]<-p[3] || p[0]>p[3] || p[1]<-p[3] || p[1]>p[3]) return PPU_UNSUPPORTED;
+        if (p[3]<1e-8) return PPU_OK;
+        if (p[3]>1e8) return PPU_UNSUPPORTED;
+        for (unsigned j=0;j<2;j++)
+            p[j]=p[j]<-p[3]?-p[3]:p[j]>p[3]?p[3]:p[j];
         p[0]=(1+p[0]/p[3])*w*.5;
         p[1]=(1-p[1]/p[3])*h*.5;
     }
+    // Restrict work to the triangle bounds before testing edges.
+    unsigned minx=w,miny=h,maxx=0,maxy=0;
+    for (unsigned i=0;i<3;i++) {
+        unsigned x=(unsigned)v[i].pos[0],y=(unsigned)v[i].pos[1];
+        if (x<minx) minx=x;
+        if (x>=maxx) maxx=x+1;
+        if (y<miny) miny=y;
+        if (y>=maxy) maxy=y+1;
+    }
+    if (minx>l) l=minx;
+    if (maxx<r) r=maxx;
+    if (miny>t) t=miny;
+    if (maxy<b) b=maxy;
     double area=edge(v,v+1,v[2].pos[0],v[2].pos[1]);
     if (area==0 || l>=r || t>=b) return PPU_OK;
     if ((r-l)*(b-t)>64000000u-s->pixels) return PPU_BUDGET;
@@ -96,19 +145,55 @@ static PpuStatus triangle(Ppu *cpu,Session *s,unsigned id) {
             if (g->zwrite) { p[0]=depth>>16; p[1]=depth>>8; p[2]=depth; }
         }
         uint8_t *pixel=cpu->memory+VIDEO+s->offset+y*s->pitch+4*x;
-        for (unsigned j=0;j<4;j++) {
+        uint8_t result[4];
+        if (g->textured) {
+            double uv[2]={0};
+            for (unsigned k=0;k<2;k++) for (i=0;i<3;i++) uv[k]+=a[i]*v[i].uv[ch[k]];
+            sample_texture(&tex,uv[0]/sum,uv[1]/sum,result);
+            ++s->report->texels;
+        } else for (unsigned j=0;j<4;j++) {
             double c=0;
             for (i=0;i<3;i++) c+=a[i]*v[i].color[ch[j]];
             c/=sum;
-            pixel[(j+1)%4]=c>=1?255:c<=0?0:(uint8_t)(255*c+.5);
+            result[(j+1)%4]=c>=1?255:c<=0?0:(uint8_t)(255*c+.5);
         }
+        write_color(g,pixel,result);
         ++s->report->fragments;
     }
     return PPU_OK;
 }
+#include "mesh.inc"
 static PpuStatus geometry(Ppu *c,Session *s,unsigned id,unsigned m,uint32_t value) {
     Geometry *g=&s->geo;
+    if (m>=0x1680 && m<0x16c0) { g->offsets[(m-0x1680)/4]=value; return PPU_OK; }
+    if (m>=0x1740 && m<0x1780) { g->formats[(m-0x1740)/4]=value; return PPU_OK; }
+    if (m>=0x1a00 && m<0x1a20) { g->tex[(m-0x1a00)/4]=value; return PPU_OK; }
+    if (m>=0x1f00 && m<0x1f80 && g->constant<128) {
+        memcpy(&g->constants[g->constant/4][g->constant%4],&value,4);
+        ++g->constant;
+        return PPU_OK;
+    }
     switch (m) {
+    case 0x310: g->blend=value!=0; return PPU_OK;
+    case 0x314: case 0x318:
+        if (!valid_factor(value&65535) || !valid_factor(value>>16)) return PPU_UNSUPPORTED;
+        if (m==0x314) g->sf=value;
+        else g->df=value;
+        return PPU_OK;
+    case 0x320: return value==0x80068006u?PPU_OK:PPU_UNSUPPORTED;
+    case 0x324: g->mask=value; return PPU_OK;
+    case 0x1efc:
+        if (value>=32) return PPU_UNSUPPORTED;
+        g->constant=value*4; return PPU_OK;
+    case 0x1738: g->base=value; return PPU_OK;
+    case 0x173c: g->index_base=value; return PPU_OK;
+    case 0x1814: return draw_arrays(c,s,id,value,0);
+    case 0x181c: g->indices=value; return PPU_OK;
+    case 0x1820:
+        if (value&~17u) return PPU_UNSUPPORTED;
+        g->dma=value; return PPU_OK;
+    case 0x1824: return draw_arrays(c,s,id,value,1);
+    case 0x1840: g->tex_pitch=value; return PPU_OK;
     case 0x214: g->zbase=value; return PPU_OK;
     case 0x22c: g->zpitch=value; return PPU_OK;
     case 0xa6c:
@@ -131,9 +216,6 @@ static PpuStatus geometry(Ppu *c,Session *s,unsigned id,unsigned m,uint32_t valu
     if (m<0x1c00 || m>=0x1d00 || !g->drawing) return PPU_UNSUPPORTED;
     unsigned attr=(m-0x1c00)/16, component=(m>>2)&3;
     memcpy(&g->attr[attr][component],&value,4);
-    if (!attr && component==3) {
-        if (!vertex_shader(g,&g->vertices[g->count])) return PPU_UNSUPPORTED;
-        if (++g->count==3) { g->count=0; return triangle(c,s,id); }
-    }
+    if (!attr && component==3) return emit_vertex(c,s,id);
     return PPU_OK;
 }

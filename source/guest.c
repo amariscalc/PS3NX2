@@ -10,11 +10,15 @@
 
 typedef struct { unsigned id,single; uint64_t pattern; } EventFlag;
 typedef struct { unsigned id,mutex,recursive,owner,count,max; } SyncObject;
-typedef struct { double pos[4],color[4]; } Vertex;
+typedef struct { double pos[4],color[4],uv[4]; } Vertex;
 typedef struct {
     Vertex vertices[3];
     unsigned zbase,zpitch,zfunc,zwrite,ztest,zclear;
     float attr[16][4];
+    float constants[32][4];
+    unsigned constant,formats[16],offsets[16],base,index_base,indices,dma;
+    unsigned tex[8],tex_pitch,textured,has_uv,has_color;
+    unsigned blend,sf,df,mask;
     uint32_t vp[64],fp,loaded,start,count,drawing;
 } Geometry;
 enum { RAM = 32*1024*1024, STACK = 1024*1024, MAX_FILE = 16*1024*1024 };
@@ -40,7 +44,7 @@ typedef struct {
     uint64_t skipped_us;
     Geometry geo;
     unsigned audio_state;
-    NativeBlock block;
+    NativeCache cache;
     const GuestIO *io;
     struct { uint32_t offset,pitch,width,height; } buffers[8];
     uint32_t io_base,io_size,pad_ready,flip_status;
@@ -237,6 +241,8 @@ const char *guest_run_io(const char *path,const char *disc,GuestReport *r,const 
     GuestThread *threads=calloc(THREADS,sizeof *threads);
     if (!threads) { error="Insufficient thread memory"; goto done; }
     Session session = {.io=io,.threads=threads,.report=r,.fs={.disc=disc}};
+    session.geo.mask=0x01010101;
+    session.geo.sf=0x00010001;
     threads[0].state=READY;
     threads[0].id=0x1000000u;
     threads[0].base=RAM-STACK+4096;
@@ -248,7 +254,8 @@ const char *guest_run_io(const char *path,const char *disc,GuestReport *r,const 
     cpu->syscall_fn=lv2;
     cpu->user=&session;
     r->status=schedule(&session);
-    release_block(&session.block);
+    for (unsigned i=0;i<session.cache.used;i++) if (session.cache.blocks[i].run) ++r->jit_blocks;
+    release_cache(&session.cache);
 #ifdef PS3NX2_RPCS3
     for (unsigned i=0;i<session.limit;i++) raw_destroy(session.raw[i]);
 #endif

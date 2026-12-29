@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
+#include <stdlib.h>
 #include <string.h>
-// One immutable native block per guest. Only register/immediate operations:
-// no guest addresses, branches or service calls are emitted as native code.
+// Each block owns a separate page. Once executable, it is never rewritten.
+// Only GPR operations are emitted, with no guest addresses or indirect calls.
 #if defined(__SWITCH__) && defined(__aarch64__)
 #include <switch/result.h>
 #include <switch/kernel/jit.h>
@@ -11,10 +12,10 @@
 #define TEST_X64 1
 #endif
 
+enum { BLOCK_LIMIT=32, BLOCK_WORDS=16 };
 typedef struct {
-    uint32_t guest[16],pc;
+    uint32_t guest[BLOCK_WORDS],pc;
     unsigned n;
-    int attempted;
     void (*run)(uint64_t *);
 #ifdef NATIVE_ARM
     Jit page;
@@ -23,70 +24,130 @@ typedef struct {
     void *page;
 #endif
 } NativeBlock;
+typedef struct {
+    NativeBlock *blocks;
+    unsigned used,disabled;
+    uint8_t slots[128];
+} NativeCache;
 
 #if defined(NATIVE_ARM) || defined(TEST_X64)
-static void compile_block(NativeBlock *b,Ppu *c) {
-    for (unsigned i=0;i<16;i++) {
+enum Op { ADD64, OR64, XOR64, AND64, SUB64, MUL64 };
+typedef struct { enum Op op; unsigned a,b,d,zero,immediate; uint64_t value; } Alu;
+static int decode_alu(uint32_t v,Alu *x) {
+    unsigned op=v>>26,rt=(v>>21)&31,ra=(v>>16)&31,rb=(v>>11)&31;
+    *x=(Alu){.a=ra,.b=rb,.d=rt};
+    if (op==14 || op==15) {
+        x->zero=!ra;
+        x->immediate=1;
+        int64_t imm=(int32_t)(v&32767)-(int32_t)(v&32768);
+        x->value=(uint64_t)(imm*(op==15?65536:1));
+        return 1;
+    }
+    if (op==24 || op==25 || op==26) {
+        x->a=rt; x->d=ra; x->immediate=1;
+        x->op=op==26?XOR64:OR64;
+        x->value=(uint64_t)(v&65535)<<(op==25?16:0);
+        return 1;
+    }
+    if (op!=31) return 0;
+    switch (v&2047) {
+    case 266<<1: return 1;
+    case 40<<1: x->a=rb; x->b=ra; x->op=SUB64; return 1;
+    case 233<<1: x->op=MUL64; return 1;
+    case 444<<1: x->op=OR64; break;
+    case 316<<1: x->op=XOR64; break;
+    case 28<<1: x->op=AND64; break;
+    default: return 0;
+    }
+    x->a=rt; x->d=ra;
+    return 1;
+}
+static int compile_block(NativeBlock *b,Ppu *c) {
+    Alu ops[BLOCK_WORDS];
+    for (unsigned i=0;i<BLOCK_WORDS;i++) {
         uint32_t v;
-        if (ppu_read32(c,c->pc+4*i,&v)) break;
-        unsigned op=v>>26;
-        if (op!=14 && op!=15 && op!=24) break;
+        if (ppu_read32(c,c->pc+4*i,&v) || !decode_alu(v,ops+i)) break;
         b->guest[i]=v;
         b->n=i+1;
     }
-    if (b->n<4) { b->n=0; return; }
+    if (b->n<4) { b->n=0; return 0; }
     b->pc=c->pc;
-    b->attempted=1;
 #ifdef NATIVE_ARM
-    if (R_FAILED(jitCreate(&b->page,4096))) return;
+    if (R_FAILED(jitCreate(&b->page,4096))) return -1;
     b->created=1;
-    if (R_FAILED(jitTransitionToWritable(&b->page))) return;
+    if (R_FAILED(jitTransitionToWritable(&b->page))) return -1;
     uint32_t *p=jitGetRwAddr(&b->page);
+    *p++=0xd503245fu; // BTI c, a hint on earlier CPUs
 #else
     b->page=mmap(NULL,4096,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANONYMOUS,-1,0);
-    if (b->page==MAP_FAILED) return;
+    if (b->page==MAP_FAILED) return -1;
     uint8_t *p=b->page;
 #endif
     for (unsigned i=0;i<b->n;i++) {
-        uint32_t v=b->guest[i],op=v>>26,rt=(v>>21)&31,ra=(v>>16)&31;
-        unsigned src=op==24?rt:ra, dst=op==24?ra:rt;
-        int zero=op!=24 && !ra;
-        uint32_t imm=v&65535;
-        if (op==15) imm<<=16;
-        else if (op==14 && (imm&32768)) imm|=0xffff0000u;
+        Alu x=ops[i];
 #ifdef NATIVE_ARM
-        // x0 = GPR base, x1 = source, x2 = sign-extended immediate.
-        *p++=zero?0xaa1f03e1u:0xf9400001u|(src<<10);
-        *p++=(imm&0x80000000u)?0x92800002u|((~imm&65535)<<5):0xd2800002u|((imm&65535)<<5);
-        *p++=0xf2a00002u|((imm>>16)<<5);
-        *p++=op==24?0xaa020021u:0x8b020021u;
-        *p++=0xf9000001u|(dst<<10);
+        // x0 points at GPRs. x1 and x2 are scratch operands.
+        static const uint32_t insn[]={0x8b020021,0xaa020021,0xca020021,0x8a020021,0xcb020021,0x9b027c21};
+        *p++=x.zero?0xaa1f03e1u:0xf9400001u|(x.a<<10);
+        if (x.immediate) {
+            uint32_t imm=(uint32_t)x.value;
+            *p++=(x.value>>63)?0x92800002u|((~imm&65535)<<5):0xd2800002u|((imm&65535)<<5);
+            *p++=0xf2a00002u|((imm>>16)<<5);
+        } else *p++=0xf9400002u|(x.b<<10);
+        *p++=insn[x.op];
+        *p++=0xf9000001u|(x.d<<10);
 #else
-        if (zero) { *p++=0x31; *p++=0xc0; }
+        static const uint8_t insn[]={0x01,0x09,0x31,0x21,0x29};
+        uint32_t off;
+        if (x.zero) { *p++=0x31; *p++=0xc0; }
         else {
             *p++=0x48; *p++=0x8b; *p++=0x87;
-            uint32_t off=src*8; memcpy(p,&off,4); p+=4;
+            off=x.a*8; memcpy(p,&off,4); p+=4;
         }
-        *p++=0x48; *p++=op==24?0x0d:0x05;
-        memcpy(p,&imm,4); p+=4;
+        if (x.immediate) {
+            *p++=0x48; *p++=0xb9; memcpy(p,&x.value,8); p+=8;
+        } else {
+            *p++=0x48; *p++=0x8b; *p++=0x8f;
+            off=x.b*8; memcpy(p,&off,4); p+=4;
+        }
+        *p++=0x48;
+        if (x.op==MUL64) { *p++=0x0f; *p++=0xaf; *p++=0xc1; }
+        else { *p++=insn[x.op]; *p++=0xc8; }
         *p++=0x48; *p++=0x89; *p++=0x87;
-        uint32_t off=dst*8; memcpy(p,&off,4); p+=4;
+        off=x.d*8; memcpy(p,&off,4); p+=4;
 #endif
     }
 #ifdef NATIVE_ARM
     *p=0xd65f03c0u;
-    if (R_FAILED(jitTransitionToExecutable(&b->page))) return;
+    if (R_FAILED(jitTransitionToExecutable(&b->page))) return -1;
     void *entry=jitGetRxAddr(&b->page);
 #else
     *p=0xc3;
-    if (mprotect(b->page,4096,PROT_READ|PROT_EXEC)) return;
+    if (mprotect(b->page,4096,PROT_READ|PROT_EXEC)) return -1;
     void *entry=b->page;
 #endif
     memcpy(&b->run,&entry,sizeof b->run);
+    return 1;
 }
-static unsigned native_step(NativeBlock *b,Ppu *c,unsigned left) {
-    if (!b->attempted) compile_block(b,c);
-    if (!b->run || b->pc!=c->pc || b->n>left) return 0;
+static unsigned native_step(NativeCache *cache,Ppu *c,unsigned left) {
+    if (cache->disabled || left<4) return 0;
+    unsigned slot=(c->pc>>2)&127;
+    while (cache->slots[slot] && cache->blocks[cache->slots[slot]-1].pc!=c->pc)
+        slot=(slot+1)&127;
+    if (!cache->slots[slot]) {
+        if (cache->used==BLOCK_LIMIT) return 0;
+        if (!cache->blocks) {
+            cache->blocks=calloc(BLOCK_LIMIT,sizeof *cache->blocks);
+            if (!cache->blocks) { cache->disabled=1; return 0; }
+        }
+        int rc=compile_block(&cache->blocks[cache->used],c);
+        if (!rc) return 0;
+        ++cache->used;
+        if (rc<0) { cache->disabled=1; return 0; }
+        cache->slots[slot]=(uint8_t)cache->used;
+    }
+    NativeBlock *b=&cache->blocks[cache->slots[slot]-1];
+    if (b->n>left) return 0;
     for (unsigned i=0;i<b->n;i++) {
         uint32_t word;
         if (ppu_read32(c,c->pc+4*i,&word) || word!=b->guest[i]) return 0;
@@ -97,12 +158,15 @@ static unsigned native_step(NativeBlock *b,Ppu *c,unsigned left) {
     return b->n;
 }
 #endif
-static void release_block(NativeBlock *b) {
+static void release_cache(NativeCache *cache) {
+    for (unsigned i=0;i<cache->used;i++) {
 #ifdef NATIVE_ARM
-    if (b->created) jitClose(&b->page);
+        NativeBlock *b=cache->blocks+i;
+        if (b->created) jitClose(&b->page);
 #elif defined(TEST_X64)
-    if (b->page && b->page!=MAP_FAILED) munmap(b->page,4096);
-#else
-    (void)b;
+        NativeBlock *b=cache->blocks+i;
+        if (b->page && b->page!=MAP_FAILED) munmap(b->page,4096);
 #endif
+    }
+    free(cache->blocks);
 }

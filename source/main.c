@@ -153,6 +153,8 @@ static void boot_elf(void) {
         fprintf(log,"PPU thread=%08X workers=%u switches=%u joins=%u\n",(unsigned)r.thread_id,r.workers,r.switches,r.joins);
         fprintf(log,"triangles=%u fragments=%u audio_blocks=%u jit_steps=%u\n",
             r.triangles,r.fragments,r.audio_blocks,r.jit_steps);
+        fprintf(log,"vertices=%u indices=%u textured_fragments=%u clipped=%u jit_blocks=%u\n",
+            r.vertices,r.indices,r.texels,r.clipped,r.jit_blocks);
         fprintf(log,"RSX methods=%u clears=%u last=%04x\n",r.methods,r.clears,r.last_method);
         fprintf(log,"GCM frames=%u size=%ux%u pad_reads=%u\n",r.frames,r.width,r.height,r.polls);
         fprintf(log,"VFS opens=%u bytes=%u\n",r.opens,r.bytes);
@@ -167,7 +169,10 @@ static void boot_elf(void) {
     snprintf(ui.result[1],192,"%s   /   %llu pasos   /   PC %08X   /   Op %08X",
         ppu_status(r.status),(unsigned long long)r.steps,(unsigned)r.pc,(unsigned)r.opcode);
     r.tty[strcspn(r.tty,"\r\n")]=0;
-    if (r.triangles && r.exited)
+    if (r.texels && r.exited)
+        snprintf(ui.result[2],192,"LV2 exit %u   /   %u fotogramas   /   %u índices   /   %u triángulos",
+            (unsigned)r.exit_code,r.frames,r.indices,r.triangles);
+    else if (r.triangles && r.exited)
         snprintf(ui.result[2],192,"LV2 exit %u   /   Triángulos %u   /   Fragmentos %u   /   JIT %u",
             (unsigned)r.exit_code,r.triangles,r.fragments,r.jit_steps);
     else if (r.audio_blocks && r.exited)

@@ -137,14 +137,20 @@ for mode in portable rpc; do
     python3 tools/display_demo.py "$tmp/triangle.elf" --triangle
     python3 tools/audio_demo.py "$tmp/audio.elf"
     python3 tools/thread_demo.py "$tmp/sync.elf" --sync
-    for name in triangle audio sync; do
+    python3 -B tools/display_demo.py "$tmp/mesh.elf" --mesh
+    python3 -B tests/mesh_variants.py "$tmp"
+    for name in triangle audio sync mesh; do
         "${CC:-cc}" -std=c11 -O2 -Wall -Wextra -Werror -Iinclude -c "tests/test_$name.c" -o "$tmp/probe.o"
         if [[ $mode == rpc ]]; then
             "${CXX:-c++}" "$tmp"/{ppu,elf64,guest,vfs,spu,probe,rpcs3_ppu,rpcs3_platform,rpcs3_platform_tid}.o -o "$tmp/probe"
         else
             "${CC:-cc}" -std=c11 -O2 -Iinclude source/{ppu,guest,vfs,elf64}.c "$tmp/probe.o" -o "$tmp/probe"
         fi
-        "$tmp/probe" "$tmp/$name.elf"
+        if [[ $name == mesh ]]; then
+            "$tmp/probe" "$tmp"/{mesh,wide,array,point,badtex,badindex}.elf
+        else
+            "$tmp/probe" "$tmp/$name.elf"
+        fi
     done
 done
 if [[ $(uname -sm) == 'Linux x86_64' ]]; then
@@ -156,3 +162,5 @@ if [[ $(uname -sm) == 'Linux x86_64' ]]; then
     "$tmp/parity"
     echo "PASS: native x86-64 PPU block executed in triangle guest"
 fi
+"${CC:-cc}" -std=c11 -O2 -Wall -Wextra -Werror -Iinclude tests/test_texture.c source/{ppu,vfs,elf64}.c -o "$tmp/texture"
+"$tmp/texture"

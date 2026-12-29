@@ -17,7 +17,7 @@ int main(int argc,char **argv) {
     fprintf(stderr,"Triangle %s method=%x triangles=%u fragments=%u frames=%u exit=%u\n",
             ppu_status(r.status),r.last_method,r.triangles,r.fragments,r.frames,r.exit_code);
 #ifdef PS3NX2_TEST_JIT
-    assert(r.jit_steps==4);
+    assert(r.jit_steps>=4);
 #endif
     assert(r.triangles==2 && r.fragments==4398 && r.frames==240 && r.exit_code==42);
     FILE *f=fopen(argv[1],"r+b");

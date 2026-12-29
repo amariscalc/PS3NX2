@@ -9,6 +9,7 @@ typedef struct {
     unsigned frames, width, height, polls;
     unsigned methods, clears, last_method;
     unsigned triangles,fragments,audio_blocks,jit_steps;
+    unsigned vertices,indices,texels,clipped,jit_blocks;
     unsigned workers, switches, joins;
     uint32_t thread_id;
     unsigned opens, bytes, imports;
