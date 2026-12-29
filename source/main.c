@@ -147,6 +147,7 @@ static void boot_elf(void) {
         if (title->diagnostic[0])
             fprintf(log,"ISO id=%s volume_bytes=%llu boot=%s boot_bytes=%llu\n",title->id,
                 (unsigned long long)title->volume_bytes,title->path,(unsigned long long)title->boot_bytes);
+        fprintf(log,"image_bytes=%u arena_bytes=%u tls_bytes=%u\n",r.image_size,r.arena_size,r.tls_size);
         fprintf(log,"SPU steps=%u pc=%08X op=%08X GET=%u PUT=%u mailbox=%u/%u\n",
             (unsigned)r.spu.steps,(unsigned)r.spu.pc,(unsigned)r.spu.opcode,
             (unsigned)r.spu.get_bytes,(unsigned)r.spu.put_bytes,(unsigned)r.spu.received,(unsigned)r.spu.sent);

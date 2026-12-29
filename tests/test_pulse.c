@@ -37,7 +37,7 @@ static int draw(void *user,const uint8_t *pixels,unsigned w,unsigned h,unsigned 
     return 1;
 }
 int main(int argc,char **argv) {
-    assert(argc==2);
+    assert(argc==2 || argc==3);
     for (unsigned i=0;i<3;i++) {
         Player p={.mode=i};
         GuestIO io={.user=&p,.present=draw,.buttons=buttons,.audio=sound,.sticks=sticks};
@@ -47,6 +47,9 @@ int main(int argc,char **argv) {
             i,err?err:ppu_status(r.status),r.pc,r.opcode,(unsigned long long)r.syscall_id,
             r.frames,p.hits,p.blocks,r.exit_code);
         assert(!err && r.exited && r.exit_code==42 && r.imports==15);
+        assert(r.image_size==(argc==3?260u:31u)*1024*1024);
+        assert(r.arena_size==r.image_size+27u*1024*1024);
+        assert(r.tls_size==(argc==3?64u:0u));
         assert(!strcmp(r.tty,i==2?"PULSE   00 / 10 ":"PULSE   10 / 10 "));
         assert(r.frames==600 && r.polls==600 && r.triangles==7200 && r.texels);
 #ifdef PS3NX2_TEST_JIT

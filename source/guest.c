@@ -28,7 +28,7 @@ typedef struct {
 } Geometry;
 enum { RAM = 32*1024*1024, STACK = 1024*1024, MAX_FILE = 16*1024*1024 };
 
-_Static_assert(RAM-STACK==ELF_IMAGE_LIMIT,"guest image size mismatch");
+_Static_assert(RAM-STACK==ELF_IMAGE_MIN,"guest image size mismatch");
 
 enum { PAGE=65536, PAGES=256, HEAP=PAGE*PAGES };
 enum { THREADS=8, WORK_STACK=256*1024, CONTEXT=RAM+HEAP+(THREADS-1)*WORK_STACK,
@@ -45,6 +45,7 @@ typedef struct {
     unsigned blocked,ticket;
 } GuestThread;
 typedef struct {
+    uint32_t extra; // displacement of all runtime regions above the image
     EventQueue queues[8];
     EventPort ports[16];
     EventFlag flags[16];
@@ -73,6 +74,7 @@ typedef struct {
 // One fixed user arena. Allocation ownership is tracked in 64 KiB units.
 static PpuStatus memory_call(Ppu *cpu, Session *session) {
     uint64_t *g=cpu->gpr;
+    const uint32_t heap_base=RAM+session->extra;
     uint16_t *blocks=session->blocks;
     uint64_t arg=g[3];
     g[3]=0x80010002u; // CELL_EINVAL
@@ -83,8 +85,8 @@ static PpuStatus memory_call(Ppu *cpu, Session *session) {
         ppu_write32(cpu,arg,HEAP);
         ppu_write32(cpu,arg+4,available);
     } else if (g[11]==349) {
-        if (arg<RAM || arg>=RAM+HEAP || arg%PAGE) return PPU_OK;
-        unsigned i=(unsigned)(arg-RAM)/PAGE, count=blocks[i];
+        if (arg<heap_base || arg>=heap_base+HEAP || arg%PAGE) return PPU_OK;
+        unsigned i=(unsigned)(arg-heap_base)/PAGE, count=blocks[i];
         if (!count || count==UINT16_MAX) return PPU_OK;
         memset(blocks+i,0,count*sizeof(*blocks));
     } else {
@@ -98,7 +100,7 @@ static PpuStatus memory_call(Ppu *cpu, Session *session) {
             unsigned j=0;
             while (j<count && !blocks[i+j]) ++j;
             if (j!=count) continue;
-            uint32_t addr=RAM+i*PAGE;
+            uint32_t addr=heap_base+i*PAGE;
             memset(cpu->memory+addr,0,(size_t)arg);
             memset(blocks+i,0xff,count*sizeof(*blocks));
             blocks[i]=(uint16_t)count;
@@ -233,36 +235,51 @@ const char *guest_run_io(const char *path,const char *disc,GuestReport *r,const 
     if (n<64 || n>MAX_FILE || (!image && fseek(f,0,SEEK_SET))) goto done;
     error = "Insufficient memory";
     file = malloc((size_t)n);
-    ram = calloc(1,TOTAL);
-    if (!file || !ram) goto done;
+    if (!file) goto done;
     error = "ELF read failed";
     if (fread(file,1,(size_t)n,f)!=(size_t)n) goto done;
-    Elf64Status load = elf64_load_guest(file,(size_t)n,ram,RAM-STACK,&r->entry,&r->toc);
+    ElfLayout layout={0};
+    Elf64Status load=elf64_layout(file,(size_t)n,&layout);
+    unsigned extra=0;
+    if (load==ELF64_OK) {
+        extra=layout.image_size-ELF_IMAGE_MIN;
+        r->image_size=layout.image_size;
+        r->arena_size=TOTAL+extra;
+        r->tls_size=layout.tls_size;
+        ram=calloc(1,r->arena_size);
+        if (!ram) { error="Insufficient memory for guest arena"; goto done; }
+        load=elf64_load_guest(file,(size_t)n,ram,layout.image_size,&r->entry,&r->toc);
+    }
     if (load != ELF64_OK) {
         error = load == ELF64_RANGE ? "Segment or entry outside guest memory" :
                 load == ELF64_FORMAT ? "Bad PPC64 ELF or entry descriptor" :
                 "Requires static PPC64 ELF (no SELF or dynamic imports)";
         goto done;
     }
-    if(!elf64_imports(file,(size_t)n,ram,RAM-STACK,&r->imports,r->module,&r->nid)) {
+    if(!elf64_imports(file,(size_t)n,ram,layout.image_size,&r->imports,r->module,&r->nid)) {
         error="Invalid PRX import table"; goto done;
     }
-    if(r->imports && !elf64_link_fs(file,(size_t)n,ram,RAM-STACK+4096,r->toc)) {
+    if(r->imports && !elf64_link_fs(file,(size_t)n,ram,layout.image_size+4096,r->toc)) {
         error="PRX imports unresolved"; goto done;
     }
+    // OPD veneers occupy the first page after the image. Keep the main
+    // thread TLS template separate from both those veneers and its stack.
+    uint32_t tls_base=layout.image_size+65536;
+    if (layout.tls_size) memcpy(ram+tls_base,file+layout.tls_offset,layout.tls_file);
     free(file); file = NULL;
     GuestThread *threads=calloc(THREADS,sizeof *threads);
     if (!threads) { error="Insufficient thread memory"; goto done; }
-    Session session = {.io=io,.threads=threads,.report=r,.fs={.disc=disc}};
+    Session session = {.extra=extra,.io=io,.threads=threads,.report=r,.fs={.disc=disc}};
     session.geo.mask=0x01010101;
     session.geo.sf=0x00010001;
     threads[0].state=READY;
     threads[0].id=0x1000000u;
-    threads[0].base=RAM-STACK+4096;
-    threads[0].size=STACK-4096;
+    threads[0].base=layout.tls_size?tls_base+((layout.tls_size+4095)&~4095u):layout.image_size+4096;
+    threads[0].size=RAM+extra-threads[0].base;
     Ppu *cpu=&threads[0].cpu;
-    ppu_init(cpu,ram,TOTAL,r->entry);
-    cpu->gpr[1]=RAM-0x200;
+    ppu_init(cpu,ram,r->arena_size,r->entry);
+    cpu->gpr[1]=RAM+extra-0x200;
+    if (layout.tls_size) cpu->gpr[13]=tls_base+0x7000;
     cpu->gpr[2]=r->toc;
     cpu->syscall_fn=lv2;
     cpu->user=&session;

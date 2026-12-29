@@ -1,13 +1,13 @@
 <p align="center"><img src="assets/banner.svg" alt="PS3NX2 Aurora" width="100%"></p>
 
 <p align="center">
-<img src="https://img.shields.io/badge/version-0.5.0--alpha.11-7667db?style=flat-square" alt="Version">
+<img src="https://img.shields.io/badge/version-0.5.0--alpha.12-7667db?style=flat-square" alt="Version">
 <img src="https://img.shields.io/badge/platform-Nintendo%20Switch%202-139cb4?style=flat-square" alt="Platform">
 <img src="https://img.shields.io/badge/language-C%20%2F%20C%2B%2B-345b9e?style=flat-square" alt="Language">
 <img src="https://img.shields.io/badge/status-experimental-d49b43?style=flat-square" alt="Experimental">
 </p>
 
-<p align="center"><strong>Nintendo Switch 2 homebrew</strong> · 0.5.0-alpha.11 · <a href="https://github.com/amariscalc">@amariscalc</a></p>
+<p align="center"><strong>Nintendo Switch 2 homebrew</strong> · 0.5.0-alpha.12 · <a href="https://github.com/amariscalc">@amariscalc</a></p>
 <p align="center"><a href="#aurora-interface">Gallery</a> · <a href="#current-capabilities">Capabilities</a> · <a href="#quick-start">Quick start</a> · <a href="#controls">Controls</a> · <a href="#validation">Validation</a> · <a href="#build">Build</a> · <a href="#architecture">Architecture</a></p>
 
 **PS3NX2 Aurora** is an experimental native PlayStation 3 emulation research project for Nintendo Switch 2. It combines a graphical ELF library with a bounded PowerPC interpreter, selected RPCS3 opcode definitions, experimental RawSPU execution, software RSX triangles, stereo audio, guest display output and native GPU diagnostics. It is not a complete RPCS3 port and cannot currently run commercial PS3 games.
@@ -87,7 +87,7 @@ bash disc-info.sh "/path/to/game.iso" --run
 | `Unknown boot format` | The boot header was not recognized. |
 | `ISO: PS3_GAME unavailable` | The primary directory does not expose a readable PS3_GAME folder. |
 
-For SELF files, the inspector reports visible header metadata only. A readable ELF program table can reveal the target machine (21 means PPC64), the highest exclusive load address and the presence of dynamic, TLS or PRX headers. The load range check compares virtual addresses with the current 31 MiB image region. It does not establish compatibility. SELF execution stays disabled even when the headers are readable. The console writes the same report to `last-run.txt` when you select the card.
+For SELF files, the inspector reports visible header metadata only. A readable ELF program table can reveal the target machine (21 means PPC64), the highest exclusive load address and the presence of dynamic, TLS or PRX headers. The range check compares the highest address with the 320 MiB image ceiling. `load_memsz_sum` and `tls_memsz_sum` sum the declared segment sizes separately. They do not measure host RAM use. It does not establish compatibility. SELF execution stays disabled even when the headers are readable. The console writes the same report to `last-run.txt` when you select the card.
 
 The tool returns 0 for an eligible header or a completed guest run, 2 for an unsupported image and 3 for a guest that failed to load or stopped without exiting. The guest exit code is printed separately.
 
@@ -121,6 +121,7 @@ These are expected results for bundled deterministic programs, not a claim that 
 | Program | Expected exit | Coverage |
 | --- | ---: | --- |
 | Aurora ISO | 83 | Synthetic disc fixture with a static ELF in EBOOT.BIN. One file opened, four bytes read |
+| WIDE.ELF | 42 | Pulse Drop with five load segments, a high entry descriptor, static TLS and PRX imports. The image ends at 0x1034e660 and uses a 287 MiB arena. |
 | PULSE.ELF | 42 | Ten rounds, 15 imports, 600 pad reads and flips, 7,200 triangles, eight audio blocks per catch |
 | QUEUE.ELF | 42 | Seven PPU workers, queue capacity, batch receive, drain, timeout, wakeups and joins |
 | SPUKERN.ELF | 42 | Five RawSPUs executing a vector subroutine, 230 SPU steps and 80 bytes of DMA in each direction |
@@ -200,7 +201,7 @@ Host tests do not establish native GPU or NRO compatibility. The repository incl
 
 ## Current limitations
 
-Scalar floating point uses host rounding without FPSCR emulation. RawSPUs share one million instructions per run. The 58 MiB guest address space includes 32 MiB of base memory, a 16 MiB heap, seven 256 KiB worker stack slots, a context area and 8 MiB of video memory. PPU execution is single-host-thread round robin with a 256-instruction quantum and one million instructions shared across contexts. Reservations are conservatively cleared on switches, syscalls and SPU PUTs. Priority scheduling and interrupt threads are unsupported. ELF files are limited to 16 MiB. Static ELF imports support up to 128 writable function slots across the supported modules. Unknown imports stop execution. Dynamic PRX loading remains unsupported. SELF loading, full LV2 scheduling, asynchronous DMA, SPU thread groups, general PSL1GHT services, general shader execution, compressed textures, multichannel output and commercial game execution are not implemented. Graphics diagnostics are independent of guest execution. VFS access is read-only, with eight simultaneous files and a 16 MiB read budget per run.
+Scalar floating point uses host rounding without FPSCR emulation. RawSPUs share one million instructions per run. The contiguous guest arena ranges from 58 to 347 MiB. The loader validates load ranges before allocation and rounds the image up to whole MiB, with a 31 MiB minimum and 320 MiB maximum. The remaining 27 MiB contain the main stack and import veneers, a 16 MiB heap, seven 256 KiB worker stack slots, a context area and 8 MiB of video memory. Allocation can fail on the console. Experimental main-thread static TLS accepts one PT_TLS template up to 256 KiB with alignment up to 64 KiB and uses the PPC64 r13 bias of 0x7000. Worker TLS pointers still come from the guest. PPU execution is single-host-thread round robin with a 256-instruction quantum and one million instructions shared across contexts. Reservations are conservatively cleared on switches, syscalls and SPU PUTs. Priority scheduling and interrupt threads are unsupported. ELF files are limited to 16 MiB. Static ELF imports support up to 128 writable function slots across the supported modules. Unknown imports stop execution. Dynamic PRX loading remains unsupported. SELF loading, full LV2 scheduling, asynchronous DMA, SPU thread groups, general PSL1GHT services, general shader execution, compressed textures, multichannel output and commercial game execution are not implemented. Graphics diagnostics are independent of guest execution. VFS access is read-only, with eight simultaneous files and a 16 MiB read budget per run.
 
 The guest graphics path runs on the CPU and consumes a forward-only command stream at flip time. It accepts incrementing and non-incrementing packets on subchannel zero, with a matching linear display surface and full color mask. Limits per run are 600 flips, 262,144 command words and 64 million pixels of clear and raster work. Unsupported methods stop execution. The standalone Drako3D tests do not accelerate this path.
 

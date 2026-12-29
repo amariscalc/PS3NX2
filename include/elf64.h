@@ -4,11 +4,16 @@
 #include <stddef.h>
 #include <stdint.h>
 
-enum { ELF_IMAGE_LIMIT=31*1024*1024 };
+enum { ELF_IMAGE_MIN=31*1024*1024, ELF_IMAGE_LIMIT=320*1024*1024 };
+typedef struct {
+    uint32_t image_size,tls_offset,tls_file,tls_size;
+} ElfLayout;
 
 typedef enum {
     ELF64_OK, ELF64_FORMAT, ELF64_RANGE, ELF64_UNSUPPORTED
 } Elf64Status;
+
+Elf64Status elf64_layout(const uint8_t *file,size_t size,ElfLayout *layout);
 
 // Import a static, big-endian PPC64 ELF into caller-owned guest RAM.
 // No relocations, SELF, firmware, dynamic linker or execution on the host.

@@ -17,8 +17,8 @@ static int within(uint64_t off, uint64_t len, uint64_t limit) {
 }
 typedef struct { uint64_t vaddr, offset, filesz, memsz; uint32_t flags; } Segment;
 static Elf64Status load(const uint8_t *f, size_t n, uint8_t *ram,
-                          size_t ram_size, uint32_t *entry, uint32_t *toc) {
-    if (!f || !ram || !entry || n < 64 || memcmp(f, "\x7f" "ELF", 4) ||
+                          size_t ram_size, uint32_t *entry, uint32_t *toc, ElfLayout *plan) {
+    if (!f || (!ram && !plan) || !entry || n < 64 || memcmp(f, "\x7f" "ELF", 4) ||
         f[4] != 2 || f[5] != 2 || f[6] != 1 || u32(f+20) != 1 ||
         u16(f+52) != 64) return ELF64_FORMAT;
     // ET_EXEC, EM_PPC64. Static images only.
@@ -29,12 +29,22 @@ static Elf64Status load(const uint8_t *f, size_t n, uint8_t *ram,
         !within(phoff, (uint64_t)count * entsz, n)) return ELF64_FORMAT;
     if ((start & 3) || start > UINT32_MAX) return ELF64_RANGE;
     Segment list[32];
+    ElfLayout layout={.image_size=ELF_IMAGE_MIN};
+    int seen_tls=0;
     size_t used = 0;
     int entry_ok = 0;
     for (unsigned i = 0; i < count; ++i) {
         const uint8_t *p = f + (size_t)(phoff + i * (uint64_t)entsz);
         uint32_t type = u32(p);
         if (type == 2 || type == 3) return ELF64_UNSUPPORTED; // DYNAMIC / INTERP
+        if (type==7 && plan) {
+            uint64_t off=u64(p+8),bytes=u64(p+32),total=u64(p+40),align=u64(p+48);
+            if (seen_tls++ || bytes>total || total>256*1024 || !within(off,bytes,n) ||
+                off>UINT32_MAX || align>65536 || (align && (align&(align-1)))) return ELF64_FORMAT;
+            layout.tls_offset=(uint32_t)off;
+            layout.tls_file=(uint32_t)bytes;
+            layout.tls_size=(uint32_t)total;
+        }
         if (type != 1) continue; // only PT_LOAD
         Segment s = {u64(p+16),u64(p+8),u64(p+32),u64(p+40),u32(p+4)};
         if (s.filesz > s.memsz || !within(s.offset,s.filesz,n) ||
@@ -46,6 +56,8 @@ static Elf64Status load(const uint8_t *f, size_t n, uint8_t *ram,
                 list[j].vaddr < s.vaddr + s.memsz) return ELF64_UNSUPPORTED;
         if ((s.flags & 1) && s.filesz >= 4 &&
             start >= s.vaddr && start-s.vaddr <= s.filesz-4) entry_ok = 1;
+        if (plan && s.vaddr+s.memsz>layout.image_size)
+            layout.image_size=(uint32_t)((s.vaddr+s.memsz+0xfffff)&~UINT64_C(0xfffff));
         list[used++] = s;
     }
     // A PPU function descriptor is a pair of BE32 words (entry, r2).
@@ -72,6 +84,11 @@ static Elf64Status load(const uint8_t *f, size_t n, uint8_t *ram,
         }
     }
     if (!entry_ok) return ELF64_FORMAT;
+    if (plan) {
+        if (rtoc>=layout.image_size) return ELF64_RANGE;
+        *plan=layout;
+        return ELF64_OK;
+    }
     if (toc) *toc = rtoc;
     // All validation precedes mutation.
     for (size_t i=0;i<used;++i) {
@@ -83,13 +100,19 @@ static Elf64Status load(const uint8_t *f, size_t n, uint8_t *ram,
     return ELF64_OK;
 }
 
+// Validate the full image and entry descriptor before allocating guest memory.
+Elf64Status elf64_layout(const uint8_t *file,size_t size,ElfLayout *layout) {
+    uint32_t pc,toc;
+    if (!layout) return ELF64_FORMAT;
+    return load(file,size,NULL,ELF_IMAGE_LIMIT,&pc,&toc,layout);
+}
 Elf64Status elf64_load_ppc(const uint8_t *f,size_t n,uint8_t *ram,size_t size,uint32_t *entry) {
-    return load(f,n,ram,size,entry,NULL);
+    return load(f,n,ram,size,entry,NULL,NULL);
 }
 Elf64Status elf64_load_guest(const uint8_t *f,size_t n,uint8_t *ram,size_t size,
                              uint32_t *entry,uint32_t *toc) {
     if (!toc) return ELF64_FORMAT;
-    return load(f,n,ram,size,entry,toc);
+    return load(f,n,ram,size,entry,toc,NULL);
 }
 
 // A synthetic, direct-entry ELF with li r3,42; blr.

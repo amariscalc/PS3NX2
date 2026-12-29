@@ -24,6 +24,7 @@ int main(int argc,char **argv) {
         printf("pc=%08x\nopcode=%08x\nlast_syscall=%llu\nsteps=%llu\nframes=%u\nopens=%u\nbytes=%u\nexited=%d\nexit=%u\n",
             r.pc,r.opcode,(unsigned long long)r.syscall_id,(unsigned long long)r.steps,
             r.frames,r.opens,r.bytes,r.exited,r.exit_code);
+        printf("image_bytes=%u\narena_bytes=%u\ntls_bytes=%u\n",r.image_size,r.arena_size,r.tls_size);
         if (err || !r.exited) rc=3;
     }
     free(t);

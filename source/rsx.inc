@@ -32,7 +32,7 @@ static PpuStatus rsx_method(Ppu *cpu,Session *s,unsigned id,uint32_t method,uint
         Geometry *g=&s->geo;
         if (!valid_depth(g,dim[0],dim[1])) return PPU_BAD_ADDRESS;
         for (unsigned y=lo[1];y<hi[1];y++) for (unsigned x=lo[0];x<hi[0];x++) {
-            uint8_t *p=cpu->memory+VIDEO+g->zbase+y*g->zpitch+x*4;
+            uint8_t *p=cpu->memory+(VIDEO+s->extra)+g->zbase+y*g->zpitch+x*4;
             p[0]=g->zclear>>24; p[1]=g->zclear>>16; p[2]=g->zclear>>8;
         }
         ++s->report->clears;
@@ -40,7 +40,7 @@ static PpuStatus rsx_method(Ppu *cpu,Session *s,unsigned id,uint32_t method,uint
     }
     // The matching display buffer was bounds checked at registration.
     for (unsigned y=lo[1];y<hi[1];++y) {
-        uint8_t *p=cpu->memory+VIDEO+s->offset+y*s->pitch+4*lo[0];
+        uint8_t *p=cpu->memory+(VIDEO+s->extra)+s->offset+y*s->pitch+4*lo[0];
         for (unsigned x=lo[0];x<hi[0];++x,p+=4) {
             p[0]=(uint8_t)(s->color>>24); p[1]=(uint8_t)(s->color>>16);
             p[2]=(uint8_t)(s->color>>8); p[3]=(uint8_t)s->color;

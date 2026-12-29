@@ -35,7 +35,7 @@ static PpuStatus thread_call(Ppu *c,Session *s) {
         t->joinable=(unsigned)g[9];
         t->id=0x1000000u+(++s->report->workers);
         t->size=g[8]?((uint32_t)g[8]+4095)&~4095u:4096;
-        t->base=RAM+HEAP+(i-1)*WORK_STACK;
+        t->base=RAM+s->extra+HEAP+(i-1)*WORK_STACK;
         memset(c->memory+t->base,0,t->size);
         ppu_init(&t->cpu,c->memory,c->size,entry);
         t->cpu.user=s;

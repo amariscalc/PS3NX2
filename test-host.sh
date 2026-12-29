@@ -148,6 +148,7 @@ for mode in portable rpc; do
     python3 tools/thread_demo.py "$tmp/sync.elf" --sync
     python3 tools/thread_demo.py "$tmp/QUEUE.ELF" --queue
     python3 -B tools/display_demo.py "$tmp/PULSE.ELF" --pulse
+    python3 tools/wide_demo.py "$tmp/PULSE.ELF" "$tmp/WIDE.ELF"
     python3 -B tools/display_demo.py "$tmp/mesh.elf" --mesh
     for primitive in strip fan quads; do
         python3 -B tools/display_demo.py "$tmp/${primitive^^}.ELF" --mesh "--$primitive"
@@ -165,6 +166,7 @@ for mode in portable rpc; do
             "$tmp/probe" "$tmp"/{mesh,wide,array,point,badtex,badindex}.elf "$tmp"/{STRIP,FAN,QUADS}.ELF
         elif [[ $name == pulse ]]; then
             "$tmp/probe" "$tmp/PULSE.ELF"
+            "$tmp/probe" "$tmp/WIDE.ELF" wide
         elif [[ $name == sync ]]; then
             "$tmp/probe" "$tmp/sync.elf"
             "$tmp/probe" "$tmp/QUEUE.ELF"
@@ -186,6 +188,7 @@ if [[ $(uname -sm) == 'Linux x86_64' ]]; then
     "${CC:-cc}" -std=c11 -O2 -Wall -Wextra -Werror -D_GNU_SOURCE -DPS3NX2_TEST_JIT -Iinclude \
         source/{ppu,guest,vfs,elf64}.c tests/test_pulse.c -o "$tmp/jit-pulse"
     "$tmp/jit-pulse" "$tmp/PULSE.ELF"
+    "$tmp/jit-pulse" "$tmp/WIDE.ELF" wide
     "${CC:-cc}" -std=c11 -O2 -Wall -Wextra -Werror -D_GNU_SOURCE -DPS3NX2_TEST_JIT -Iinclude source/ppu.c tests/test_jit.c -o "$tmp/parity"
     "$tmp/parity"
     echo "PASS: native x86-64 PPU block executed in triangle guest"
@@ -194,3 +197,5 @@ fi
 "$tmp/texture"
 "${CC:-cc}" -std=c11 -O2 -Wall -Wextra -Werror tests/test_audio_out.c -o "$tmp/audio-out"
 "$tmp/audio-out"
+"${CC:-cc}" -std=c11 -O2 -Wall -Wextra -Werror -Iinclude tests/test_layout.c source/{elf64,ppu}.c -o "$tmp/layout"
+"$tmp/layout" "$tmp/WIDE.ELF"

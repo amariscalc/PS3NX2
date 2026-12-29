@@ -6,6 +6,7 @@
 #include "raw_spu.h"
 typedef struct {
     SpuStats spu;
+    unsigned image_size,arena_size,tls_size;
     unsigned frames, width, height, polls;
     unsigned methods, clears, last_method;
     unsigned triangles,fragments,audio_blocks,jit_steps;
