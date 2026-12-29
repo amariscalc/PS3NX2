@@ -104,6 +104,9 @@ extern "C" Rpcs3PpuKind rpcs3_ppu_classify(uint32_t instruction) {
         return static_cast<Rpcs3PpuKind>(25);
     case ppu_itype::XORI:
         return static_cast<Rpcs3PpuKind>(26);
+    case ppu_itype::XORIS:
+    case ppu_itype::ANDIS:
+        return static_cast<Rpcs3PpuKind>(instruction>>26);
     case ppu_itype::ANDI:
         return static_cast<Rpcs3PpuKind>(28);
     case ppu_itype::RLDICL:
@@ -111,6 +114,11 @@ extern "C" Rpcs3PpuKind rpcs3_ppu_classify(uint32_t instruction) {
         return static_cast<Rpcs3PpuKind>(30);
     case ppu_itype::CMP:
     case ppu_itype::CMPL:
+    case ppu_itype::NOR:
+    case ppu_itype::ANDC:
+    case ppu_itype::EQV:
+    case ppu_itype::ORC:
+    case ppu_itype::NAND:
     case ppu_itype::XOR:
     case ppu_itype::AND:
     case ppu_itype::SUBF:
