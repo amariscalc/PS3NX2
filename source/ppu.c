@@ -30,8 +30,12 @@ PpuStatus ppu_read32(const Ppu *cpu, uint64_t address, uint32_t *value) {
              ((uint32_t)p[2] << 8) | p[3];
     return PPU_OK;
 }
+static void invalidate(Ppu *cpu,uint64_t address) {
+    if ((cpu->reservation>>7)==(address>>7)) cpu->reserved_bytes=0;
+}
 PpuStatus ppu_write32(Ppu *cpu, uint64_t address, uint32_t value) {
     if (!valid32(cpu, address)) return PPU_BAD_ADDRESS;
+    invalidate(cpu,address);
     uint8_t *p = cpu->memory + (size_t)address;
     p[0] = (uint8_t)(value >> 24); p[1] = (uint8_t)(value >> 16);
     p[2] = (uint8_t)(value >> 8);  p[3] = (uint8_t)value;
@@ -69,6 +73,7 @@ static PpuStatus transfer(Ppu *c, unsigned rt, unsigned ra, uint64_t addr,
         bits=word;
     } else {
         if ((addr&(width-1)) || !span(c,addr,width)) return PPU_BAD_ADDRESS;
+        if (store) invalidate(c,addr);
         uint8_t *p=c->memory+addr;
         for (unsigned i=0;i<width;i++) {
             if (store) p[i]=(uint8_t)(bits>>(8*(width-1-i)));
@@ -238,6 +243,7 @@ PpuStatus ppu_step(Ppu *cpu) {
     }
     case 17:
         if (insn != 0x44000002u || !cpu->syscall_fn) return PPU_UNSUPPORTED;
+        cpu->reserved_bytes=0;
         status = cpu->syscall_fn(cpu);
         if (status == PPU_STOP) ++cpu->steps;
         if (status != PPU_OK) return status;
@@ -258,6 +264,30 @@ PpuStatus ppu_step(Ppu *cpu) {
     }
     case 31:
         switch (insn & 0x7ff) {
+        case 598u<<1: case 854u<<1: // sync / eieio, execution is serialized
+            if (ra || rb || (rt && (rt!=1 || (insn&2047)!=(598u<<1)))) return PPU_UNSUPPORTED;
+            break;
+        case 20u<<1: case 84u<<1: // lwarx / ldarx
+        case (150u<<1)|1: case (214u<<1)|1: { // stwcx. / stdcx.
+            uint64_t addr=base+cpu->gpr[rb];
+            unsigned width=(insn&128)?8:4;
+            if ((addr&(width-1)) || !span(cpu,addr,width)) return PPU_BAD_ADDRESS;
+            if (!lk) {
+                status=transfer(cpu,rt,ra,addr,width,0,0,0,0);
+                if (status!=PPU_OK) return status;
+                cpu->reservation=addr;
+                cpu->reserved_bytes=width;
+            } else {
+                int ok=cpu->reserved_bytes==width && cpu->reservation==addr;
+                cpu->reserved_bytes=0;
+                if (ok) {
+                    status=transfer(cpu,rt,ra,addr,width,1,0,0,0);
+                    if (status!=PPU_OK) return status;
+                }
+                cpu->cr=(cpu->cr&0x0fffffffu)|(ok?0x20000000u:0);
+            }
+            break;
+        }
         case 0: case 32u<<1:
             if (rt&2) return PPU_UNSUPPORTED;
             compare(cpu,rt>>2,cpu->gpr[ra],cpu->gpr[rb],rt&1,(insn&64)==0);
@@ -266,7 +296,7 @@ PpuStatus ppu_step(Ppu *cpu) {
             uint64_t a=(base+cpu->gpr[rb]) & ~UINT64_C(15);
             if (!span(cpu,a,16)) return PPU_BAD_ADDRESS;
             if ((insn&2047)==206) memcpy(cpu->vr[rt],cpu->memory+a,16);
-            else memcpy(cpu->memory+a,cpu->vr[rt],16);
+            else { invalidate(cpu,a); memcpy(cpu->memory+a,cpu->vr[rt],16); }
             break;
         }
         case 23u<<1: case 55u<<1: // lwz[u]x
@@ -336,6 +366,7 @@ PpuStatus ppu_step(Ppu *cpu) {
         }
         break;
     case 19:
+        if (insn==0x4c00012cu) break; // isync
         if ((insn & ~1u)==0x4e800420u) { // bctr / bctrl
             if (lk) cpu->lr=next;
             next=(uint32_t)cpu->ctr & ~3u;
@@ -372,6 +403,7 @@ const char *ppu_status(PpuStatus status) {
     case PPU_BAD_ADDRESS: return "BAD_ADDRESS";
     case PPU_UNSUPPORTED: return "UNSUPPORTED";
     case PPU_BUDGET: return "BUDGET";
+    case PPU_DEADLOCK: return "DEADLOCK";
     default: return "UNKNOWN";
     }
 }

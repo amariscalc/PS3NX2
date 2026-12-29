@@ -5,7 +5,7 @@
 #include <stdint.h>
 
 typedef enum {
-    PPU_OK, PPU_STOP, PPU_BAD_ADDRESS, PPU_UNSUPPORTED, PPU_BUDGET
+    PPU_OK, PPU_STOP, PPU_BAD_ADDRESS, PPU_UNSUPPORTED, PPU_BUDGET, PPU_DEADLOCK
 } PpuStatus;
 
 typedef struct Ppu {
@@ -13,6 +13,8 @@ typedef struct Ppu {
     double fpr[32];
     uint64_t ctr;
     uint32_t cr;
+    uint64_t reservation;
+    unsigned reserved_bytes;
     PpuStatus (*syscall_fn)(struct Ppu *);
     PpuStatus (*io)(struct Ppu *, uint32_t, int, uint32_t *);
     PpuStatus (*tick)(struct Ppu *);

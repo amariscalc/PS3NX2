@@ -5,6 +5,8 @@
 #include "raw_spu.h"
 typedef struct {
     SpuStats spu;
+    unsigned workers, switches, joins;
+    uint32_t thread_id;
     unsigned opens, bytes, imports;
     char module[48];
     uint32_t nid;

@@ -107,6 +107,7 @@ static void boot_elf(void) {
         fprintf(log,"SPU steps=%u pc=%08X op=%08X GET=%u PUT=%u mailbox=%u/%u\n",
             (unsigned)r.spu.steps,(unsigned)r.spu.pc,(unsigned)r.spu.opcode,
             (unsigned)r.spu.get_bytes,(unsigned)r.spu.put_bytes,(unsigned)r.spu.received,(unsigned)r.spu.sent);
+        fprintf(log,"PPU thread=%08X workers=%u switches=%u joins=%u\n",(unsigned)r.thread_id,r.workers,r.switches,r.joins);
         fprintf(log,"VFS opens=%u bytes=%u\n",r.opens,r.bytes);
         if(r.imports) fprintf(log,"PRX imports=%u first=%s NID=%08X\n",r.imports,r.module,(unsigned)r.nid);
         fclose(log);
@@ -128,6 +129,9 @@ static void boot_elf(void) {
     else if (r.spu.steps || r.spu.opcode)
         snprintf(ui.result[2],192,"SPU PC %08X   /   Op %08X   /   %u pasos",
             (unsigned)r.spu.pc,(unsigned)r.spu.opcode,(unsigned)r.spu.steps);
+    else if (r.workers && r.exited)
+        snprintf(ui.result[2],192,"LV2 exit %u   /   PPU auxiliares %u   /   Cambios %u   /   Joins %u",
+            (unsigned)r.exit_code,r.workers,r.switches,r.joins);
     else if (r.exited) snprintf(ui.result[2],192,"LV2 exit %u    %.140s",(unsigned)r.exit_code,r.tty);
     else snprintf(ui.result[2],192,"Última llamada LV2   %llu",(unsigned long long)r.syscall_id);
 }

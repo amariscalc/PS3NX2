@@ -27,6 +27,13 @@ extern "C" Rpcs3PpuKind rpcs3_ppu_classify(uint32_t instruction) {
     switch (decoder.decode(instruction)) {
     case ppu_itype::LWZX:
     case ppu_itype::LWZUX:
+    case ppu_itype::LWARX:
+    case ppu_itype::LDARX:
+    case ppu_itype::STWCX:
+    case ppu_itype::STDCX:
+    case ppu_itype::SYNC:
+    case ppu_itype::ISYNC:
+    case ppu_itype::EIEIO:
     case ppu_itype::LWZU:
     case ppu_itype::LBZUX:
     case ppu_itype::LBZU:

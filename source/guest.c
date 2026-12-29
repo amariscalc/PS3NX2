@@ -9,7 +9,17 @@
 enum { RAM = 32*1024*1024, STACK = 1024*1024, MAX_FILE = 16*1024*1024 };
 
 enum { PAGE=65536, PAGES=256, HEAP=PAGE*PAGES };
+enum { THREADS=8, WORK_STACK=256*1024, TOTAL=RAM+HEAP+(THREADS-1)*WORK_STACK };
 typedef struct {
+    Ppu cpu;
+    enum { UNUSED, CREATED, READY, WAITING, FINISHED } state;
+    uint32_t id,base,size,output;
+    unsigned joinable,waiter;
+    uint64_t result;
+} Thread;
+typedef struct {
+    Thread *threads;
+    unsigned current,yielded;
     GuestReport *report;
     Vfs fs;
 #ifdef PS3NX2_RPCS3
@@ -77,12 +87,16 @@ static PpuStatus tick(Ppu *cpu) {
     Session *s=cpu->user;
     // One quantum per live slot. The instruction budget is shared per guest.
     for (unsigned i=0;i<s->limit;i++) {
+        uint32_t before=s->report->spu.put_bytes;
         int rc=raw_tick(s->raw[i]);
+        if (before!=s->report->spu.put_bytes) cpu->reserved_bytes=0;
         if (rc!=SPU_OK) return result(rc);
     }
     return PPU_OK;
 }
 #endif
+
+#include "threads.inc"
 
 static PpuStatus lv2(Ppu *cpu) {
     Session *session = cpu->user;
@@ -117,6 +131,8 @@ static PpuStatus lv2(Ppu *cpu) {
         if (!--session->active) { cpu->io=NULL; cpu->tick=NULL; }
         g[3]=0; return PPU_OK;
 #endif
+    case 41: case 43: case 44: case 45: case 46: case 49: case 52: case 53:
+        return thread_call(cpu,session);
     case 801: case 802: case 804: case 818: return vfs_call(cpu,&session->fs);
     case 1: g[3]=1; return PPU_OK;
     case 348: case 349: case 352: return memory_call(cpu,session);
@@ -158,7 +174,7 @@ const char *guest_run_disc(const char *path,const char *disc,GuestReport *r) {
     if (n<64 || n>MAX_FILE || fseek(f,0,SEEK_SET)) goto done;
     error = "Insufficient memory";
     file = malloc((size_t)n);
-    ram = calloc(1,RAM+HEAP);
+    ram = calloc(1,TOTAL);
     if (!file || !ram) goto done;
     error = "ELF read failed";
     if (fread(file,1,(size_t)n,f)!=(size_t)n) goto done;
@@ -176,22 +192,29 @@ const char *guest_run_disc(const char *path,const char *disc,GuestReport *r) {
         error="PRX imports unresolved"; goto done;
     }
     free(file); file = NULL;
-    Ppu cpu;
-    ppu_init(&cpu,ram,RAM+HEAP,r->entry);
-    cpu.gpr[1] = RAM-0x200;
-    cpu.gpr[2] = r->toc;
-    cpu.syscall_fn = lv2;
-    Session session = {.report=r,.fs={.disc=disc}};
-    cpu.user = &session;
-    r->status = ppu_run(&cpu,1000000);
+    Thread *threads=calloc(THREADS,sizeof *threads);
+    if (!threads) { error="Insufficient thread memory"; goto done; }
+    Session session = {.threads=threads,.report=r,.fs={.disc=disc}};
+    threads[0].state=READY;
+    threads[0].id=0x1000000u;
+    threads[0].base=RAM-STACK+4096;
+    threads[0].size=STACK-4096;
+    Ppu *cpu=&threads[0].cpu;
+    ppu_init(cpu,ram,TOTAL,r->entry);
+    cpu->gpr[1]=RAM-0x200;
+    cpu->gpr[2]=r->toc;
+    cpu->syscall_fn=lv2;
+    cpu->user=&session;
+    r->status=schedule(&session);
 #ifdef PS3NX2_RPCS3
     for (unsigned i=0;i<session.limit;i++) raw_destroy(session.raw[i]);
 #endif
     vfs_close(&session.fs);
     r->opens=session.fs.opens; r->bytes=session.fs.bytes;
-    r->steps = cpu.steps;
-    r->pc = cpu.pc;
-    ppu_read32(&cpu,cpu.pc,&r->opcode);
+    cpu=&threads[session.current].cpu;
+    r->pc=cpu->pc;
+    ppu_read32(cpu,cpu->pc,&r->opcode);
+    free(threads);
     error = NULL;
 done:
     free(file); free(ram); fclose(f);

@@ -51,6 +51,31 @@ int main(int argc, char **argv) {
         return !(r.exited && r.exit_code==73);
     }
     transfers();
+    {
+        uint8_t mem[512]={0};
+        Ppu a;
+        ppu_init(&a,mem,sizeof mem,0);
+        a.gpr[7]=256;
+        a.cr=0x12345678;
+        step(&a,0x7d0038a8); // ldarx
+        a.gpr[8]=UINT64_C(0x8123456789abcdef);
+        step(&a,0x7d0039ad); // stdcx.
+        assert(a.cr==0x22345678 && mem[256]==0x81 && mem[263]==0xef);
+        a.gpr[8]=0;
+        step(&a,0x7d0039ad);
+        assert(a.cr==0x02345678 && mem[256]==0x81);
+        step(&a,0x7d003828); // lwarx
+        step(&a,0x90070008); // stw into same reservation line
+        step(&a,0x7d00392d);
+        assert(a.cr==0x02345678);
+        step(&a,0x7d003828);
+        step(&a,0x90070080); // different line
+        step(&a,0x7d00392d);
+        assert(a.cr==0x22345678);
+        step(&a,0x4c00012c);
+        step(&a,0x7c0006ac);
+        puts("PASS: PPU 32/64-bit reservations, conflicting stores, CR0 and barriers");
+    }
     uint8_t m[512]={0};
     Ppu c;
     ppu_init(&c,m,sizeof m,0);

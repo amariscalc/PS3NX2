@@ -10,7 +10,8 @@ trap 'rm -rf "$tmp"' EXIT
 
 python3 tools/demo.py "$tmp/demo.elf"
 "${CC:-cc}" -std=c11 -O2 -Wall -Wextra -Werror -Iinclude source/ppu.c source/elf64.c source/guest.c source/vfs.c tests/test_guest.c -o "$tmp/guest"
-"$tmp/guest" "$tmp/demo.elf"
+python3 tools/thread_demo.py "$tmp/THREADS.ELF"
+"$tmp/guest" "$tmp/demo.elf" "$tmp/THREADS.ELF"
 
 # The upstream-backed mode is required when WITH_RPCS3=1.
 upstream=third_party/rpcs3
@@ -41,7 +42,8 @@ if [[ -f "$upstream/rpcs3/Emu/Cell/PPUOpcodes.h" ]]; then
     done
     "${CXX:-c++}" "$tmp/ppu.o" "$tmp/elf64.o" "$tmp/guest.o" "$tmp/vfs.o" "$tmp/spu.o" "$tmp/test_guest.o" \
         "$tmp/rpcs3_ppu.o" "$tmp/rpcs3_platform.o" "$tmp/rpcs3_platform_tid.o" -o "$tmp/guest-rpcs3"
-    "$tmp/guest-rpcs3" "$tmp/demo-rpcs3.elf"
+    python3 tools/thread_demo.py "$tmp/THREADS.ELF"
+    "$tmp/guest-rpcs3" "$tmp/demo-rpcs3.elf" "$tmp/THREADS.ELF"
     python3 tools/spu_demo.py "$tmp/SPUDMA.ELF"
     python3 tools/spu_demo.py "$tmp/SPU5.ELF" --multi
     "${CC:-cc}" -std=c11 -O2 -Wall -Wextra -Werror -Iinclude -c tests/test_dma.c -o "$tmp/dma.o"
