@@ -10,6 +10,10 @@ def words(values):
 
 def build(code,data,call,mode="mesh"):
     # GCM I/O starts at 1 MiB. Keep assets above the command buffer.
+    game=mode=="pulse"
+    if game:
+        mode="quads"
+    base=0x40000 if game else 0x10000
     assets=bytearray(0x40000)
     indices=[]
     for face in range(6):
@@ -60,12 +64,20 @@ def build(code,data,call,mode="mesh"):
         vp+=[0x401f9c6c,(7<<22)|(k<<12)|13,0x81000000|(0x1b03<<6),
              (8>>k)<<13 | 0x1f80]
     vp+=[0x401f9c6c,0x0040080d,0x81000000,0x1ff9d]
+    if game:
+        # MOV R0, v8 followed by MAD TEX0, R0, c4, c4.zzzz.
+        vp[-4:]=[0x1c6c,0x0040080d,0x81000000,0x1fffc,
+                 0x401f9c6c,(4<<22)|(4<<12)|13,
+                 0x80800000|(0x1b03<<6)|(0xaa03>>11),((0xaa03&2047)<<21)|0x1ff9d]
     setup=packet(0x200,256<<16,144<<16)+packet(0x20c,1024,0,0x40000)
     setup+=packet(0x22c,1024)+packet(0x8c0,256<<16,144<<16)
     setup+=packet(0xa6c,0x201,1,1)+packet(0x1e9c,0,0)+packet(0xb80,*vp)
-    setup+=packet(0x8e4,0x30001)+packet(0x1680,0x80010000)+packet(0x16a0,0x80010010)
-    setup+=packet(0x1740,0x1842)+packet(0x1760,0x1822)+packet(0x181c,0x10400,17)
-    setup+=packet(0x1a00,0x11000,0x1a52a,0x30303,0x80000000,0xaae4,0x02020000,192<<16|128)
+    if game:
+        setup+=packet(0x1efc,4,0x3f800000,0x3f800000,0,0)
+        setup+=packet(0x1d90,0xff0a1229,0xf0)
+    setup+=packet(0x8e4,0x30001)+packet(0x1680,0x80000000+base)+packet(0x16a0,0x80000010+base)
+    setup+=packet(0x1740,0x1842)+packet(0x1760,0x1822)+packet(0x181c,base+0x400,17)
+    setup+=packet(0x1a00,base+0x1000,0x1a52a,0x30303,0x80000000,0xaae4,0x02020000,192<<16|128)
     if mode in ("strip","fan"):
         setup+=packet(0x1dac,1,65535)
     setup+=packet(0x1840,0x100300)
@@ -83,6 +95,10 @@ def build(code,data,call,mode="mesh"):
     prefix=packet(0x1d8c,0xffffff00,0xff0a1229,1)+packet(0x1d94,0xf0)+[0x1efc|17<<18,0]
     primitive={"mesh":5,"strip":6,"fan":7,"quads":8}[mode]
     suffix=packet(0x1808,primitive)+packet(0x1824,(len(indices)-1)<<24)+packet(0x1808,0)
+    if game:
+        from pulse import play
+        play(code,data,assets,call,setup,prefix,suffix)
+        return assets
     batch=prefix+[0]*16+suffix
     assert 4*(len(setup)+240*len(batch))<=65536
     data[1152:1152+4*len(batch)]=words(batch)

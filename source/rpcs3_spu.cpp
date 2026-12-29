@@ -2,6 +2,7 @@
 #include "rpcs3_ppu.h"
 #include "raw_spu.h"
 #include "Emu/Cell/SPUOpcodes.h"
+#include <bit>
 #include <cstdlib>
 #include <cstring>
 
@@ -121,10 +122,36 @@ int raw_tick(RawSpu *ptr) {
                 s.tag_ready=true; // all supported DMA commands finish synchronously
             } else if (ch>=16 && ch<=22) s.mfc[ch-16]=dst[0];
             else return SPU_UNKNOWN;
+        } else if (id==1 || id==0x201) {
+            // LNOP and NOP consume a cycle.
+        } else if ((id>>7)==8) {
+            for (unsigned k=0;k<4;k++) {
+                const u32 mask=s.r[op.rc][k];
+                s.r[op.rt4][k]=(src[k]&~mask)|(s.r[op.rb][k]&mask);
+            }
+        } else if ((id>>2)==0x81 || (id>>2)==0x82 || (id>>2)==0xc1) {
+            for (auto &v:dst) {
+                if ((id>>2)==0x81) v=static_cast<u32>(op.si16);
+                else if ((id>>2)==0x82) v=static_cast<u32>(op.i16)<<16;
+                else v|=op.i16;
+            }
         } else if ((id>>4)==0x21) {
             for(auto &v:dst) v=op.i18;
         } else if ((id>>3)==0x1c) {
             for(unsigned k=0;k<4;k++) dst[k]=src[k]+static_cast<u32>(op.si10);
+        } else if ((id>>2)==0x60 || (id>>2)==0x62 || (id>>2)==0x66 ||
+                   id==0x1a8 || id==0x1a9) {
+            const bool indirect=id==0x1a8 || id==0x1a9;
+            if (indirect && op.de) return SPU_UNKNOWN;
+            const u32 target=indirect?(src[0]&0x3fffc):
+                spu_branch_target((id>>2)==0x66?s.pc:0,op.i16);
+            if ((id>>2)==0x62 || (id>>2)==0x66 || id==0x1a9) {
+                dst[0]=spu_branch_target(s.pc,1);
+                dst[1]=dst[2]=dst[3]=0;
+            }
+            s.pc=target;
+            ++stats.steps;
+            continue;
         } else if ((id>>2)==0x64 || (id>>2)==0x40 || (id>>2)==0x42) {
             const bool take=(id>>2)==0x64 || ((id>>2)==0x42)==(dst[0]!=0);
             if (take) {
@@ -132,16 +159,38 @@ int raw_tick(RawSpu *ptr) {
                 s.pc=spu_branch_target(s.pc,static_cast<u32>(op.si16));
                 continue;
             }
-        } else if ((id>>3)==0x24 || (id>>3)==0x34) {
-            u32 addr=(src[0]+static_cast<u32>(op.si10)*16)&0x3fff0;
+        } else if ((id>>3)==0x24 || (id>>3)==0x34 || id==0x144 || id==0x1c4 ||
+                   (id>>2)==0x41 || (id>>2)==0x61 || (id>>2)==0x47 || (id>>2)==0x67) {
+            u32 addr;
+            if (id==0x144 || id==0x1c4) addr=(src[0]+s.r[op.rb][0])&0x3fff0;
+            else if ((id>>3)==0x24 || (id>>3)==0x34)
+                addr=(src[0]+static_cast<u32>(op.si10)*16)&0x3fff0;
+            else addr=spu_ls_target(((id>>2)&7)==7?s.pc:0,op.i16);
+            const bool store=(id>>3)==0x24 || id==0x144 || (id>>2)==0x41 || (id>>2)==0x47;
             for(unsigned k=0;k<4;k++) {
                 auto &word=s.words[addr/4+k];
-                if ((id>>3)==0x24) word=dst[k]; else dst[k]=word;
+                if (store) word=dst[k]; else dst[k]=word;
             }
         } else {
             for (unsigned k=0;k<4;k++) {
                 const u32 a=src[k], b=s.r[op.rb][k];
+                const u32 im=static_cast<u32>(op.si10);
+                const unsigned shift=((id&0x20)?static_cast<u32>(op.i7):b)&63;
                 switch (id) {
+                case 0x58: case 0x78: dst[k]=std::rotl(a,int(shift)); break;
+                case 0x59: case 0x79: dst[k]=u32(u64(a)>>((-shift)&63)); break;
+                case 0x5a: case 0x7a: dst[k]=u32(s64(s32(a))>>((-shift)&63)); break;
+                case 0x5b: case 0x7b: dst[k]=u32(u64(a)<<shift); break;
+                case 0x2a5: dst[k]=std::countl_zero(a); break;
+                case 0x2b4:
+                    dst[k]=0;
+                    for (unsigned j=0;j<32;j+=8)
+                        dst[k]|=u32(std::popcount((a>>j)&255u))<<j;
+                    break;
+                case 0xc9: dst[k]=~(a&b); break;
+                case 0x249: dst[k]=~(a^b); break;
+                case 0x3c4: dst[k]=u32(s32(s16(a))*s32(s16(b))); break;
+                case 0x3cc: dst[k]=(a&65535u)*(b&65535u); break;
                 case 0xc0: dst[k]=a+b; break;
                 case 0x40: dst[k]=b-a; break;
                 case 0x41: dst[k]=a|b; break;
@@ -153,7 +202,25 @@ int raw_tick(RawSpu *ptr) {
                 case 0x240: dst[k]=static_cast<s32>(a)>static_cast<s32>(b)?~0u:0; break;
                 case 0x2c0: dst[k]=a>b?~0u:0; break;
                 case 0x3c0: dst[k]=a==b?~0u:0; break;
-                default: return SPU_UNKNOWN;
+                default:
+                    switch (id>>3) {
+                    case 0x04: dst[k]=a|im; break;
+                    case 0x05: dst[k]=a|op.duplicate_si10(); break;
+                    case 0x06: dst[k]=a|op.duplicate_duplicate_si10(); break;
+                    case 0x0c: dst[k]=im-a; break;
+                    case 0x14: dst[k]=a&im; break;
+                    case 0x15: dst[k]=a&op.duplicate_si10(); break;
+                    case 0x16: dst[k]=a&op.duplicate_duplicate_si10(); break;
+                    case 0x44: dst[k]=a^im; break;
+                    case 0x45: dst[k]=a^op.duplicate_si10(); break;
+                    case 0x46: dst[k]=a^op.duplicate_duplicate_si10(); break;
+                    case 0x4c: dst[k]=s32(a)>s32(im)?~0u:0; break;
+                    case 0x5c: dst[k]=a>im?~0u:0; break;
+                    case 0x74: dst[k]=u32(s32(s16(a))*s32(im)); break;
+                    case 0x75: dst[k]=(a&65535u)*(im&65535u); break;
+                    case 0x7c: dst[k]=a==im?~0u:0; break;
+                    default: return SPU_UNKNOWN;
+                    }
                 }
             }
         }

@@ -6,7 +6,54 @@
 static void check(const uint8_t *p,unsigned a,unsigned r,unsigned g,unsigned b) {
     assert(p[0]==a && p[1]==r && p[2]==g && p[3]==b);
 }
+static void test_mapping(void) {
+    Ppu c;
+    uint8_t ram[256]={0};
+    ppu_init(&c,ram,sizeof ram,0);
+    Session s={.io_base=0x100000,.io_size=4096,.current_display=6};
+    uint32_t v;
+    c.gpr[11]=GCM_TO_OFFSET;
+    c.gpr[3]=0x100023;
+    c.gpr[4]=4;
+    assert(!display_call(&c,&s) && !c.gpr[3]);
+    assert(!ppu_read32(&c,4,&v) && v==35);
+    c.gpr[11]=GCM_TO_ADDRESS;
+    c.gpr[3]=v;
+    ram[8]=42;
+    assert(!display_call(&c,&s) && !c.gpr[3]);
+    assert(!ppu_read32(&c,4,&v) && v==0x100023 && ram[8]==42);
+    c.gpr[3]=4096;
+    assert(!display_call(&c,&s) && c.gpr[3]==0x802100ffu);
+    c.gpr[11]=GCM_TO_OFFSET;
+    c.gpr[3]=VIDEO+VRAM-1;
+    assert(!display_call(&c,&s) && !ppu_read32(&c,4,&v) && v==VRAM-1);
+    c.gpr[11]=GCM_CURRENT;
+    c.gpr[3]=255;
+    assert(!display_call(&c,&s) && ram[255]==6);
+    c.gpr[11]=PAD_INFO2;
+    c.gpr[3]=136;
+    s.pad_ready=7;
+    assert(display_call(&c,&s)==PPU_BAD_ADDRESS);
+    c.gpr[3]=132;
+    assert(!display_call(&c,&s) && ram[135]==7 && ram[139]==1 && ram[147]==1);
+}
+static void test_vertex_math(void) {
+    double a[]={-2.25,2.25,0,1},b[]={2,2,2,2},c[]={1,1,1,1};
+    assert(vector_op(14,a,b,c) && a[0]==.75 && a[1]==.25);
+    assert(vector_op(4,a,b,c) && a[0]==2.5 && a[1]==1.5);
+    assert(vector_op(11,a,b,c) && a[0]==0 && a[1]==1);
+    assert(vector_op(6,a,b,c) && a[3]==6);
+    assert(!vector_op(13,a,b,c));
+    VertexTemps temps={0};
+    Geometry g={0};
+    assert(!vector_source(&g,&temps,0x1b01,0,0,0,a));
+    temps.valid[0]=15;
+    temps.r[0][0]=-3;
+    assert(vector_source(&g,&temps,0x11b01,0,0,1,a) && a[0]==-3);
+}
 int main(void) {
+    test_mapping();
+    test_vertex_math();
     uint8_t ram[64]={0xfc,0,0x0f,0x0f,0x07,0xe0,0,0};
     Ppu cpu;
     ppu_init(&cpu,ram,sizeof ram,0);

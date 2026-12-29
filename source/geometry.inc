@@ -2,41 +2,93 @@
 #include "texture.inc"
 #include "blend.inc"
 
-// Vector input and constant sources, with RSX component order and negation.
-static int vector_source(Geometry *g,unsigned src,unsigned in,unsigned index,double out[4]) {
-    const float *reg;
-    if ((src&3)==2) reg=g->attr[in];
-    else if ((src&3)==3 && index<32) reg=g->constants[index];
-    else return 0;
+// Vertex program inputs, constants and temporary registers are scoped to one vertex.
+typedef struct { double r[32][4]; unsigned valid[32]; } VertexTemps;
+static int vector_source(Geometry *g,const VertexTemps *temps,unsigned src,unsigned in,
+                         unsigned index,unsigned absolute,double out[4]) {
+    unsigned type=src&3,reg=(src>>2)&63;
     for (unsigned j=0;j<4;j++) {
-        double x=reg[(src>>(14-2*j))&3];
+        unsigned ch=(src>>(14-2*j))&3;
+        double x;
+        if (type==2) x=g->attr[in][ch];
+        else if (type==3 && index<32) x=g->constants[index][ch];
+        else if (type==1 && reg<32 && (temps->valid[reg]&(8>>ch))) x=temps->r[reg][ch];
+        else return 0;
         if (!isfinite(x)) return 0;
+        if (absolute) x=fabs(x);
         out[j]=(src&65536)?-x:x;
+    }
+    return 1;
+}
+static int vector_op(unsigned op,double a[4],const double b[4],const double c[4]) {
+    if (op>=5 && op<=7) {
+        double dot=op==6?b[3]:0;
+        for (unsigned j=0;j<(op==7?4u:3u);j++) dot+=a[j]*b[j];
+        for (unsigned j=0;j<4;j++) a[j]=dot;
+        return 1;
+    }
+    for (unsigned j=0;j<4;j++) {
+        double x=a[j],y=b[j];
+        switch (op) {
+        case 1: break;
+        case 2: a[j]=x*y; break;
+        case 3: a[j]=x+c[j]; break;
+        case 4: a[j]=x*y+c[j]; break;
+        case 8: a[j]=j==0?1:j==1?x*y:j==2?x:y; break;
+        case 9: a[j]=x<y?x:y; break;
+        case 10: a[j]=x>y?x:y; break;
+        case 11: a[j]=x<y; break;
+        case 12: a[j]=x>=y; break;
+        case 14: case 15: {
+            double whole=x;
+            if (fabs(x)<0x1p52) {
+                whole=(double)(int64_t)x;
+                if (whole>x) whole-=1;
+            }
+            a[j]=op==14?x-whole:whole;
+            break;
+        }
+        case 16: a[j]=x==y; break;
+        case 17: a[j]=0; break;
+        case 18: a[j]=x>y; break;
+        case 19: a[j]=x<=y; break;
+        case 20: a[j]=x!=y; break;
+        case 21: a[j]=1; break;
+        case 22: a[j]=(x>0)-(x<0); break;
+        default: return 0;
+        }
     }
     return 1;
 }
 static int vertex_shader(Geometry *g,Vertex *out) {
     unsigned masks[8]={0};
+    VertexTemps temps;
+    memset(temps.valid,0,sizeof temps.valid);
     memset(out,0,sizeof *out);
     for (unsigned pc=g->start*4;pc+3<g->loaded;pc+=4) {
         const uint32_t *p=g->vp+pc;
-        unsigned in=(p[1]>>8)&15, dst=(p[3]>>2)&31,idx=(p[1]>>12)&1023;
+        unsigned in=(p[1]>>8)&15,dst=(p[3]>>2)&31,idx=(p[1]>>12)&1023;
         unsigned src=((p[1]&255)<<9)|(p[2]>>23),op=p[1]>>22,mask=(p[3]>>13)&15;
-        if ((p[0]&0x7fe06000)!=0x40000000 || (dst!=0 && dst!=1 && dst!=7)) return 0;
-        double a[4],b[4],*d=dst==0?out->pos:dst==1?out->color:out->uv;
-        if (!vector_source(g,src,in,idx,a)) return 0;
-        if (op!=1) {
-            if (!vector_source(g,(p[2]>>6)&0x1ffff,in,idx,b)) return 0;
-            if (op==2) {
-                for (unsigned j=0;j<4;j++) a[j]*=b[j];
-            } else if (op==5 || op==7) {
-                double dot=0;
-                for (unsigned j=0;j<(op==5?3u:4u);j++) dot+=a[j]*b[j];
-                for (unsigned j=0;j<4;j++) a[j]=dot;
-            } else return 0;
+        unsigned tmp=(p[0]>>15)&63,result=p[0]&(1u<<30);
+        if ((p[0]&0x3b006000) || (result && dst!=0 && dst!=1 && dst!=7) ||
+            (tmp>=32 && tmp!=63) || (!result && tmp==63)) return 0;
+        double a[4]={0},b[4]={0},c[4]={0};
+        if (op!=17 && op!=21 && !vector_source(g,&temps,src,in,idx,p[0]&(1<<21),a)) return 0;
+        if ((op==2 || (op>=4 && op<=12) || op==16 || (op>=18 && op<=20)) &&
+            !vector_source(g,&temps,(p[2]>>6)&0x1ffff,in,idx,p[0]&(1<<22),b)) return 0;
+        if ((op==3 || op==4) &&
+            !vector_source(g,&temps,((p[2]&63)<<11)|(p[3]>>21),in,idx,p[0]&(1<<23),c)) return 0;
+        if (!vector_op(op,a,b,c)) return 0;
+        double *d=dst==0?out->pos:dst==1?out->color:out->uv;
+        for (unsigned j=0;j<4;j++) if (mask&(8>>j)) {
+            double v=a[j];
+            if (!isfinite(v)) return 0;
+            if (p[0]&(1<<26)) v=v<0?0:v>1?1:v;
+            if (result) d[j]=v;
+            if (tmp<32) temps.r[tmp][j]=v;
         }
-        for (unsigned j=0;j<4;j++) if (mask&(8>>j)) d[j]=a[j];
-        masks[dst]|=mask;
+        if (tmp<32) temps.valid[tmp]|=mask;
+        if (result) masks[dst]|=mask;
         if (p[3]&1) {
             g->has_uv=(masks[7]&12)==12;
             g->has_color=masks[1]==15;

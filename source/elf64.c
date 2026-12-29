@@ -131,6 +131,9 @@ int elf64_selftest(void) {
 static unsigned import_call(const char *module,uint32_t id) {
     if (!strcmp(module,"cellGcmSys")) {
         switch(id) {
+        case 0x21ac3697: return GCM_TO_OFFSET;
+        case 0x2a6fba9c: return GCM_TO_ADDRESS;
+        case 0x93806525: return GCM_CURRENT;
         case 0x15bae46b: return GCM_INIT;
         case 0xe315a0b2: return GCM_CONFIG;
         case 0xa53d12ae: return GCM_BUFFER;
@@ -158,6 +161,7 @@ static unsigned import_call(const char *module,uint32_t id) {
     }
     if (!strcmp(module,"sys_io")) {
         switch(id) {
+        case 0xa703a51d: return PAD_INFO2;
         case 0x1cf98800: return PAD_INIT;
         case 0x8b72cda1: return PAD_READ;
         case 0x4d9b75d5: return PAD_END;

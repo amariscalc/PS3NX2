@@ -22,7 +22,7 @@ int main(int argc,char **argv) {
     reject_dma(0,0);
     reject_dma(0,16384+16);
     GuestReport r;
-    assert(argc==4 && !guest_run_file(argv[1],&r));
+    assert(argc==5 && !guest_run_file(argv[1],&r));
     assert(r.exited && r.exit_code==42 && r.spu.steps==34);
     assert(!guest_run_file(argv[3],&r));
     assert(r.exited && r.exit_code==42 && r.spu.steps==58);
@@ -31,6 +31,10 @@ int main(int argc,char **argv) {
             ppu_status(r.status),r.exit_code,r.pc,s.pc,s.opcode,s.steps,s.get_bytes,s.put_bytes,s.received,s.sent);
     assert(r.exited && r.exit_code==42 && s.get_bytes==16 && s.put_bytes==16);
     assert(s.received==1 && s.sent==1 && s.opcode==2);
+    assert(!guest_run_file(argv[4],&r));
+    assert(r.exited && r.exit_code==42 && r.spu.steps==230);
+    assert(r.spu.get_bytes==80 && r.spu.put_bytes==80 && r.spu.sent==5);
+    puts("PASS: five SPUs, vector kernel, linked branches and indirect returns");
     assert(!guest_run_file(argv[2],&r));
     assert(r.exited && r.exit_code==42 && r.spu.steps==170);
     assert(r.spu.get_bytes==80 && r.spu.put_bytes==80);

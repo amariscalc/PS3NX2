@@ -24,9 +24,12 @@ docker run --rm -v "$PWD:/src" -w /src ps3nx2-guest:040 bash -ec '
     python3 tools/audio_demo.py "$out/AUDIO.ELF"
     python3 tools/audio_demo.py "$out/AUDIO8.ELF" eight
     python3 tools/thread_demo.py "$out/SYNC.ELF" --sync
+    python3 tools/thread_demo.py "$out/QUEUE.ELF" --queue
+    python3 -B tools/display_demo.py "$out/PULSE.ELF" --pulse
     python3 tools/spu_demo.py "$out/SPUDMA.ELF"
     python3 tools/spu_demo.py "$out/SPU5.ELF" --multi
     python3 tools/spu_demo.py "$out/SPUVEC.ELF" --vector
+    python3 tools/spu_demo.py "$out/SPUKERN.ELF" --multi --kernel
     gcc -std=c11 -O2 -Iinclude tests/test_core40.c source/{guest,ppu,elf64,vfs}.c -o /tmp/verify
     /tmp/verify
     /tmp/verify "$out/CDEMO.ELF"

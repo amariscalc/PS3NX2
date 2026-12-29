@@ -88,28 +88,7 @@ static void scan_files(void) {
     ui.selected=0;
 }
 
-static int audio_started;
-static _Alignas(4096) int16_t samples[2048];
-static AudioOutBuffer output;
-static int play_guest(void *unused,const int16_t *pcm) {
-    (void)unused;
-    if (!audio_started) {
-        if (R_FAILED(audoutInitialize())) return 0;
-        if (R_FAILED(audoutStartAudioOut())) { audoutExit(); return 0; }
-        audio_started=1;
-    }
-    memcpy(samples,pcm,1024);
-    output=(AudioOutBuffer){.buffer=samples,.buffer_size=sizeof samples,.data_size=1024};
-    AudioOutBuffer *released=NULL;
-    u32 count=0;
-    if (R_SUCCEEDED(audoutAppendAudioOutBuffer(&output)) &&
-        R_SUCCEEDED(audoutWaitPlayFinish(&released,&count,250000000)) &&
-        count && released==&output) return 1;
-    audoutStopAudioOut();
-    audoutExit();
-    audio_started=0;
-    return 0;
-}
+#include "audio_out.inc"
 static PadState pad;
 static int application_ended;
 static int present_guest(void *,const uint8_t *,unsigned,unsigned,unsigned);
@@ -124,6 +103,18 @@ static uint16_t guest_buttons(void *unused) {
            ((k&HidNpadButton_X)?16:0) | ((k&HidNpadButton_A)?32:0) |
            ((k&HidNpadButton_B)?64:0) | ((k&HidNpadButton_Y)?128:0);
 }
+static uint32_t guest_sticks(void *unused) {
+    (void)unused;
+    uint32_t value=0;
+    for (int i=1;i>=0;i--) {
+        HidAnalogStickState stick=padGetStickPos(&pad,(unsigned)i);
+        int x=stick.x,y=stick.y;
+        if (x>-4096 && x<4096) x=0;
+        if (y>-4096 && y<4096) y=0;
+        value=(value<<16)|(((unsigned)(x+32768)>>8)<<8)|((unsigned)(32767-y+(y==0))>>8);
+    }
+    return value;
+}
 static void boot_elf(void) {
     static GuestReport r;
     const Title *title=ui.titles+ui.selected;
@@ -134,13 +125,9 @@ static void boot_elf(void) {
         snprintf(ui.result[2],192,"%s   %s   %s",title->id,title->version,title->category);
         return;
     }
-    const GuestIO io={NULL,present_guest,guest_buttons,play_guest};
+    const GuestIO io={NULL,present_guest,guest_buttons,play_guest,guest_sticks};
     const char *err=guest_run_io(title->path,title->disc,&r,&io);
-    if (audio_started) {
-        audoutStopAudioOut();
-        audoutExit();
-        audio_started=0;
-    }
+    finish_audio(!err && r.exited);
     FILE *log=fopen(ROOT "last-run.txt","w");
     if (log) {
         fprintf(log,"PS3NX2 %s %s\n%s\nentry=%08X toc=%08X pc=%08X opcode=%08X steps=%llu last_sc=%llu exited=%d exit=%u\n%s\n",
@@ -169,7 +156,10 @@ static void boot_elf(void) {
     snprintf(ui.result[1],192,"%s   /   %llu pasos   /   PC %08X   /   Op %08X",
         ppu_status(r.status),(unsigned long long)r.steps,(unsigned)r.pc,(unsigned)r.opcode);
     r.tty[strcspn(r.tty,"\r\n")]=0;
-    if (r.texels && r.exited)
+    if (r.texels && r.exited && r.tty[0])
+        snprintf(ui.result[2],192,"%.100s   /   LV2 exit %u   /   %u fotogramas",
+            r.tty,(unsigned)r.exit_code,r.frames);
+    else if (r.texels && r.exited)
         snprintf(ui.result[2],192,"LV2 exit %u   /   %u fotogramas   /   %u índices   /   %u triángulos",
             (unsigned)r.exit_code,r.frames,r.indices,r.triangles);
     else if (r.triangles && r.exited)

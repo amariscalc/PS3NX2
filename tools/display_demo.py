@@ -25,11 +25,12 @@ def call(slot):
 def repeat(start):
     code.append(0x42000000 | ((start-len(code))*4 & 0xfffc))
 
-code.extend([0x38620008, 0x3c800001, 0x3ca00010, 0x3cc00010])
+pulse="--pulse" in sys.argv
+code.extend([0x38620008, 0x3c800004 if pulse else 0x3c800001, 0x3ca00010, 0x3cc00010])
 call(0)
 code.append(0x38620010)
 call(1)
-mesh="--mesh" in sys.argv
+mesh=pulse or "--mesh" in sys.argv
 code.extend([0x38600000,0x38800000,0x38a00400,0x38c00100,0x38e00090] if mesh else
             [0x38600000,0x38800000,0x38a00280,0x38c000a0,0x38e0005a])
 call(2)
@@ -38,7 +39,7 @@ call(4)
 if mesh:
     from mesh_demo import build
     mode=next((k for k in ("strip","fan","quads") if "--"+k in sys.argv),"mesh")
-    assets=build(code,data,call,mode)
+    assets=build(code,data,call,"pulse" if pulse else mode)
 else:
     # Paint a blue-to-violet field. Each row advances one red and one green level.
     code.extend([0x81c20010, 0x3de00010, 0x61ef2090, 0x3e000001, 0x62100100, 0x3a20005a])
@@ -120,7 +121,7 @@ for flags,off,va,blob in [(5,4096,0x10000,text),(6,8192,0x20000,data)]:
     elf += struct.pack(">IIQQQQQQ",1,flags,off,va,va,len(blob),len(blob),4096)
 elf += struct.pack(">IIQQQQQQ",0x60000002,4,8320,0x20080,0x20080,32,32,4)
 if mesh:
-    elf+=struct.pack(">IIQQQQQQ",1,6,12288,0x110000,0x110000,len(assets),len(assets),4096)
+    elf+=struct.pack(">IIQQQQQQ",1,6,12288,0x140000 if pulse else 0x110000,0x140000 if pulse else 0x110000,len(assets),len(assets),4096)
 assert len(text)<=4096 and len(data)<=4096
 image=elf.ljust(4096,b"\0")+text.ljust(4096,b"\0")+data
 Path(sys.argv[1]).write_bytes(image.ljust(12288,b"\0")+assets if mesh else image)

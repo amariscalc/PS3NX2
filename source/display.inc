@@ -7,11 +7,20 @@ static PpuStatus display_call(Ppu *c,Session *s) {
     switch (g[11]) {
     case PAD_INIT:
         if (!a || a>7 || s->pad_ready) return PPU_UNSUPPORTED;
-        s->pad_ready=1;
+        s->pad_ready=(unsigned)a;
         return reply(c,0);
     case PAD_END:
         if (!s->pad_ready) return PPU_UNSUPPORTED;
         s->pad_ready=0;
+        return reply(c,0);
+    case PAD_INFO2:
+        if (!s->pad_ready) return reply(c,0x80121104u);
+        if (!pointer(c,a,124,4)) return PPU_BAD_ADDRESS;
+        memset(c->memory+a,0,124);
+        ppu_write32(c,a,s->pad_ready);
+        ppu_write32(c,a+4,1);
+        ppu_write32(c,a+12,1);
+        ppu_write32(c,a+68,1);
         return reply(c,0);
     case PAD_READ: {
         if (!s->pad_ready || a) return PPU_UNSUPPORTED;
@@ -21,8 +30,9 @@ static PpuStatus display_call(Ppu *c,Session *s) {
         ppu_write32(c,b,8);
         ppu_write32(c,b+4,0x0074);
         ppu_write32(c,b+8,((uint32_t)(keys>>8)<<16)|(keys&255));
-        ppu_write32(c,b+12,0x00800080);
-        ppu_write32(c,b+16,0x00800080);
+        uint32_t axes=s->io && s->io->sticks?s->io->sticks(s->io->user):0x80808080u;
+        ppu_write32(c,b+12,(axes>>8&0xff0000)|(axes>>16&255));
+        ppu_write32(c,b+16,(axes<<8&0xff0000)|(axes&255));
         ++r->polls;
         return reply(c,0);
     }
@@ -43,6 +53,21 @@ static PpuStatus display_call(Ppu *c,Session *s) {
     }
     if (!s->io_size) return PPU_UNSUPPORTED;
     switch (g[11]) {
+    case GCM_TO_OFFSET:
+        if (!pointer(c,b,4,4)) return PPU_BAD_ADDRESS;
+        if (a>=VIDEO && a<VIDEO+VRAM) ppu_write32(c,b,a-VIDEO);
+        else if (a>=s->io_base && a<s->io_base+s->io_size) ppu_write32(c,b,a-s->io_base);
+        else return reply(c,0x802100ffu);
+        return reply(c,0);
+    case GCM_TO_ADDRESS:
+        if (!pointer(c,b,4,4)) return PPU_BAD_ADDRESS;
+        if (a>=s->io_size) return reply(c,0x802100ffu);
+        ppu_write32(c,b,s->io_base+a);
+        return reply(c,0);
+    case GCM_CURRENT:
+        if (!pointer(c,a,1,1)) return PPU_BAD_ADDRESS;
+        c->memory[a]=(uint8_t)s->current_display;
+        return reply(c,0);
     case GCM_CONFIG: {
         if (!pointer(c,a,24,4)) return PPU_BAD_ADDRESS;
         const uint32_t words[]={VIDEO,s->io_base,VRAM,s->io_size,650000000,500000000};
@@ -75,6 +100,7 @@ static PpuStatus display_call(Ppu *c,Session *s) {
         if (s->io && s->io->present &&
             !s->io->present(s->io->user,c->memory+VIDEO+s->buffers[b].offset,
                             r->width,r->height,s->buffers[b].pitch)) return PPU_STOP;
+        s->current_display=(unsigned)b;
         ++r->frames;
         s->flip_status=0;
         return reply(c,0);

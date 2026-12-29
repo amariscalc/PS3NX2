@@ -30,6 +30,21 @@ if "--vector" in sys.argv:
         (0x42<<23)|(0xfffe<<7)|8,
         (0x3c0<<21)|(4<<14)|(8<<7)|12,
         (0xc1<<21)|(12<<14)|(6<<7)|6]
+kernel="--kernel" in sys.argv
+if kernel:
+    # Call a local vector routine, return via r12 and verify all four lanes on PPU.
+    def imm(op,d,a,value):
+        return op<<24 | (value&1023)<<14 | a<<7 | d
+    def reg(op,d,a,b):
+        return op<<21 | b<<14 | a<<7 | d
+    at=spu.index(0x1c01c306)
+    routine=[0x201<<21,(0x82<<23)|(0x1234<<7)|10,(0xc1<<23)|(0xabcd<<7)|10,
+             imm(0x74,6,6,3),reg(0x78,6,6,7),reg(0x78,6,6,25),
+             imm(0x1c,6,6,7),imm(0x4c,11,6,0),
+             (8<<28)|(6<<21)|(6<<14)|(10<<7)|11,
+             reg(0x144,6,2,4),reg(0x1c4,6,2,4),reg(0x1a8,0,12,0)]
+    spu[at]=(0x66<<23)|((len(spu)-at)<<7)|12
+    spu.extend(routine)
 ppu=[]
 checks=[]
 def expect(reg,value):
@@ -65,8 +80,9 @@ for slot in range(count):
     ppu.extend([0x3d00e004+16*slot,0x39220100+slot*stride,0x9128400c])
 for slot in reversed(range(count)):
     ppu.extend([0x3d00e004+16*slot,0x81284014,0x71290001,0x4182fff8,0x81284004])
-    expect(9,42+slot)
-    for i,value in enumerate([42+slot,17,27,37]):
+    expected=[x*(3 if kernel else 1)+7 for x in (35+slot,10,20,30)]
+    expect(9,expected[0])
+    for i,value in enumerate(expected):
         ppu.append(0x81220110+slot*stride+i*4)
         expect(9,value)
     ppu.append(0x80620008+slot*4)

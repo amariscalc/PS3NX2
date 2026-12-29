@@ -8,6 +8,9 @@
 #include <stdlib.h>
 #include <string.h>
 
+typedef struct { uint64_t word[4]; } QueueEvent;
+typedef struct { unsigned id,head,count,capacity; QueueEvent *items; } EventQueue;
+typedef struct { unsigned id,queue; uint64_t name; } EventPort;
 typedef struct { unsigned id,single; uint64_t pattern; } EventFlag;
 typedef struct { unsigned id,mutex,recursive,owner,count,max; } SyncObject;
 typedef struct { double pos[4],color[4],uv[4]; } Vertex;
@@ -39,6 +42,8 @@ typedef struct {
     unsigned blocked,ticket;
 } GuestThread;
 typedef struct {
+    EventQueue queues[8];
+    EventPort ports[16];
     EventFlag flags[16];
     SyncObject objects[32];
     unsigned serial, tickets;
@@ -48,7 +53,7 @@ typedef struct {
     NativeCache cache;
     const GuestIO *io;
     struct { uint32_t offset,pitch,width,height; } buffers[8];
-    uint32_t io_base,io_size,pad_ready,flip_status;
+    uint32_t current_display,io_base,io_size,pad_ready,flip_status;
     uint32_t cursor,cmd_size,clip[2],scissor[2],pitch,offset,color,words,pixels;
     GuestThread *threads;
     unsigned current,yielded;
@@ -129,6 +134,7 @@ static PpuStatus tick(Ppu *cpu) {
 #endif
 
 #include "threads.inc"
+#include "queue.inc"
 #include "events.inc"
 #include "geometry.inc"
 #include "rsx.inc"
@@ -141,9 +147,10 @@ static PpuStatus lv2(Ppu *cpu) {
     uint64_t *g = cpu->gpr;
     r->syscall_id = g[11];
     if (g[11]>=AUDIO_INIT && g[11]<=AUDIO_ADD6) return audio_call(cpu,session);
-    if (g[11]>=GCM_INIT && g[11]<=PAD_END) return display_call(cpu,session);
+    if ((g[11]>=GCM_INIT && g[11]<=PAD_END) || (g[11]>=PAD_INFO2 && g[11]<=GCM_CURRENT)) return display_call(cpu,session);
     if (g[11]==82 || g[11]==83 || (g[11]>=85 && g[11]<=87) ||
         g[11]==118 || g[11]==132 || g[11]==139) return event_call(cpu,session);
+    if (g[11]>=128 && g[11]<=138) return queue_call(cpu,session);
     if ((g[11]>=90 && g[11]<=94) || (g[11]>=100 && g[11]<=104) ||
         g[11]==114 || g[11]==141 || g[11]==142 || g[11]==147) return sync_call(cpu,session);
     switch (g[11]) {
@@ -260,6 +267,7 @@ const char *guest_run_io(const char *path,const char *disc,GuestReport *r,const 
 #ifdef PS3NX2_RPCS3
     for (unsigned i=0;i<session.limit;i++) raw_destroy(session.raw[i]);
 #endif
+    for (unsigned i=0;i<8;i++) free(session.queues[i].items);
     vfs_close(&session.fs);
     r->opens=session.fs.opens; r->bytes=session.fs.bytes;
     cpu=&threads[session.current].cpu;

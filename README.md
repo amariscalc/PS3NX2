@@ -1,16 +1,24 @@
 <p align="center"><img src="assets/banner.svg" alt="PS3NX2 Aurora" width="100%"></p>
 
 <p align="center">
-<img src="https://img.shields.io/badge/version-0.5.0--alpha.9-7667db?style=flat-square" alt="Version">
+<img src="https://img.shields.io/badge/version-0.5.0--alpha.10-7667db?style=flat-square" alt="Version">
 <img src="https://img.shields.io/badge/platform-Nintendo%20Switch%202-139cb4?style=flat-square" alt="Platform">
 <img src="https://img.shields.io/badge/language-C%20%2F%20C%2B%2B-345b9e?style=flat-square" alt="Language">
 <img src="https://img.shields.io/badge/status-experimental-d49b43?style=flat-square" alt="Experimental">
 </p>
 
-<p align="center"><strong>Nintendo Switch 2 homebrew</strong> · 0.5.0-alpha.9 · <a href="https://github.com/amariscalc">@amariscalc</a></p>
+<p align="center"><strong>Nintendo Switch 2 homebrew</strong> · 0.5.0-alpha.10 · <a href="https://github.com/amariscalc">@amariscalc</a></p>
 <p align="center"><a href="#aurora-interface">Gallery</a> · <a href="#current-capabilities">Capabilities</a> · <a href="#quick-start">Quick start</a> · <a href="#controls">Controls</a> · <a href="#validation">Validation</a> · <a href="#build">Build</a> · <a href="#architecture">Architecture</a></p>
 
 **PS3NX2 Aurora** is an experimental native PlayStation 3 emulation research project for Nintendo Switch 2. It combines a graphical ELF library with a bounded PowerPC interpreter, selected RPCS3 opcode definitions, experimental RawSPU execution, software RSX triangles, stereo audio, guest display output and native GPU diagnostics. It is not a complete RPCS3 port and cannot currently run commercial PS3 games.
+
+## Pulse Drop
+
+<p align="center"><img src="assets/screenshots/pulse.gif" width="512" alt="Pulse Drop running in PS3NX2. A cyan paddle catches falling textured cubes in three lanes."></p>
+
+Open **PULSE.ELF** in Aurora. Hold left or right on the D-pad or left stick to move the paddle. Release to return to the center. Catch ten falling cubes. Each catch extends the gold score bar and plays a short impact sound. After 600 frames Aurora shows the score. Press **+** during play to leave early.
+
+The bundled game runs as a standalone big-endian PPC64 ELF. Guest instructions handle input, collisions, score, graphics commands, audio submission and the final TTY message. The host supplies the same emulated services used by other programs. The animation shows every fourth guest frame from a [scripted host run](tests/capture_pulse.c) of the first three rounds. Playback speed is illustrative.
 
 ## Guest rendering
 
@@ -41,17 +49,18 @@ These are unscaled 256 × 144 framebuffer captures from the host runner. The gue
 | Recompiler | Experimental ARM64 cache for up to 32 blocks of 4–16 instructions. Handles ADDI, ADDIS, ORI, ORIS, XORI, XORIS, MULLI, ADD, SUBF, MULLD, AND, OR and XOR. Falls back to the interpreter when no executable buffer is available |
 | PPU threads | One main context and up to seven workers with separate registers, stacks and TLS pointers. LV2 create, start, exit, yield, join, detach, join state and stack queries |
 | Synchronization | 32/64-bit load-reserve and store-conditional, CR0 status, serialized sync, isync and eieio |
-| SPU | Up to five cooperative RawSPU contexts with independent local stores, mailboxes and synchronous aligned MFC GET/PUT. Word operations include addition, subtraction, bitwise logic and signed/unsigned comparisons. BR, BRZ and BRNZ support relative loops |
+| SPU | Up to five cooperative RawSPU contexts with independent local stores, mailboxes and synchronous aligned MFC GET/PUT. Word operations include addition, subtraction, bitwise logic and signed/unsigned comparisons. Immediate and indexed loads and stores, multiply, rotate, shifts, SELB, bit counts, linked branches and indirect returns |
 | LV2 | Selected process, memory, TTY, RawSPU and read-only filesystem calls |
 | ELF | Big-endian ELF64, direct or descriptor entry, PRX import inspection and selected sys_fs, cellGcmSys, cellAudio and sys_io bindings |
 | Storage | Scoped read-only VFS, file open/read/seek/close |
-| Guest display | Synchronous cellGcmSys flips, eight buffer slots and 8 MiB of local video memory. Linear big-endian XRGB pixels scaled to the Switch framebuffer |
+| Guest display | GCM address and offset translation within the initial mapping, current display ID, synchronous flips, eight buffer slots and 8 MiB of local video memory. Linear big-endian XRGB pixels scaled to the Switch framebuffer |
 | RSX | NV4097 surface A, scissor, color and depth clears, triangle lists, strips, fans and quads from immediate or array data, indexed draws with primitive restart, six-plane clipping, perspective-correct interpolation, color masks, additive blending with separate factors and Z24 depth comparison |
-| Shaders | Vertex MOV, MUL, DP3 and DP4 on inputs and constants. Fragment MOV from diffuse color or TEX from unit 0 |
+| Shaders | Vertex inputs, constants and 32 temporary registers. MOV, MUL, ADD, MAD, DP3, DPH, DP4, DST, MIN, MAX, comparisons, sign, fraction, floor and saturation. Fragment MOV from diffuse color or TEX from unit 0 |
 | Textures | Linear and power-of-two swizzled A1R5G5B5, A4R4G4B4, R5G6B5, A8R8G8B8 and D8R8G8B8. Nearest and bilinear sampling with wrap or edge clamping |
-| Audio | One synchronous stereo or eight-channel cellAudio port. AddData uses the port layout. Add2chData and Add6chData use fixed input widths. The mixer outputs 256-frame stereo PCM blocks to libounce audout |
+| Audio | One stereo or eight-channel cellAudio port. AddData uses the port layout. Add2chData and Add6chData use fixed input widths. The mixer outputs 256-frame stereo PCM blocks to an eight-page libounce audout queue |
 | LV2 synchronization | Mutexes, semaphores, event flags, finite waits, sleep and timebase frequency. Virtual time advances one microsecond per instruction with idle jumps |
-| Controller | One digital pad through sys_io init, read and end. Analog axes remain centered |
+| Event queues | Eight process-local FIFO queues with up to 127 events each and 16 local ports. Blocking receive, timed waits, batch reads, drain, disconnect and forced destruction |
+| Controller | One pad with digital buttons, both analog sticks and cellPadGetInfo2. Missing analog callbacks return centered axes |
 | Graphics diagnostics | Independent Drako3D transfer and presentation tests; optional UAM2 shader compilation |
 
 <p align="center"><img src="assets/icon.jpg" width="180" alt="Current PS3NX2 homebrew icon"></p>
@@ -87,6 +96,9 @@ These are expected results for bundled deterministic programs, not a claim that 
 
 | Program | Expected exit | Coverage |
 | --- | ---: | --- |
+| PULSE.ELF | 42 | Ten rounds, 15 imports, 600 pad reads and flips, 7,200 triangles, eight audio blocks per catch |
+| QUEUE.ELF | 42 | Seven PPU workers, queue capacity, batch receive, drain, timeout, wakeups and joins |
+| SPUKERN.ELF | 42 | Five RawSPUs executing a vector subroutine, 230 SPU steps and 80 bytes of DMA in each direction |
 | BOOT.ELF | 42 | PPU, TOC, stack, loop and TTY (33 instructions) |
 | CDEMO.ELF | 73 | Clang-generated PPC64 function |
 | MEMORY.ELF | 73 | Guest allocation, access and release |
@@ -124,7 +136,7 @@ docker build -t ounce-devkit-ps3nx2:uam2 docker
 bash package-050.sh
 ```
 
-The GPU build requires the trace patch applied once to a fresh Drako3D checkout:
+The packaging script applies the trace patch automatically. For a standalone GPU build on a fresh Drako3D checkout, run the following commands.
 
 ```bash
 git -C third_party/drako3d apply ../../docs/ampere-trace.patch
@@ -149,7 +161,9 @@ Host tests do not establish native GPU or NRO compatibility. The repository incl
 | source/geometry.inc, source/mesh.inc | Rasterizer, shader decoders, array fetch and homogeneous clipping |
 | source/texture.inc, source/blend.inc | Texture layouts, filtering, blend factors and write masks |
 | source/ppu_jit.inc | ARM64 block emitter and Linux x86-64 parity backend |
-| source/audio.inc | Port state, channel downmix and sample conversion |
+| source/audio.inc, source/audio_out.inc | Port state, channel downmix, sample conversion and native buffer ownership |
+| source/queue.inc | PPU event queues and local ports |
+| tools/pulse.py | Guest game logic and frame data |
 | source/sync.inc, source/events.inc | Guest waits, wakeups and synchronization objects |
 | source/threads.inc | Deterministic PPU scheduler and thread lifecycle |
 | source/rpcs3_spu.cpp | Experimental RawSPU interpreter |
@@ -164,9 +178,9 @@ Scalar floating point uses host rounding without FPSCR emulation. RawSPUs share 
 
 The guest graphics path runs on the CPU and consumes a forward-only command stream at flip time. It accepts incrementing and non-incrementing packets on subchannel zero, with a matching linear display surface and full color mask. Limits per run are 600 flips, 262,144 command words and 64 million pixels of clear and raster work. Unsupported methods stop execution. The standalone Drako3D tests do not accelerate this path.
 
-The renderer supports triangle lists with float or normalized unsigned byte attributes, 16/32-bit indices and a linear Z24 surface. It only handles a limited vertex program and a single fragment instruction. There is one normalized 2D sampler, one mip level and no anisotropic filtering. The renderer is limited to 262,144 submitted vertices per guest run. Audio is synchronous with a 1,875-block cap. Waiters use FIFO order, including for priority attributes. There is no full LV2 implementation.
+The renderer supports triangle lists with float or normalized unsigned byte attributes, 16/32-bit indices and a linear Z24 surface. It only handles a limited vertex program and a single fragment instruction. There is one normalized 2D sampler, one mip level and no anisotropic filtering. The renderer is limited to 262,144 submitted vertices per guest run. Audio submission is capped at 1,875 blocks. A full native queue waits for a released buffer. Waiters use FIFO order, including for priority attributes. There is no full LV2 implementation.
 
-The mesh test compares every pixel across all 240 frames for array draws, both index widths, strips, fans and quads. It also checks camera changes, filtering and invalid guest buffers. The Linux x86-64 parity test compares 4,096 generated instructions with the interpreter. It does not validate ARM64 execution. A zero `jit_steps` count means the guest ran entirely under interpretation. The Switch 2 audio and ARM64 paths require on-device validation.
+Pulse Drop runs with scripted digital, analog and missed catches in both interpreter modes and on the Linux x86-64 JIT. The audout ownership test uses a mock service. The mesh test compares every pixel across all 240 frames for array draws, both index widths, strips, fans and quads. It also checks camera changes, filtering and invalid guest buffers. The Linux x86-64 parity test compares 4,096 generated instructions with the interpreter. It does not validate ARM64 execution. A zero `jit_steps` count means the guest ran entirely under interpretation. The Switch 2 audio and ARM64 paths require on-device validation.
 
 ## Credits and licensing
 

@@ -47,10 +47,11 @@ if [[ -f "$upstream/rpcs3/Emu/Cell/PPUOpcodes.h" ]]; then
     python3 tools/spu_demo.py "$tmp/SPUDMA.ELF"
     python3 tools/spu_demo.py "$tmp/SPU5.ELF" --multi
     python3 tools/spu_demo.py "$tmp/SPUVEC.ELF" --vector
+    python3 tools/spu_demo.py "$tmp/SPUKERN.ELF" --multi --kernel
     "${CC:-cc}" -std=c11 -O2 -Wall -Wextra -Werror -Iinclude -c tests/test_dma.c -o "$tmp/dma.o"
     "${CXX:-c++}" "$tmp/ppu.o" "$tmp/elf64.o" "$tmp/guest.o" "$tmp/vfs.o" "$tmp/spu.o" "$tmp/dma.o" \
         "$tmp/rpcs3_ppu.o" "$tmp/rpcs3_platform.o" "$tmp/rpcs3_platform_tid.o" -o "$tmp/dma"
-    "$tmp/dma" "$tmp/SPUDMA.ELF" "$tmp/SPU5.ELF" "$tmp/SPUVEC.ELF"
+    "$tmp/dma" "$tmp/SPUDMA.ELF" "$tmp/SPU5.ELF" "$tmp/SPUVEC.ELF" "$tmp/SPUKERN.ELF"
     echo "PASS: PPU and ELF regression suite with RPCS3 bitfields and dispatch"
 elif [[ "${WITH_RPCS3:-0}" == 1 ]]; then
     echo "Missing RPCS3 submodule; run git submodule update --init third_party/rpcs3" >&2
@@ -137,12 +138,15 @@ for mode in portable rpc; do
     if [[ $mode == rpc && ! -x "$tmp/guest-rpcs3" ]]; then continue; fi
     python3 tools/display_demo.py "$tmp/triangle.elf" --triangle
     python3 tools/thread_demo.py "$tmp/sync.elf" --sync
+    python3 tools/thread_demo.py "$tmp/QUEUE.ELF" --queue
+    python3 -B tools/display_demo.py "$tmp/PULSE.ELF" --pulse
     python3 -B tools/display_demo.py "$tmp/mesh.elf" --mesh
-    for mode in strip fan quads; do
-        python3 -B tools/display_demo.py "$tmp/${mode^^}.ELF" --mesh "--$mode"
+    for primitive in strip fan quads; do
+        python3 -B tools/display_demo.py "$tmp/${primitive^^}.ELF" --mesh "--$primitive"
     done
     python3 -B tests/mesh_variants.py "$tmp"
-    for name in triangle audio sync mesh; do
+    echo "Guest decoder: $mode"
+    for name in triangle audio sync pulse mesh; do
         "${CC:-cc}" -std=c11 -O2 -Wall -Wextra -Werror -Iinclude -c "tests/test_$name.c" -o "$tmp/probe.o"
         if [[ $mode == rpc ]]; then
             "${CXX:-c++}" "$tmp"/{ppu,elf64,guest,vfs,spu,probe,rpcs3_ppu,rpcs3_platform,rpcs3_platform_tid}.o -o "$tmp/probe"
@@ -151,6 +155,11 @@ for mode in portable rpc; do
         fi
         if [[ $name == mesh ]]; then
             "$tmp/probe" "$tmp"/{mesh,wide,array,point,badtex,badindex}.elf "$tmp"/{STRIP,FAN,QUADS}.ELF
+        elif [[ $name == pulse ]]; then
+            "$tmp/probe" "$tmp/PULSE.ELF"
+        elif [[ $name == sync ]]; then
+            "$tmp/probe" "$tmp/sync.elf"
+            "$tmp/probe" "$tmp/QUEUE.ELF"
         elif [[ $name == audio ]]; then
             for layout in stereo pair six eight; do
                 python3 tools/audio_demo.py "$tmp/audio.elf" "$layout"
@@ -166,9 +175,14 @@ if [[ $(uname -sm) == 'Linux x86_64' ]]; then
     "${CC:-cc}" -std=c11 -O2 -Wall -Wextra -Werror -D_GNU_SOURCE -DPS3NX2_TEST_JIT -Iinclude \
         source/{ppu,guest,vfs,elf64}.c tests/test_triangle.c -o "$tmp/jit"
     "$tmp/jit" "$tmp/triangle.elf"
+    "${CC:-cc}" -std=c11 -O2 -Wall -Wextra -Werror -D_GNU_SOURCE -DPS3NX2_TEST_JIT -Iinclude \
+        source/{ppu,guest,vfs,elf64}.c tests/test_pulse.c -o "$tmp/jit-pulse"
+    "$tmp/jit-pulse" "$tmp/PULSE.ELF"
     "${CC:-cc}" -std=c11 -O2 -Wall -Wextra -Werror -D_GNU_SOURCE -DPS3NX2_TEST_JIT -Iinclude source/ppu.c tests/test_jit.c -o "$tmp/parity"
     "$tmp/parity"
     echo "PASS: native x86-64 PPU block executed in triangle guest"
 fi
 "${CC:-cc}" -std=c11 -O2 -Wall -Wextra -Werror -Iinclude tests/test_texture.c source/{ppu,vfs,elf64}.c -o "$tmp/texture"
 "$tmp/texture"
+"${CC:-cc}" -std=c11 -O2 -Wall -Wextra -Werror tests/test_audio_out.c -o "$tmp/audio-out"
+"$tmp/audio-out"
