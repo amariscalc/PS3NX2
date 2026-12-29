@@ -18,10 +18,6 @@
 
 ![Aurora library](./assets/screenshots/library.png)
 
-### Opening
-
-![Aurora opening](./assets/screenshots/intro.png)
-
 | Runtime diagnostics | Graphics diagnostics |
 | --- | --- |
 | ![Runtime diagnostics](./assets/screenshots/diagnostics.png) | ![Graphics diagnostics](./assets/screenshots/graphics.png) |
