@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #include "guest.h"
 #include "vfs.h"
+#include "iso9660.h"
 #include "elf64.h"
 #include <stdio.h>
 #include <math.h>
@@ -183,7 +184,7 @@ static PpuStatus lv2(Ppu *cpu) {
 #endif
     case 41: case 43: case 44: case 45: case 46: case 49: case 52: case 53:
         return thread_call(cpu,session);
-    case 801: case 802: case 804: case 818: return vfs_call(cpu,&session->fs);
+    case 801: case 802: case 804: case 808: case 809: case 818: return vfs_call(cpu,&session->fs);
     case 1: g[3]=1; return PPU_OK;
     case 348: case 349: case 352: return memory_call(cpu,session);
     case 22: // _sys_process_exit, single process only
@@ -219,13 +220,15 @@ const char *guest_run_disc(const char *path,const char *disc,GuestReport *r) {
 
 const char *guest_run_io(const char *path,const char *disc,GuestReport *r,const GuestIO *io) {
     memset(r,0,sizeof *r);
-    FILE *f = fopen(path,"rb");
+    IsoExtent boot={0};
+    int image=iso_name(disc);
+    FILE *f=image?iso_open_member(disc,path,&boot):fopen(path,"rb");
     if (!f) return "Cannot open ELF";
     const char *error = "Invalid ELF size (max 16 MiB)";
     uint8_t *file = NULL, *ram = NULL;
-    if (fseek(f,0,SEEK_END)) goto done;
-    long n = ftell(f);
-    if (n<64 || n>MAX_FILE || fseek(f,0,SEEK_SET)) goto done;
+    if (!image && fseek(f,0,SEEK_END)) goto done;
+    long n=image?(long)boot.size:ftell(f);
+    if (n<64 || n>MAX_FILE || (!image && fseek(f,0,SEEK_SET))) goto done;
     error = "Insufficient memory";
     file = malloc((size_t)n);
     ram = calloc(1,TOTAL);

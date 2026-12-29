@@ -280,13 +280,13 @@ static void menu(const Aurora *ui,int logo) {
         for(unsigned i=first;i<first+3 && i<ui->count;i++) {
             const Title *t=ui->titles+i;
             int x=310+(i-first)*313;
-            card(x,165,i,i==ui->selected,t->title,!t->runnable?"FICHA":*t->disc?"PS3":"PPC64",t->image?-1:I_PLAY);
+            card(x,165,i,i==ui->selected,t->title,t->diagnostic[0]?(t->runnable?"ISO":"ISO INFO"):!t->runnable?"FICHA":*t->disc?"PS3":"PPC64",t->image?-1:I_PLAY);
             if(t->image) for(int j=0;j<COVER_H*3/2;j++) for(int k=0;k<COVER_W*3/2;k++) {
                 const uint8_t *px=t->cover[j*2/3][k*2/3];
                 pixel_hd(sp(x+24)+k,sp(192)+j,C(px[0],px[1],px[2]),px[3]);
             }
         }
-        if(!ui->count) text(310,255,905,"Copia archivos ELF en sdmc:/switch/PS3NX2/",F_HEAD,WHITE);
+        if(!ui->count) text(310,255,905,"Copia ELF o ISO en sdmc:/switch/PS3NX2/",F_HEAD,WHITE);
     } else if(ui->tab==1) {
         text(312,119,700,"Pruebas independientes",F_BODY,MUTED);
         const char *tests[]={"PPU","SPU","Cargador ELF"};

@@ -111,6 +111,14 @@ else
     "${CC:-cc}" -std=c11 -O2 -Iinclude source/{ppu,guest,vfs,elf64}.c "$tmp/catalog.o" "$tmp/check_library.o" -lm -o "$tmp/check_library"
 fi
 "$tmp/check_library" "$tmp/library/"
+python3 tools/iso_fixture.py "$tmp/library/games/AuroraLab/PS3_GAME" "$tmp/images/games"
+"${CC:-cc}" -std=c11 -O2 -Wall -Wextra -Werror -Iinclude -c tests/test_iso.c -o "$tmp/iso.o"
+if [[ -x "$tmp/guest-rpcs3" ]]; then
+    "${CXX:-c++}" "$tmp"/{ppu,elf64,guest,vfs,spu,iso,catalog,rpcs3_ppu,rpcs3_platform,rpcs3_platform_tid}.o -lm -o "$tmp/iso"
+else
+    "${CC:-cc}" -std=c11 -O2 -Iinclude source/{ppu,guest,vfs,elf64}.c "$tmp/iso.o" "$tmp/catalog.o" -lm -o "$tmp/iso"
+fi
+"$tmp/iso" "$tmp/images/"
 
 python3 tools/vfs_demo.py "$tmp/imports" --imports
 disc="$tmp/imports/games/AuroraImports/PS3_GAME"

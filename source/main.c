@@ -121,7 +121,16 @@ static void boot_elf(void) {
     if (!ui.count) { activity("No hay archivos ELF"); return; }
     if(!title->runnable) {
         activity(title->title);
-        strcpy(ui.result[1],"Solo ficha. Falta USRDIR/BOOT.ELF compatible.");
+        if (title->diagnostic[0]) {
+            snprintf(ui.result[1],192,"%s",title->diagnostic);
+            FILE *log=fopen(ROOT "last-run.txt","w");
+            if (log) {
+                fprintf(log,"PS3NX2 %s ISO\nid=%s\nversion=%s\nvolume_bytes=%llu\nboot=%s\nboot_bytes=%llu\nstatus=%s\n",
+                    PS3NX2_VERSION,title->id,title->version,(unsigned long long)title->volume_bytes,
+                    title->path,(unsigned long long)title->boot_bytes,title->diagnostic);
+                fclose(log);
+            }
+        } else strcpy(ui.result[1],"Solo ficha. Falta USRDIR/BOOT.ELF compatible.");
         snprintf(ui.result[2],192,"%s   %s   %s",title->id,title->version,title->category);
         return;
     }
@@ -134,6 +143,9 @@ static void boot_elf(void) {
             PS3NX2_VERSION,title->title,err ? err : ppu_status(r.status),
             (unsigned)r.entry,(unsigned)r.toc,(unsigned)r.pc,(unsigned)r.opcode,
             (unsigned long long)r.steps,(unsigned long long)r.syscall_id,r.exited,(unsigned)r.exit_code,r.tty);
+        if (title->diagnostic[0])
+            fprintf(log,"ISO id=%s volume_bytes=%llu boot=%s boot_bytes=%llu\n",title->id,
+                (unsigned long long)title->volume_bytes,title->path,(unsigned long long)title->boot_bytes);
         fprintf(log,"SPU steps=%u pc=%08X op=%08X GET=%u PUT=%u mailbox=%u/%u\n",
             (unsigned)r.spu.steps,(unsigned)r.spu.pc,(unsigned)r.spu.opcode,
             (unsigned)r.spu.get_bytes,(unsigned)r.spu.put_bytes,(unsigned)r.spu.received,(unsigned)r.spu.sent);

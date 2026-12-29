@@ -1,13 +1,13 @@
 <p align="center"><img src="assets/banner.svg" alt="PS3NX2 Aurora" width="100%"></p>
 
 <p align="center">
-<img src="https://img.shields.io/badge/version-0.5.0--alpha.10-7667db?style=flat-square" alt="Version">
+<img src="https://img.shields.io/badge/version-0.5.0--alpha.11-7667db?style=flat-square" alt="Version">
 <img src="https://img.shields.io/badge/platform-Nintendo%20Switch%202-139cb4?style=flat-square" alt="Platform">
 <img src="https://img.shields.io/badge/language-C%20%2F%20C%2B%2B-345b9e?style=flat-square" alt="Language">
 <img src="https://img.shields.io/badge/status-experimental-d49b43?style=flat-square" alt="Experimental">
 </p>
 
-<p align="center"><strong>Nintendo Switch 2 homebrew</strong> · 0.5.0-alpha.10 · <a href="https://github.com/amariscalc">@amariscalc</a></p>
+<p align="center"><strong>Nintendo Switch 2 homebrew</strong> · 0.5.0-alpha.11 · <a href="https://github.com/amariscalc">@amariscalc</a></p>
 <p align="center"><a href="#aurora-interface">Gallery</a> · <a href="#current-capabilities">Capabilities</a> · <a href="#quick-start">Quick start</a> · <a href="#controls">Controls</a> · <a href="#validation">Validation</a> · <a href="#build">Build</a> · <a href="#architecture">Architecture</a></p>
 
 **PS3NX2 Aurora** is an experimental native PlayStation 3 emulation research project for Nintendo Switch 2. It combines a graphical ELF library with a bounded PowerPC interpreter, selected RPCS3 opcode definitions, experimental RawSPU execution, software RSX triangles, stereo audio, guest display output and native GPU diagnostics. It is not a complete RPCS3 port and cannot currently run commercial PS3 games.
@@ -52,7 +52,7 @@ These are unscaled 256 × 144 framebuffer captures from the host runner. The gue
 | SPU | Up to five cooperative RawSPU contexts with independent local stores, mailboxes and synchronous aligned MFC GET/PUT. Word operations include addition, subtraction, bitwise logic and signed/unsigned comparisons. Immediate and indexed loads and stores, multiply, rotate, shifts, SELB, bit counts, linked branches and indirect returns |
 | LV2 | Selected process, memory, TTY, RawSPU and read-only filesystem calls |
 | ELF | Big-endian ELF64, direct or descriptor entry, PRX import inspection and selected sys_fs, cellGcmSys, cellAudio and sys_io bindings |
-| Storage | Scoped read-only VFS, file open/read/seek/close |
+| Storage | Scoped read-only VFS, file open/read/seek/close, stat and fstat. ISO member reads and seeks stay within file extents |
 | Guest display | GCM address and offset translation within the initial mapping, current display ID, synchronous flips, eight buffer slots and 8 MiB of local video memory. Linear big-endian XRGB pixels scaled to the Switch framebuffer |
 | RSX | NV4097 surface A, scissor, color and depth clears, triangle lists, strips, fans and quads from immediate or array data, indexed draws with primitive restart, six-plane clipping, perspective-correct interpolation, color masks, additive blending with separate factors and Z24 depth comparison |
 | Shaders | Vertex inputs, constants and 32 temporary registers. MOV, MUL, ADD, MAD, DP3, DPH, DP4, DST, MIN, MAX, comparisons, sign, fraction, floor and saturation. Fragment MOV from diffuse color or TEX from unit 0 |
@@ -69,7 +69,29 @@ These are unscaled 256 × 144 framebuffer captures from the host runner. The gue
 
 Build and package using the instructions below. Back up existing files before copying the contents of `release-050/switch/PS3NX2` to `sdmc:/switch/PS3NX2`. Launch PS3NX2.nro through your existing homebrew environment.
 
-Aurora scans up to 64 entries in the application directory, including loose ELF files, `homebrew/` and disc folders under `games/<folder>/PS3_GAME/`. Disc metadata may include PARAM.SFO and ICON0.PNG. Only USRDIR/BOOT.ELF is attempted; metadata-only cards are not runnable.
+Aurora scans up to 64 entries across the application directory, `homebrew/` and `games/`. It recognizes loose ELF files, extracted folders under `games/<folder>/PS3_GAME/` and single-file ISO images. Extracted folders use `USRDIR/BOOT.ELF`.
+
+### Inspect a disc image
+
+Check the image on Linux or WSL before copying it to the console. The first command only inspects the image. The optional second command runs an eligible ELF in the bounded portable interpreter without graphics output, audio output, live input or RawSPU support.
+
+```bash
+bash disc-info.sh "/path/to/game.iso"
+bash disc-info.sh "/path/to/game.iso" --run
+```
+
+| Result | Meaning |
+| --- | --- |
+| `PPC64 ELF candidate` | Recognized a big-endian PPC64 header. The loader still checks segments, entry and imports. |
+| `SELF container unsupported` | The executable is a SELF container. Execution stops before loading. |
+| `Unknown boot format` | The boot header was not recognized. |
+| `ISO: PS3_GAME unavailable` | The primary directory does not expose a readable PS3_GAME folder. |
+
+The tool returns 0 for an eligible header or a completed guest run, 2 for an unsupported image and 3 for a guest that failed to load or stopped without exiting. The guest exit code is printed separately.
+
+Put the image in `sdmc:/switch/PS3NX2/games/` and press **−** to rescan. Select the card and press **A**. Aurora reads `PARAM.SFO` and `ICON0.PNG` when available. It looks for a plain ELF in `PS3_GAME/USRDIR/BOOT.ELF`, then `EBOOT.BIN`. An **ISO INFO** card displays the reason execution is unavailable and writes it to `last-run.txt`.
+
+The reader supports 2,048-byte sectors and contiguous files in an ISO 9660 primary volume. It does not support UDF-only, split, encrypted or multi-extent files. Commercial game compatibility is unverified. A recognized title or cover does not imply the game can boot.
 
 ## Controls
 
@@ -96,6 +118,7 @@ These are expected results for bundled deterministic programs, not a claim that 
 
 | Program | Expected exit | Coverage |
 | --- | ---: | --- |
+| Aurora ISO | 83 | Synthetic disc fixture with a static ELF in EBOOT.BIN. One file opened, four bytes read |
 | PULSE.ELF | 42 | Ten rounds, 15 imports, 600 pad reads and flips, 7,200 triangles, eight audio blocks per catch |
 | QUEUE.ELF | 42 | Seven PPU workers, queue capacity, batch receive, drain, timeout, wakeups and joins |
 | SPUKERN.ELF | 42 | Five RawSPUs executing a vector subroutine, 230 SPU steps and 80 bytes of DMA in each direction |
@@ -155,6 +178,7 @@ Host tests do not establish native GPU or NRO compatibility. The repository incl
 
 | Source | Responsibility |
 | --- | --- |
+| include/iso9660.h, source/vfs.c | ISO volume discovery, directory traversal and bounded guest file access |
 | source/aurora.c, source/catalog.c | UI and library |
 | source/ppu.c, source/rpcs3_ppu.cpp | PPU interpreter and RPCS3 opcode bridge |
 | source/display.inc, source/rsx.inc | GCM and pad calls, bounded command reader and software color clears |
@@ -180,7 +204,7 @@ The guest graphics path runs on the CPU and consumes a forward-only command stre
 
 The renderer supports triangle lists with float or normalized unsigned byte attributes, 16/32-bit indices and a linear Z24 surface. It only handles a limited vertex program and a single fragment instruction. There is one normalized 2D sampler, one mip level and no anisotropic filtering. The renderer is limited to 262,144 submitted vertices per guest run. Audio submission is capped at 1,875 blocks. A full native queue waits for a released buffer. Waiters use FIFO order, including for priority attributes. There is no full LV2 implementation.
 
-Pulse Drop runs with scripted digital, analog and missed catches in both interpreter modes and on the Linux x86-64 JIT. The audout ownership test uses a mock service. The mesh test compares every pixel across all 240 frames for array draws, both index widths, strips, fans and quads. It also checks camera changes, filtering and invalid guest buffers. The Linux x86-64 parity test compares 4,096 generated instructions with the interpreter. It does not validate ARM64 execution. A zero `jit_steps` count means the guest ran entirely under interpretation. The Switch 2 audio and ARM64 paths require on-device validation.
+ISO tests use synthetic volumes covering both boot names, a sparse file beyond 4 GiB, invalid extents, a truncated volume and a SELF signature. Pulse Drop runs with scripted digital, analog and missed catches in both interpreter modes and on the Linux x86-64 JIT. The audout ownership test uses a mock service. The mesh test compares every pixel across all 240 frames for array draws, both index widths, strips, fans and quads. It also checks camera changes, filtering and invalid guest buffers. The Linux x86-64 parity test compares 4,096 generated instructions with the interpreter. It does not validate ARM64 execution. A zero `jit_steps` count means the guest ran entirely under interpretation. The Switch 2 audio and ARM64 paths require on-device validation.
 
 ## Credits and licensing
 

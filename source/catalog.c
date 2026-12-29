@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "catalog.h"
+#include "iso9660.h"
 #include <stdio.h>
 #include <dirent.h>
 #include <strings.h>
@@ -45,12 +46,14 @@ static uint8_t *read_asset(const char *dir,const char *name,long cap,size_t *siz
     char path[512];
     int k=snprintf(path,sizeof path,"%s/%s",dir,name);
     if(k<0 || (size_t)k>=sizeof path) return NULL;
-    FILE *f=fopen(path,"rb");
+    IsoExtent e={0};
+    int image=iso_name(dir);
+    FILE *f=image?iso_open_member(dir,name,&e):fopen(path,"rb");
     if(!f) return NULL;
     uint8_t *buf=NULL;
-    if(!fseek(f,0,SEEK_END)) {
-        long n=ftell(f);
-        if(n>0 && n<=cap && !fseek(f,0,SEEK_SET)) {
+    if(image || !fseek(f,0,SEEK_END)) {
+        long n=image?(long)e.size:ftell(f);
+        if(n>0 && n<=cap && (image || !fseek(f,0,SEEK_SET))) {
             buf=malloc((size_t)n);
             if(buf && fread(buf,1,(size_t)n,f)!=(size_t)n) {free(buf);buf=NULL;}
             *size=(size_t)n;
@@ -74,6 +77,44 @@ static void artwork(Title *t) {
         memcpy(t->cover[y+(COVER_H-dh)/2][x+(COVER_W-dw)/2],img+4*((y*h/dh)*w+x*w/dw),4);
     t->image=dw>0 && dh>0;
     stbi_image_free(img);
+}
+void catalog_iso(Title *t,const char *path) {
+    memset(t,0,sizeof *t);
+    if (strlen(path)>=sizeof t->disc) {
+        strcpy(t->diagnostic,"ISO: path too long");
+        return;
+    }
+    strcpy(t->disc,path);
+    FILE *f=fopen(path,"rb");
+    if (!f) { strcpy(t->diagnostic,"ISO: open failed"); return; }
+    IsoVolume v;
+    const char *reason=iso_mount(&v,f);
+    t->volume_bytes=v.limit;
+    if (!reason) {
+        const char *files[]={"USRDIR/BOOT.ELF","USRDIR/EBOOT.BIN"};
+        reason="ISO: no readable boot file";
+        for (unsigned i=0;i<2;i++) {
+            IsoExtent e;
+            if (!iso_find(&v,files[i],&e)) continue;
+            uint8_t h[20];
+            strcpy(t->path,files[i]);
+            t->boot_bytes=e.size;
+            if (e.size<sizeof h || !iso_fetch(&v,e.start,h,sizeof h)) {
+                reason="ISO: truncated boot header"; continue;
+            }
+            if (!memcmp(h,"SCE\0",4)) reason="SELF container unsupported";
+            else if (memcmp(h,"\177ELF",4)) reason="Unknown boot format";
+            else if (h[4]!=2 || h[5]!=2 || h[18] || h[19]!=21) reason="Expected big-endian PPC64 ELF";
+            else if (e.size>16*1024*1024) reason="ELF exceeds 16 MiB guest limit";
+            else { t->runnable=1; reason="PPC64 ELF candidate"; break; }
+        }
+        size_t size=0;
+        uint8_t *sfo=read_asset(path,"PARAM.SFO",262144,&size);
+        if (sfo) { parse_sfo(t,sfo,size); free(sfo); }
+        artwork(t);
+    }
+    fclose(f);
+    snprintf(t->diagnostic,sizeof t->diagnostic,"%s",reason);
 }
 static int clean(const char *s) {
     return *s && s[0]!='.' && !strpbrk(s,"/:\\");
@@ -104,7 +145,11 @@ unsigned catalog_scan(Title *list,const char *root) {
             size_t len=strlen(name);
             if(!clean(name) || len>=128) continue;
             Title *t=list+used;
-            if(d<2) {
+            if (iso_name(name)) {
+                char path[256];
+                snprintf(path,sizeof path,"%s%.127s",base,name);
+                catalog_iso(t,path);
+            } else if(d<2) {
                 if(len<5 || strcasecmp(name+len-4,".elf")) continue;
                 snprintf(t->path,sizeof t->path,"%s%.127s",base,name);
                 t->runnable=1;

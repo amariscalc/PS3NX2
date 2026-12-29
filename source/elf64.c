@@ -173,6 +173,8 @@ static unsigned import_call(const char *module,uint32_t id) {
     case 0x718bf5f8: return 801;
     case 0x4d5ff8e2: return 802;
     case 0x2cb51f0d: return 804;
+    case 0x7de6dced: return 808;
+    case 0xef3efa34: return 809;
     case 0xa397d042: return 818;
     default: return 0;
     }
