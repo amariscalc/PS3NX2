@@ -93,6 +93,15 @@ extern "C" Rpcs3PpuKind rpcs3_ppu_classify(uint32_t instruction) {
     case ppu_itype::MFSPR:
     case ppu_itype::MTSPR:
     case ppu_itype::OR: return RPCS3_PPU_X;
+    case ppu_itype::VADDUHM:
+    case ppu_itype::VADDUWM:
+    case ppu_itype::VSUBUBM:
+    case ppu_itype::VSUBUHM:
+    case ppu_itype::VSUBUWM:
+    case ppu_itype::VAND:
+    case ppu_itype::VANDC:
+    case ppu_itype::VOR:
+    case ppu_itype::VNOR:
     case ppu_itype::VADDUBM:
     case ppu_itype::VXOR:
         return static_cast<Rpcs3PpuKind>(4);
