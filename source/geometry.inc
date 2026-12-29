@@ -207,9 +207,12 @@ static PpuStatus geometry(Ppu *c,Session *s,unsigned id,unsigned m,uint32_t valu
     if (m==0x1ea0 && value<16) { g->start=value; return PPU_OK; }
     if (m>=0xb80 && m<0xc80 && g->loaded<64) { g->vp[g->loaded++]=value; return PPU_OK; }
     if (m==0x8e4) { g->fp=value; return PPU_OK; }
+    if (m==0x1dac && value<=1) { g->restart_enabled=value; return PPU_OK; }
+    if (m==0x1db0) { g->restart_index=value; return PPU_OK; }
     if (m==0x1808) {
-        if (value==5 && !g->drawing) g->drawing=1;
-        else if (!value && g->drawing && !g->count) g->drawing=0;
+        if (value>=5 && value<=8 && !g->drawing) g->drawing=value;
+        else if (!value && g->drawing && (!g->count || g->drawing==6 || g->drawing==7))
+            g->drawing=g->count=g->odd=0;
         else return PPU_UNSUPPORTED;
         return PPU_OK;
     }

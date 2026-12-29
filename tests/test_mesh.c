@@ -28,14 +28,14 @@ static int draw(void *user,const uint8_t *p,unsigned w,unsigned h,unsigned pitch
     return 1;
 }
 int main(int argc,char **argv) {
-    assert(argc==7);
+    assert(argc==10);
     uint8_t *reference=malloc(240*FRAME);
     assert(reference);
-    for (unsigned i=0;i<7;i++) {
-        Probe probe={.zoom=i==6,.mode=i,.reference=reference};
+    for (unsigned i=0;i<10;i++) {
+        Probe probe={.zoom=i==9,.mode=i,.reference=reference};
         GuestIO io={.user=&probe,.present=draw,.buttons=buttons};
         GuestReport r;
-        const char *err=guest_run_io(argv[i==6?1:i+1],NULL,&r,&io);
+        const char *err=guest_run_io(argv[i==9?1:i+1],NULL,&r,&io);
         fprintf(stderr,"Mesh %u %s method=%x triangles=%u texels=%u clipped=%u frames=%u changes=%u exit=%u\n",
             i,err?err:ppu_status(r.status),r.last_method,r.triangles,r.texels,r.clipped,r.frames,probe.changes,r.exit_code);
         assert(!err);
@@ -44,9 +44,11 @@ int main(int argc,char **argv) {
             continue;
         }
         assert(r.exit_code==42 && r.exited && probe.frame==240 && probe.changes>50);
-        assert(r.indices==(i==2?0u:8640u) && r.vertices==8640 && r.texels && r.texels==r.fragments);
+        unsigned vertices=i>=6 && i<=8?5760:8640;
+        unsigned indices=i==2?0:vertices+((i==6 || i==7)?1200:0);
+        assert(r.indices==indices && r.vertices==vertices && r.texels && r.texels==r.fragments);
         assert(probe.zoom?r.clipped>0:r.clipped==0);
-        assert(i<3?probe.different==0:probe.different==240);
+        assert((i<3 || (i>=6 && i<=8))?probe.different==0:probe.different==240);
     }
     free(reference);
     puts("PASS: array and 16/32-bit indexed parity, filtering, zoom, clip and bounds");

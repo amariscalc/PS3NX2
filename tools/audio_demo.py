@@ -4,18 +4,25 @@ import struct
 import sys
 from pathlib import Path
 
-data=bytearray(4608)
+mode=sys.argv[2] if len(sys.argv)>2 else "stereo"
+channels,nid={"stereo":(2,0xdab029aa),"pair":(2,0x9e4b1db8),
+              "six":(6,0x832df17e),"eight":(8,0xdab029aa)}[mode]
+stride=channels*256*4
+data=bytearray(512+2*stride)
 struct.pack_into(">II",data,0,0x10000,0x20000)
-struct.pack_into(">QQQf",data,32,2,8,0,1.0)
+struct.pack_into(">QQQf",data,32,2 if mode=="stereo" else 8,8,0,1.0)
 struct.pack_into(">II16xII",data,128,32,0x1b434cec,0x200a0,0x200cc)
 struct.pack_into(">BBHHHHH4xIII",data,160,44,0,1,9,7,0,0,0x200d0,0x200e0,0x20100)
 data[208:218]=b"cellAudio\0"
-struct.pack_into(">7I",data,224,0x0b168f92,0xcd7bc431,0x89be28f2,0xdab029aa,
+struct.pack_into(">7I",data,224,0x0b168f92,0xcd7bc431,0x89be28f2,nid,
                  0x5b1e2c73,0x4129fe2d,0xca5ac370)
 for i in range(256):
     sample=0.1*math.sin(2*math.pi*4*i/256)
-    struct.pack_into(">ff",data,512+8*i,sample,0)
-    struct.pack_into(">ff",data,2560+8*i,0,sample)
+    # Route each burst through the last pair of channels.
+    if channels>2:
+        sample*=math.sqrt(2)
+    for side in range(2):
+        struct.pack_into(">f",data,512+side*stride+4*(i*channels+channels-2+side),sample)
 code=[]
 fail=[]
 def call(i):
@@ -27,7 +34,7 @@ code.extend([0x38620020,0x38820008])
 call(1)
 code.append(0x80620008)
 call(2)
-for offset in (512,2560):
+for offset in (512,512+stride):
     code.append(0x39c00040)
     start=len(code)
     code.extend([0x80620008,0x38820000+offset,0x38a00100,0xc0220038])

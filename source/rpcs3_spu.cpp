@@ -125,15 +125,38 @@ int raw_tick(RawSpu *ptr) {
             for(auto &v:dst) v=op.i18;
         } else if ((id>>3)==0x1c) {
             for(unsigned k=0;k<4;k++) dst[k]=src[k]+static_cast<u32>(op.si10);
-        } else if (id==0xc0) {
-            for(unsigned k=0;k<4;k++) dst[k]=src[k]+s.r[op.rb][k];
+        } else if ((id>>2)==0x64 || (id>>2)==0x40 || (id>>2)==0x42) {
+            const bool take=(id>>2)==0x64 || ((id>>2)==0x42)==(dst[0]!=0);
+            if (take) {
+                ++stats.steps;
+                s.pc=spu_branch_target(s.pc,static_cast<u32>(op.si16));
+                continue;
+            }
         } else if ((id>>3)==0x24 || (id>>3)==0x34) {
             u32 addr=(src[0]+static_cast<u32>(op.si10)*16)&0x3fff0;
             for(unsigned k=0;k<4;k++) {
                 auto &word=s.words[addr/4+k];
                 if ((id>>3)==0x24) word=dst[k]; else dst[k]=word;
             }
-        } else return SPU_UNKNOWN;
+        } else {
+            for (unsigned k=0;k<4;k++) {
+                const u32 a=src[k], b=s.r[op.rb][k];
+                switch (id) {
+                case 0xc0: dst[k]=a+b; break;
+                case 0x40: dst[k]=b-a; break;
+                case 0x41: dst[k]=a|b; break;
+                case 0x49: dst[k]=~(a|b); break;
+                case 0xc1: dst[k]=a&b; break;
+                case 0x241: dst[k]=a^b; break;
+                case 0x2c1: dst[k]=a&~b; break;
+                case 0x2c9: dst[k]=a|~b; break;
+                case 0x240: dst[k]=static_cast<s32>(a)>static_cast<s32>(b)?~0u:0; break;
+                case 0x2c0: dst[k]=a>b?~0u:0; break;
+                case 0x3c0: dst[k]=a==b?~0u:0; break;
+                default: return SPU_UNKNOWN;
+                }
+            }
+        }
         ++stats.steps;
         s.pc=spu_branch_target(s.pc,1);
     }

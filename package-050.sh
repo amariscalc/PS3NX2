@@ -18,10 +18,15 @@ docker run --rm -v "$PWD:/src" -w /src ps3nx2-guest:040 bash -ec '
     python3 tools/display_demo.py "$out/DISPLAY.ELF"
     python3 tools/display_demo.py "$out/TRIANGLE.ELF" --triangle
     python3 -B tools/display_demo.py "$out/MESH.ELF" --mesh
+    for mode in strip fan quads; do
+        python3 -B tools/display_demo.py "$out/${mode^^}.ELF" --mesh "--$mode"
+    done
     python3 tools/audio_demo.py "$out/AUDIO.ELF"
+    python3 tools/audio_demo.py "$out/AUDIO8.ELF" eight
     python3 tools/thread_demo.py "$out/SYNC.ELF" --sync
     python3 tools/spu_demo.py "$out/SPUDMA.ELF"
     python3 tools/spu_demo.py "$out/SPU5.ELF" --multi
+    python3 tools/spu_demo.py "$out/SPUVEC.ELF" --vector
     gcc -std=c11 -O2 -Iinclude tests/test_core40.c source/{guest,ppu,elf64,vfs}.c -o /tmp/verify
     /tmp/verify
     /tmp/verify "$out/CDEMO.ELF"

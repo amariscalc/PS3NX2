@@ -6,7 +6,7 @@ endif
 TOPDIR ?= $(CURDIR)
 include $(DEVKITPRO)/libounce/switch2_rules
 TARGET := PS3NX2
-APP_VERSION := 0.5.0-alpha.8
+APP_VERSION := 0.5.0-alpha.9
 DEFINES += -DPS3NX2_VERSION=\"$(APP_VERSION)\"
 BUILD := build
 SOURCES := source

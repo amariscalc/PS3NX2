@@ -15,13 +15,14 @@ int main(void) {
         Ppu a;
         ppu_init(&a,bytes,sizeof bytes,0);
         for (unsigned j=0;j<32;j++) a.gpr[j]=((uint64_t)random_word()<<32)|j;
-        const unsigned ops[]={14,15,24,25,26};
+        const unsigned ops[]={14,15,24,25,26,7,27};
         const unsigned xo[]={266,40,233,444,316,28};
         for (unsigned j=0;j<16;j++) {
-            unsigned pick=(i*16+j)%11;
+            const unsigned n=sizeof ops/sizeof *ops;
+            unsigned pick=(i*16+j)%(n+sizeof xo/sizeof *xo);
             uint32_t word=random_word();
-            word=pick<5?(ops[pick]<<26)|(word&0x3ffffff):
-                 (31u<<26)|(word&0x3fff800)|(xo[pick-5]<<1);
+            word=pick<n?(ops[pick]<<26)|(word&0x3ffffff):
+                 (31u<<26)|(word&0x3fff800)|(xo[pick-n]<<1);
             assert(ppu_write32(&a,4*j,word)==PPU_OK);
         }
         Ppu b=a;

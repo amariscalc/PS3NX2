@@ -46,10 +46,11 @@ if [[ -f "$upstream/rpcs3/Emu/Cell/PPUOpcodes.h" ]]; then
     "$tmp/guest-rpcs3" "$tmp/demo-rpcs3.elf" "$tmp/THREADS.ELF"
     python3 tools/spu_demo.py "$tmp/SPUDMA.ELF"
     python3 tools/spu_demo.py "$tmp/SPU5.ELF" --multi
+    python3 tools/spu_demo.py "$tmp/SPUVEC.ELF" --vector
     "${CC:-cc}" -std=c11 -O2 -Wall -Wextra -Werror -Iinclude -c tests/test_dma.c -o "$tmp/dma.o"
     "${CXX:-c++}" "$tmp/ppu.o" "$tmp/elf64.o" "$tmp/guest.o" "$tmp/vfs.o" "$tmp/spu.o" "$tmp/dma.o" \
         "$tmp/rpcs3_ppu.o" "$tmp/rpcs3_platform.o" "$tmp/rpcs3_platform_tid.o" -o "$tmp/dma"
-    "$tmp/dma" "$tmp/SPUDMA.ELF" "$tmp/SPU5.ELF"
+    "$tmp/dma" "$tmp/SPUDMA.ELF" "$tmp/SPU5.ELF" "$tmp/SPUVEC.ELF"
     echo "PASS: PPU and ELF regression suite with RPCS3 bitfields and dispatch"
 elif [[ "${WITH_RPCS3:-0}" == 1 ]]; then
     echo "Missing RPCS3 submodule; run git submodule update --init third_party/rpcs3" >&2
@@ -135,9 +136,11 @@ fi
 for mode in portable rpc; do
     if [[ $mode == rpc && ! -x "$tmp/guest-rpcs3" ]]; then continue; fi
     python3 tools/display_demo.py "$tmp/triangle.elf" --triangle
-    python3 tools/audio_demo.py "$tmp/audio.elf"
     python3 tools/thread_demo.py "$tmp/sync.elf" --sync
     python3 -B tools/display_demo.py "$tmp/mesh.elf" --mesh
+    for mode in strip fan quads; do
+        python3 -B tools/display_demo.py "$tmp/${mode^^}.ELF" --mesh "--$mode"
+    done
     python3 -B tests/mesh_variants.py "$tmp"
     for name in triangle audio sync mesh; do
         "${CC:-cc}" -std=c11 -O2 -Wall -Wextra -Werror -Iinclude -c "tests/test_$name.c" -o "$tmp/probe.o"
@@ -147,7 +150,12 @@ for mode in portable rpc; do
             "${CC:-cc}" -std=c11 -O2 -Iinclude source/{ppu,guest,vfs,elf64}.c "$tmp/probe.o" -o "$tmp/probe"
         fi
         if [[ $name == mesh ]]; then
-            "$tmp/probe" "$tmp"/{mesh,wide,array,point,badtex,badindex}.elf
+            "$tmp/probe" "$tmp"/{mesh,wide,array,point,badtex,badindex}.elf "$tmp"/{STRIP,FAN,QUADS}.ELF
+        elif [[ $name == audio ]]; then
+            for layout in stereo pair six eight; do
+                python3 tools/audio_demo.py "$tmp/audio.elf" "$layout"
+                "$tmp/probe" "$tmp/audio.elf"
+            done
         else
             "$tmp/probe" "$tmp/$name.elf"
         fi

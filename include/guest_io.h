@@ -5,7 +5,8 @@
 // Private dispatch numbers used by the static linker, not PS3 syscall IDs.
 enum { GCM_INIT=0x7000, GCM_CONFIG, GCM_BUFFER, GCM_FLIP, GCM_MODE,
        GCM_STATUS, GCM_RESET, GCM_WAIT, PAD_INIT, PAD_READ, PAD_END,
-       AUDIO_INIT, AUDIO_QUIT, AUDIO_OPEN, AUDIO_START, AUDIO_STOP, AUDIO_CLOSE, AUDIO_ADD };
+       AUDIO_INIT, AUDIO_QUIT, AUDIO_OPEN, AUDIO_START, AUDIO_STOP, AUDIO_CLOSE, AUDIO_ADD,
+       AUDIO_ADD2, AUDIO_ADD6 };
 
 typedef struct {
     void *user;

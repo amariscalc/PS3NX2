@@ -150,7 +150,9 @@ static unsigned import_call(const char *module,uint32_t id) {
         case 0x89be28f2: return AUDIO_START;
         case 0x5b1e2c73: return AUDIO_STOP;
         case 0x4129fe2d: return AUDIO_CLOSE;
-        case 0xdab029aa: case 0x9e4b1db8: return AUDIO_ADD;
+        case 0xdab029aa: return AUDIO_ADD;
+        case 0x9e4b1db8: return AUDIO_ADD2;
+        case 0x832df17e: return AUDIO_ADD6;
         default: return 0;
         }
     }

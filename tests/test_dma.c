@@ -22,7 +22,10 @@ int main(int argc,char **argv) {
     reject_dma(0,0);
     reject_dma(0,16384+16);
     GuestReport r;
-    assert(argc==3 && !guest_run_file(argv[1],&r));
+    assert(argc==4 && !guest_run_file(argv[1],&r));
+    assert(r.exited && r.exit_code==42 && r.spu.steps==34);
+    assert(!guest_run_file(argv[3],&r));
+    assert(r.exited && r.exit_code==42 && r.spu.steps==58);
     SpuStats s=r.spu;
     fprintf(stderr,"PPU %s exit=%u pc=%08x SPU pc=%08x op=%08x steps=%u GET=%u PUT=%u mail=%u/%u\n",
             ppu_status(r.status),r.exit_code,r.pc,s.pc,s.opcode,s.steps,s.get_bytes,s.put_bytes,s.received,s.sent);

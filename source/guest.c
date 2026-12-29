@@ -12,7 +12,8 @@ typedef struct { unsigned id,single; uint64_t pattern; } EventFlag;
 typedef struct { unsigned id,mutex,recursive,owner,count,max; } SyncObject;
 typedef struct { double pos[4],color[4],uv[4]; } Vertex;
 typedef struct {
-    Vertex vertices[3];
+    Vertex vertices[3], assembly[4];
+    unsigned odd, restart_enabled, restart_index;
     unsigned zbase,zpitch,zfunc,zwrite,ztest,zclear;
     float attr[16][4];
     float constants[32][4];
@@ -139,7 +140,7 @@ static PpuStatus lv2(Ppu *cpu) {
     GuestReport *r = session->report;
     uint64_t *g = cpu->gpr;
     r->syscall_id = g[11];
-    if (g[11]>=AUDIO_INIT && g[11]<=AUDIO_ADD) return audio_call(cpu,session);
+    if (g[11]>=AUDIO_INIT && g[11]<=AUDIO_ADD6) return audio_call(cpu,session);
     if (g[11]>=GCM_INIT && g[11]<=PAD_END) return display_call(cpu,session);
     if (g[11]==82 || g[11]==83 || (g[11]>=85 && g[11]<=87) ||
         g[11]==118 || g[11]==132 || g[11]==139) return event_call(cpu,session);

@@ -37,7 +37,8 @@ code.append(0x38600001)
 call(4)
 if mesh:
     from mesh_demo import build
-    assets=build(code,data,call)
+    mode=next((k for k in ("strip","fan","quads") if "--"+k in sys.argv),"mesh")
+    assets=build(code,data,call,mode)
 else:
     # Paint a blue-to-violet field. Each row advances one red and one green level.
     code.extend([0x81c20010, 0x3de00010, 0x61ef2090, 0x3e000001, 0x62100100, 0x3a20005a])

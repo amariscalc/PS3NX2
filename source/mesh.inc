@@ -20,15 +20,13 @@ static Vertex intersection(const Vertex *a,const Vertex *b,double t) {
     }
     return v;
 }
-static PpuStatus emit_vertex(Ppu *cpu,Session *s,unsigned id) {
+static PpuStatus clip_triangle(Ppu *cpu,Session *s,unsigned id,unsigned a0,unsigned a1,unsigned a2) {
     Geometry *g=&s->geo;
-    if (++s->report->vertices>262144) return PPU_BUDGET;
-    if (!vertex_shader(g,g->vertices+g->count)) return PPU_UNSUPPORTED;
-    if (++g->count<3) return PPU_OK;
-    g->count=0;
     Vertex poly[2][12];
     unsigned n=3,changed=0;
-    memcpy(poly[0],g->vertices,sizeof g->vertices);
+    poly[0][0]=g->assembly[a0];
+    poly[0][1]=g->assembly[a1];
+    poly[0][2]=g->assembly[a2];
     for (unsigned plane=0;plane<6 && n;plane++) {
         Vertex *src=poly[plane&1],*dst=poly[1-(plane&1)];
         unsigned used=0;
@@ -56,6 +54,27 @@ static PpuStatus emit_vertex(Ppu *cpu,Session *s,unsigned id) {
     }
     return PPU_OK;
 }
+// Keep the original stream intact while clipping may generate several triangles.
+static PpuStatus emit_vertex(Ppu *cpu,Session *s,unsigned id) {
+    Geometry *g=&s->geo;
+    if (++s->report->vertices>262144) return PPU_BUDGET;
+    if (!vertex_shader(g,g->assembly+g->count)) return PPU_UNSUPPORTED;
+    if (++g->count<(g->drawing==8?4u:3u)) return PPU_OK;
+    PpuStatus rc=clip_triangle(cpu,s,id,g->odd,1-g->odd,2);
+    if (rc!=PPU_OK) return rc;
+    if (g->drawing==6 || g->drawing==7) {
+        if (g->drawing==6) {
+            g->assembly[0]=g->assembly[1];
+            g->odd^=1;
+        }
+        g->assembly[1]=g->assembly[2];
+        g->count=2;
+    } else {
+        g->count=0;
+        if (g->drawing==8) return clip_triangle(cpu,s,id,0,2,3);
+    }
+    return PPU_OK;
+}
 static uint32_t mesh_word(const uint8_t *p) {
     return (uint32_t)p[0]<<24|(uint32_t)p[1]<<16|(uint32_t)p[2]<<8|p[3];
 }
@@ -71,6 +90,10 @@ static PpuStatus draw_arrays(Ppu *cpu,Session *s,unsigned id,uint32_t range,int 
             if (!p) return PPU_BAD_ADDRESS;
             index=size==2?((unsigned)p[0]<<8)|p[1]:mesh_word(p);
             ++s->report->indices;
+            if (g->restart_enabled && index==g->restart_index) {
+                g->count=g->odd=0;
+                continue;
+            }
         }
         index+=g->index_base;
         for (unsigned k=0;k<16;k++) {

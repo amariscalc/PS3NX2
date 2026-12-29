@@ -5,6 +5,12 @@ static void expire_waits(Session *s) {
     for (unsigned i=0;i<THREADS;i++) {
         GuestThread *t=s->threads+i;
         if (t->state==WAITING && t->deadline && t->deadline<=guest_now(s)) {
+            // A timed-out event wait observes the pattern at expiry.
+            if (t->blocked && t->output) {
+                for (unsigned j=0;j<16;j++)
+                    if (s->flags[j].id==t->blocked)
+                        put64(&t->cpu,t->output,s->flags[j].pattern);
+            }
             t->cpu.gpr[3]=t->blocked?0x8001000bu:0;
             t->deadline=0;
             t->blocked=0;

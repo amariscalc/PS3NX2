@@ -62,6 +62,13 @@ if sync:
     call(139)
     code.append(0x81020124)
     expect(8,3)
+    # Invalid mode, unsatisfied trywait, then timeout while bit 2 is absent.
+    for sc,mode,err,result in [(86,0x31,2,0),(86,1,10,0),(85,1,11,3)]:
+        code.extend([0x806200ac,0x38800004,0x38a00000|mode,0x38c20120,
+                     0x38e00064,0x39600000|sc,0x44000002,0x5463043e])
+        expect(3,err)
+        code.append(0x81020124)
+        expect(8,result)
     code.extend([0x806200ac,0x38800002])
     call(118)
     code.extend([0x806200ac,0x38800002,0x38a00022,0x38c20120])

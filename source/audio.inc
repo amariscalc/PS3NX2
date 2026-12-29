@@ -34,7 +34,9 @@ static PpuStatus audio_call(Ppu *c,Session *s) {
         if (g[11]==AUDIO_STOP) --s->audio_state;
         else {
             if (g[5]!=256) return reply(c,err+4);
-            unsigned channels=s->audio_state==5?8:2;
+            unsigned port_channels=s->audio_state==5?8:2;
+            unsigned channels=g[11]==AUDIO_ADD2?2:g[11]==AUDIO_ADD6?6:port_channels;
+            if (channels>port_channels) return reply(c,err+4);
             if (!pointer(c,g[4],256*channels*4,4)) return PPU_BAD_ADDRESS;
             if (s->report->audio_blocks>=1875) return PPU_BUDGET;
             double gain=c->fpr[1];
@@ -47,10 +49,10 @@ static PpuStatus audio_call(Ppu *c,Session *s) {
                 ppu_read32(c,g[4]+4*((i/2)*channels+i%2),&bits);
                 memcpy(&sample,&bits,4);
                 double v=isfinite(sample)?sample:0;
-                if (channels==8) {
+                if (channels>2) {
                     const unsigned extra[]={2,3,4+i%2,6+i%2};
                     const double weights[]={0.70710678,0.5,0.70710678,0.70710678};
-                    for (unsigned j=0;j<4;j++) {
+                    for (unsigned j=0;j<(channels==8?4u:3u);j++) {
                         ppu_read32(c,g[4]+4*((i/2)*channels+extra[j]),&bits);
                         memcpy(&sample,&bits,4);
                         if (isfinite(sample)) v+=sample*weights[j];

@@ -21,6 +21,15 @@ spu=[rd(29,1),ila(2,0x1000),ila(3,16),ila(4,0),ila(5,0x40),
      0x34000106, 0x1c01c306, 0x24000106, # lqd, ai, stqd
      ila(7,0x20030),ila(5,0x20),wr(16,2),wr(17,4),wr(18,7),wr(19,3),wr(20,4),wr(21,5),
      *wait(),wr(28,6),2]
+if "--vector" in sys.argv:
+    # Accumulate seven increments, then check the zero counter with CEQ and AND.
+    at=spu.index(0x1c01c306)
+    spu[at:at+1]=[ila(8,7),ila(9,1),
+        (0xc0<<21)|(9<<14)|(6<<7)|6,
+        (0x40<<21)|(8<<14)|(9<<7)|8,
+        (0x42<<23)|(0xfffe<<7)|8,
+        (0x3c0<<21)|(4<<14)|(8<<7)|12,
+        (0xc1<<21)|(12<<14)|(6<<7)|6]
 ppu=[]
 checks=[]
 def expect(reg,value):

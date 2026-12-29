@@ -8,7 +8,7 @@ def packet(method,*values):
 def words(values):
     return struct.pack(">%dI"%len(values),*values)
 
-def build(code,data,call):
+def build(code,data,call,mode="mesh"):
     # GCM I/O starts at 1 MiB. Keep assets above the command buffer.
     assets=bytearray(0x40000)
     indices=[]
@@ -22,8 +22,11 @@ def build(code,data,call):
             p[(axis+2)%3]=2*v-1
             struct.pack_into(">6f",assets,(4*face+j)*24,*p,1,
                              (face%3+(1+62*u)/64)/3,(face//3+(1+62*v)/64)/2)
-        indices.extend(4*face+i for i in [0,1,2,0,2,3])
-    struct.pack_into(">36H",assets,0x400,*indices)
+        if face and mode in ("strip","fan"):
+            indices.append(65535)
+        order={"mesh":[0,1,2,0,2,3],"quads":[0,1,2,3],"fan":[0,1,2,3],"strip":[1,2,0,3]}
+        indices.extend(4*face+i for i in order[mode])
+    struct.pack_into(">%dH"%len(indices),assets,0x400,*indices)
     colors=[(19,216,215),(255,106,108),(146,96,249),(52,143,249),(255,172,46),(54,218,153)]
     for y in range(128):
         for x in range(192):
@@ -63,6 +66,8 @@ def build(code,data,call):
     setup+=packet(0x8e4,0x30001)+packet(0x1680,0x80010000)+packet(0x16a0,0x80010010)
     setup+=packet(0x1740,0x1842)+packet(0x1760,0x1822)+packet(0x181c,0x10400,17)
     setup+=packet(0x1a00,0x11000,0x1a52a,0x30303,0x80000000,0xaae4,0x02020000,192<<16|128)
+    if mode in ("strip","fan"):
+        setup+=packet(0x1dac,1,65535)
     setup+=packet(0x1840,0x100300)
     # TEX R0, TEX0, unit 0. Fragment instructions use swapped halfwords.
     data[448:464]=words([0x9e011700,0xc801001d,0,0])
@@ -76,7 +81,8 @@ def build(code,data,call):
         code.extend([0x81220300+4*i,0x912e0000+4*i])
     code.extend([0x39ce0000+4*len(setup),0x3a4000f0,0x3e800013])
     prefix=packet(0x1d8c,0xffffff00,0xff0a1229,1)+packet(0x1d94,0xf0)+[0x1efc|17<<18,0]
-    suffix=packet(0x1808,5)+packet(0x1824,35<<24)+packet(0x1808,0)
+    primitive={"mesh":5,"strip":6,"fan":7,"quads":8}[mode]
+    suffix=packet(0x1808,primitive)+packet(0x1824,(len(indices)-1)<<24)+packet(0x1808,0)
     batch=prefix+[0]*16+suffix
     assert 4*(len(setup)+240*len(batch))<=65536
     data[1152:1152+4*len(batch)]=words(batch)

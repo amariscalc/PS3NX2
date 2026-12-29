@@ -1,13 +1,13 @@
 <p align="center"><img src="assets/banner.svg" alt="PS3NX2 Aurora" width="100%"></p>
 
 <p align="center">
-<img src="https://img.shields.io/badge/version-0.5.0--alpha.8-7667db?style=flat-square" alt="Version">
+<img src="https://img.shields.io/badge/version-0.5.0--alpha.9-7667db?style=flat-square" alt="Version">
 <img src="https://img.shields.io/badge/platform-Nintendo%20Switch%202-139cb4?style=flat-square" alt="Platform">
 <img src="https://img.shields.io/badge/language-C%20%2F%20C%2B%2B-345b9e?style=flat-square" alt="Language">
 <img src="https://img.shields.io/badge/status-experimental-d49b43?style=flat-square" alt="Experimental">
 </p>
 
-<p align="center"><strong>Nintendo Switch 2 homebrew</strong> · 0.5.0-alpha.8 · <a href="https://github.com/amariscalc">@amariscalc</a></p>
+<p align="center"><strong>Nintendo Switch 2 homebrew</strong> · 0.5.0-alpha.9 · <a href="https://github.com/amariscalc">@amariscalc</a></p>
 <p align="center"><a href="#aurora-interface">Gallery</a> · <a href="#current-capabilities">Capabilities</a> · <a href="#quick-start">Quick start</a> · <a href="#controls">Controls</a> · <a href="#validation">Validation</a> · <a href="#build">Build</a> · <a href="#architecture">Architecture</a></p>
 
 **PS3NX2 Aurora** is an experimental native PlayStation 3 emulation research project for Nintendo Switch 2. It combines a graphical ELF library with a bounded PowerPC interpreter, selected RPCS3 opcode definitions, experimental RawSPU execution, software RSX triangles, stereo audio, guest display output and native GPU diagnostics. It is not a complete RPCS3 port and cannot currently run commercial PS3 games.
@@ -38,18 +38,18 @@ These are unscaled 256 × 144 framebuffer captures from the host runner. The gue
 | --- | --- |
 | Aurora | Animated opening, sidebar, library, diagnostics, graphics, PNG covers and disc metadata |
 | PPU | 55 scalar memory forms, selected integer, single and double floating-point operations and VMX instructions; static PPC64 ELF execution |
-| Recompiler | Experimental ARM64 cache for up to 32 blocks of 4–16 instructions. Handles ADDI, ADDIS, ORI, ORIS, XORI, ADD, SUBF, MULLD, AND, OR and XOR. Falls back to the interpreter when no executable buffer is available |
+| Recompiler | Experimental ARM64 cache for up to 32 blocks of 4–16 instructions. Handles ADDI, ADDIS, ORI, ORIS, XORI, XORIS, MULLI, ADD, SUBF, MULLD, AND, OR and XOR. Falls back to the interpreter when no executable buffer is available |
 | PPU threads | One main context and up to seven workers with separate registers, stacks and TLS pointers. LV2 create, start, exit, yield, join, detach, join state and stack queries |
 | Synchronization | 32/64-bit load-reserve and store-conditional, CR0 status, serialized sync, isync and eieio |
-| SPU | Up to five cooperative RawSPU contexts with independent local stores, mailboxes and synchronous aligned MFC GET/PUT |
+| SPU | Up to five cooperative RawSPU contexts with independent local stores, mailboxes and synchronous aligned MFC GET/PUT. Word operations include addition, subtraction, bitwise logic and signed/unsigned comparisons. BR, BRZ and BRNZ support relative loops |
 | LV2 | Selected process, memory, TTY, RawSPU and read-only filesystem calls |
 | ELF | Big-endian ELF64, direct or descriptor entry, PRX import inspection and selected sys_fs, cellGcmSys, cellAudio and sys_io bindings |
 | Storage | Scoped read-only VFS, file open/read/seek/close |
 | Guest display | Synchronous cellGcmSys flips, eight buffer slots and 8 MiB of local video memory. Linear big-endian XRGB pixels scaled to the Switch framebuffer |
-| RSX | NV4097 surface A, scissor, color and depth clears, immediate, array and indexed triangles, six-plane clipping, perspective-correct interpolation, color masks, additive blending with separate factors and Z24 depth comparison |
+| RSX | NV4097 surface A, scissor, color and depth clears, triangle lists, strips, fans and quads from immediate or array data, indexed draws with primitive restart, six-plane clipping, perspective-correct interpolation, color masks, additive blending with separate factors and Z24 depth comparison |
 | Shaders | Vertex MOV, MUL, DP3 and DP4 on inputs and constants. Fragment MOV from diffuse color or TEX from unit 0 |
 | Textures | Linear and power-of-two swizzled A1R5G5B5, A4R4G4B4, R5G6B5, A8R8G8B8 and D8R8G8B8. Nearest and bilinear sampling with wrap or edge clamping |
-| Audio | One synchronous cellAudio stereo port. Converts 256-frame big-endian float blocks to signed 16-bit PCM for libounce audout |
+| Audio | One synchronous stereo or eight-channel cellAudio port. AddData uses the port layout. Add2chData and Add6chData use fixed input widths. The mixer outputs 256-frame stereo PCM blocks to libounce audout |
 | LV2 synchronization | Mutexes, semaphores, event flags, finite waits, sleep and timebase frequency. Virtual time advances one microsecond per instruction with idle jumps |
 | Controller | One digital pad through sys_io init, read and end. Analog axes remain centered |
 | Graphics diagnostics | Independent Drako3D transfer and presentation tests; optional UAM2 shader compilation |
@@ -91,8 +91,12 @@ These are expected results for bundled deterministic programs, not a claim that 
 | CDEMO.ELF | 73 | Clang-generated PPC64 function |
 | MEMORY.ELF | 73 | Guest allocation, access and release |
 | SPUDMA.ELF | 42 | RawSPU, DMA and mailbox (34 SPU instructions) |
+| SPUVEC.ELF | 42 | RawSPU loop, comparison mask and DMA. The PPU checks all four words after 58 SPU instructions |
+| STRIP.ELF / FAN.ELF | 42 | Same cube as MESH, with five restart markers per frame and 6,960 indices over 240 frames |
+| QUADS.ELF | 42 | Six indexed quads per frame, 5,760 indices over 240 frames |
 | MESH.ELF | 42 | 240 flips, 8,640 indices, 2,880 triangles at normal zoom. Hold B for near-camera clipping |
 | TRIANGLE.ELF | 42 | Two overlapping triangles. The rear white triangle fails depth testing. 4,398 visible fragments and 240 flips |
+| AUDIO8.ELF | 42 | Eight-channel input. The last two channels should be audible on the left and then the right after downmixing |
 | AUDIO.ELF | 42 | Two short 750 Hz test bursts, left then right, 128 stereo blocks at 48 kHz |
 | SYNC.ELF | 42 | Seven workers, contended mutex, semaphore timeout, event flags and seven joins |
 | DISPLAY.ELF | 42 | 240 flips, 240 pad reads, 486 RSX methods and 240 rectangular clears |
@@ -145,7 +149,7 @@ Host tests do not establish native GPU or NRO compatibility. The repository incl
 | source/geometry.inc, source/mesh.inc | Rasterizer, shader decoders, array fetch and homogeneous clipping |
 | source/texture.inc, source/blend.inc | Texture layouts, filtering, blend factors and write masks |
 | source/ppu_jit.inc | ARM64 block emitter and Linux x86-64 parity backend |
-| source/audio.inc | Stereo port state and sample conversion |
+| source/audio.inc | Port state, channel downmix and sample conversion |
 | source/sync.inc, source/events.inc | Guest waits, wakeups and synchronization objects |
 | source/threads.inc | Deterministic PPU scheduler and thread lifecycle |
 | source/rpcs3_spu.cpp | Experimental RawSPU interpreter |
@@ -156,13 +160,13 @@ Host tests do not establish native GPU or NRO compatibility. The repository incl
 
 ## Current limitations
 
-Scalar floating point uses host rounding without FPSCR emulation. RawSPUs share one million instructions per run. The 58 MiB guest address space includes 32 MiB of base memory, a 16 MiB heap, seven 256 KiB worker stack slots, a context area and 8 MiB of video memory. PPU execution is single-host-thread round robin with a 256-instruction quantum and one million instructions shared across contexts. Reservations are conservatively cleared on switches, syscalls and SPU PUTs. Priority scheduling and interrupt threads are unsupported. ELF files are limited to 16 MiB. Static ELF imports support up to 128 writable function slots across the supported modules. Unknown imports stop execution. Dynamic PRX loading remains unsupported. SELF loading, full LV2 scheduling, asynchronous DMA, SPU thread groups, general PSL1GHT services, general shader execution, compressed textures, multichannel audio and commercial game execution are not implemented. Graphics diagnostics are independent of guest execution. VFS access is read-only, with eight simultaneous files and a 16 MiB read budget per run.
+Scalar floating point uses host rounding without FPSCR emulation. RawSPUs share one million instructions per run. The 58 MiB guest address space includes 32 MiB of base memory, a 16 MiB heap, seven 256 KiB worker stack slots, a context area and 8 MiB of video memory. PPU execution is single-host-thread round robin with a 256-instruction quantum and one million instructions shared across contexts. Reservations are conservatively cleared on switches, syscalls and SPU PUTs. Priority scheduling and interrupt threads are unsupported. ELF files are limited to 16 MiB. Static ELF imports support up to 128 writable function slots across the supported modules. Unknown imports stop execution. Dynamic PRX loading remains unsupported. SELF loading, full LV2 scheduling, asynchronous DMA, SPU thread groups, general PSL1GHT services, general shader execution, compressed textures, multichannel output and commercial game execution are not implemented. Graphics diagnostics are independent of guest execution. VFS access is read-only, with eight simultaneous files and a 16 MiB read budget per run.
 
 The guest graphics path runs on the CPU and consumes a forward-only command stream at flip time. It accepts incrementing and non-incrementing packets on subchannel zero, with a matching linear display surface and full color mask. Limits per run are 600 flips, 262,144 command words and 64 million pixels of clear and raster work. Unsupported methods stop execution. The standalone Drako3D tests do not accelerate this path.
 
 The renderer supports triangle lists with float or normalized unsigned byte attributes, 16/32-bit indices and a linear Z24 surface. It only handles a limited vertex program and a single fragment instruction. There is one normalized 2D sampler, one mip level and no anisotropic filtering. The renderer is limited to 262,144 submitted vertices per guest run. Audio is synchronous with a 1,875-block cap. Waiters use FIFO order, including for priority attributes. There is no full LV2 implementation.
 
-The mesh test compares every pixel across all 240 frames for array draws and both index widths. It also checks camera changes, filtering and invalid guest buffers. The Linux x86-64 parity test compares 4,096 generated instructions with the interpreter. It does not validate ARM64 execution. A zero `jit_steps` count means the guest ran entirely under interpretation. The Switch 2 audio and ARM64 paths require on-device validation.
+The mesh test compares every pixel across all 240 frames for array draws, both index widths, strips, fans and quads. It also checks camera changes, filtering and invalid guest buffers. The Linux x86-64 parity test compares 4,096 generated instructions with the interpreter. It does not validate ARM64 execution. A zero `jit_steps` count means the guest ran entirely under interpretation. The Switch 2 audio and ARM64 paths require on-device validation.
 
 ## Credits and licensing
 
