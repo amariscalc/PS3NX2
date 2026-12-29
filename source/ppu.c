@@ -145,6 +145,11 @@ PpuStatus ppu_step(Ppu *cpu) {
     }
     case 25: cpu->gpr[ra]=cpu->gpr[rt] | ((uint64_t)uimm<<16); break;
     case 26: cpu->gpr[ra]=cpu->gpr[rt] ^ uimm; break;
+    case 27: cpu->gpr[ra]=cpu->gpr[rt] ^ ((uint64_t)uimm<<16); break;
+    case 29:
+        cpu->gpr[ra]=cpu->gpr[rt]&((uint64_t)uimm<<16);
+        compare(cpu,0,cpu->gpr[ra],0,1,1);
+        break;
     case 28:
         cpu->gpr[ra]=cpu->gpr[rt]&uimm;
         compare(cpu,0,cpu->gpr[ra],0,1,1);
@@ -341,7 +346,27 @@ PpuStatus ppu_step(Ppu *cpu) {
         case 341u<<1: case 373u<<1: // lwa[u]x
             status=transfer(cpu,rt,ra,base+cpu->gpr[rb],4,0,(insn>>6)&1,1,0);
             break;
-        case 316u<<1: cpu->gpr[ra]=cpu->gpr[rt]^cpu->gpr[rb]; break;
+        case 124u<<1: case (124u<<1)|1: // nor
+        case 60u<<1: case (60u<<1)|1: // andc
+        case 284u<<1: case (284u<<1)|1: // eqv
+        case 412u<<1: case (412u<<1)|1: // orc
+        case 476u<<1: case (476u<<1)|1: { // nand
+            uint64_t a=cpu->gpr[rt], b=cpu->gpr[rb], v;
+            switch ((insn>>1)&1023) {
+            case 124: v=~(a|b); break;
+            case 60: v=a&~b; break;
+            case 284: v=~(a^b); break;
+            case 412: v=a|~b; break;
+            default: v=~(a&b); break;
+            }
+            cpu->gpr[ra]=v;
+            if (lk) compare(cpu,0,v,0,1,1);
+            break;
+        }
+        case 316u<<1: case (316u<<1)|1:
+            cpu->gpr[ra]=cpu->gpr[rt]^cpu->gpr[rb];
+            if (lk) compare(cpu,0,cpu->gpr[ra],0,1,1);
+            break;
         case 28u<<1: cpu->gpr[ra]=cpu->gpr[rt]&cpu->gpr[rb]; break;
         case 40u<<1: cpu->gpr[rt]=cpu->gpr[rb]-cpu->gpr[ra]; break;
         case 233u<<1: cpu->gpr[rt]=cpu->gpr[ra]*cpu->gpr[rb]; break;
