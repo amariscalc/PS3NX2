@@ -43,10 +43,15 @@ static int decode_alu(uint32_t v,Alu *x) {
         x->value=(uint64_t)(imm*(op==15?65536:1));
         return 1;
     }
-    if (op==24 || op==25 || op==26) {
+    if (op==7) {
+        x->op=MUL64; x->immediate=1;
+        x->value=(uint64_t)(int64_t)((int32_t)(v&32767)-(int32_t)(v&32768));
+        return 1;
+    }
+    if (op==24 || op==25 || op==26 || op==27) {
         x->a=rt; x->d=ra; x->immediate=1;
-        x->op=op==26?XOR64:OR64;
-        x->value=(uint64_t)(v&65535)<<(op==25?16:0);
+        x->op=op>=26?XOR64:OR64;
+        x->value=(uint64_t)(v&65535)<<((op&1)?16:0);
         return 1;
     }
     if (op!=31) return 0;
