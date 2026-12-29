@@ -33,6 +33,7 @@ typedef struct Ppu {
     size_t size;
     GuestMap *map;
     uint64_t steps;
+    uint64_t host_scalar_mode,host_vector_mode; // floating point control values for native code
 } Ppu;
 
 // Executes one decoded instruction. Control flow handlers write pc, others leave it alone.
@@ -41,7 +42,7 @@ typedef PpuStatus (*PpuFn)(Ppu *,uint32_t);
 PpuFn ppu_decode(uint32_t word,int *control);
 
 // Block cache for mapped guests. Blocks end at control flow and 4 KiB boundaries.
-typedef struct { uint64_t decoded,hits,retired,fallback; } PpuCacheStats;
+typedef struct { uint64_t decoded,hits,retired,fallback,native; } PpuCacheStats; // native: instructions executed as translated code
 PpuCache *ppu_cache_create(void);
 void ppu_cache_destroy(PpuCache *);
 const PpuCacheStats *ppu_cache_stats(const PpuCache *);

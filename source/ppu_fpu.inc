@@ -85,11 +85,16 @@ OP(fnmsub) { return fp_arith(c,op,FMSUB,1); }
 // Estimates return the correctly rounded value, which is within the
 // architected tolerance but not bit-identical to the Cell lookup tables.
 OP(fres) {
-    double b=F(RB);
-    F(RT)=b!=b?nan_result(b,b,b):(double)(float)(1.0/b); fp_record(c,op); NEXT;
+    uint64_t old=enter_mode(0);
+    volatile double b=F(RB);
+    volatile float r=(float)(1.0/b);
+    leave_mode(old);
+    F(RT)=b!=b?nan_result(b,b,b):(double)r; fp_record(c,op); NEXT;
 }
 OP(frsqrte) {
-    double b=F(RB),v=b==0?copysign((double)INFINITY,b):1.0/sqrt(b);
+    uint64_t old=enter_mode(0);
+    volatile double b=F(RB),v=b==0?copysign((double)INFINITY,b):1.0/sqrt(b);
+    leave_mode(old);
     F(RT)=v!=v?nan_result(b,b,b):v; fp_record(c,op); NEXT;
 }
 OP(fsel) { F(RT)=F(RA)>=0?F(RC):F(RB); fp_record(c,op); NEXT; }

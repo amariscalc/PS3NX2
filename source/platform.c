@@ -37,16 +37,21 @@ void platform_sleep(uint32_t us) {
 #endif
 }
 #if defined(__aarch64__)
-uint64_t platform_float_enter(unsigned rounding,int flush) {
+uint64_t platform_float_mode(unsigned rounding,int flush) {
     static const unsigned char mode[]={0,3,1,2};
-    uint64_t old,next;
+    uint64_t old;
     __asm__ volatile("mrs %0, fpcr":"=r"(old));
-    next=(old&~UINT64_C(0x1c00000))|(uint64_t)mode[rounding&3]<<22|(flush?UINT64_C(1)<<24:0);
+    return (old&~UINT64_C(0x1c00000))|(uint64_t)mode[rounding&3]<<22|(flush?UINT64_C(1)<<24:0);
+}
+uint64_t platform_float_enter(unsigned rounding,int flush) {
+    uint64_t old,next=platform_float_mode(rounding,flush);
+    __asm__ volatile("mrs %0, fpcr":"=r"(old));
     if (next!=old) __asm__ volatile("msr fpcr, %0"::"r"(next));
     return old;
 }
 void platform_float_leave(uint64_t old) { __asm__ volatile("msr fpcr, %0"::"r"(old)); }
 #elif defined(__x86_64__)
+uint64_t platform_float_mode(unsigned rounding,int flush) { (void)rounding; (void)flush; return 0; } // no native code here
 uint64_t platform_float_enter(unsigned rounding,int flush) {
     static const unsigned char mode[]={0,3,2,1};
     uint32_t old=__builtin_ia32_stmxcsr();

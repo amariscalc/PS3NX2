@@ -14,6 +14,8 @@ void platform_sleep(uint32_t microseconds);
 // Rounding control of the calling thread: 0 nearest, 1 zero, 2 +inf, 3 -inf.
 // flush also treats single and double denormals as zero.
 uint64_t platform_float_enter(unsigned rounding,int flush);
+// The control value platform_float_enter would select.
+uint64_t platform_float_mode(unsigned rounding,int flush);
 void platform_float_leave(uint64_t saved);
 #ifdef __cplusplus
 }

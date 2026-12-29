@@ -16,7 +16,7 @@ int main(int argc,char **argv) {
         const char *name=strrchr(argv[i],'/');
         if (error || !r.exited || r.exit_code!=42) { ++bad; printf("FAIL %s\n",argv[i]); report_write(stdout,&r,error); if (r.spu_error) printf("spu_error=%s\n",r.spu_error); continue; }
         printf("PASS: %-14s %s      %llu PPU, %llu SPU steps, %.0f%% / %.0f%% translated, %u DMA, %u atomics\n",name?name+1:argv[i],r.tty,(unsigned long long)r.steps,
-            (unsigned long long)r.spu.steps,0.0,r.spu.steps?100.0*(double)r.spu.native_steps/(double)r.spu.steps:0,r.spu.dma_commands,r.spu.atomics);
+            (unsigned long long)r.spu.steps,r.steps?100.0*(double)r.native_steps/(double)r.steps:0,r.spu.steps?100.0*(double)r.spu.native_steps/(double)r.spu.steps:0,r.spu.dma_commands,r.spu.atomics);
     }
     return bad!=0;
 }

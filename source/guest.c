@@ -424,6 +424,11 @@ const char *guest_run_io(const char *path,const char *disc,GuestReport *r,const 
     r->jit_blocks=jit->blocks;
     r->jit_inlined=jit->inlined;
     r->jit_called=jit->called;
+    r->native_steps=stats->native;
+    const SpuJitInfo *sj=spu_jit_info(session->spu_jit);
+    r->spu_blocks=sj->blocks;
+    r->spu_inlined=sj->inlined;
+    r->spu_called=sj->called;
     r->opens=session->fs.opens;
     r->bytes=session->fs.bytes;
     cpu=&session->threads[session->current].cpu;

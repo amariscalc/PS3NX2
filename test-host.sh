@@ -50,7 +50,7 @@ suite() {
     local dir=$1 cc=$2 cxx=$3 full=$4 run=$5; shift 5
     local b=("$dir" "$cc" "$cxx" "$full")
     build "${b[@]}" "$@"
-    for name in test_ppu test_platform test_jit test_guest test_core40 test_catalog test_iso test_imports test_display \
+    for name in test_ppu test_platform test_jit test_ppu_jit test_labs test_guest test_core40 test_catalog test_iso test_imports test_display \
                 test_triangle test_audio test_sync test_pulse test_mesh test_layout test_runtime; do
         program "${b[@]}" "$name" "$@"
     done
@@ -58,6 +58,7 @@ suite() {
     $run "$dir/test_ppu"
     $run "$dir/test_platform"
     $run "$dir/test_jit"
+    $run "$dir/test_ppu_jit"
     python3 tools/demo.py "$g/demo.elf"
     python3 tools/thread_demo.py "$g/THREADS.ELF"
     $run "$dir/test_guest" "$g/demo.elf" "$g/THREADS.ELF"
@@ -109,7 +110,9 @@ suite() {
     if [[ -f "$tmp/spu-results" ]]; then $run "$dir/test_spu_diff" check "$tmp/spu-results"; fi
     $run "$dir/test_spu_diff"
     $run "$dir/test_spu_jit"
+    if compgen -G "$tmp/labs/*.elf" >/dev/null; then $run "$dir/test_labs" "$tmp"/labs/*.elf; fi
     if [[ $full == 1 ]]; then
+        python3 -B tests/check_opcodes.py "$upstream"
         "$cxx" -std=gnu++23 -O2 -Iinclude "$@" tests/test_rpcs3_fields.cpp \
             "$dir"/{rpcs3_ppu,rpcs3_platform,rpcs3_spu,rpcs3_platform_tid,platform,ppu,guest_map,spu,spu_cache,spu_jit,jit_memory}.o -lm -o "$dir/test_rpcs3_fields"
         $run "$dir/test_rpcs3_fields"
@@ -121,6 +124,7 @@ suite() {
 ppc=${PPC_CC:-powerpc64-linux-gnu-gcc}
 if command -v "$ppc" >/dev/null; then
     PPC_CC=$ppc bash tools/build_title.sh "$tmp/ppc"
+    PPC_CC=$ppc bash tools/build_labs.sh "$tmp/labs"
 else echo "SKIP: $ppc not installed, compiled guest title not built"; fi
 if [[ ${ORACLE:-1} == 1 ]] && command -v "$ppc" >/dev/null && command -v qemu-ppc64 >/dev/null; then
     "$ppc" -O1 -static -maltivec -mcpu=power7 -Itests tests/oracle_ppu.c -o "$tmp/oracle" 2>/dev/null

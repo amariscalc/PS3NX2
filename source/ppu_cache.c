@@ -4,19 +4,20 @@
 // write touches its page. No executable host memory is required.
 #include "ppu.h"
 #include "ppu_jit.h"
+#include "platform.h"
 #include <stdlib.h>
 
-enum { SLOTS=1<<14, BLOCK_OPS=64, POOL=1<<19 };
+enum { SLOTS=PPU_SLOTS, BLOCK_OPS=PPU_BLOCK, POOL=1<<19, WARM=16 };
 typedef struct { PpuFn fn; uint32_t word; } DecodedOp;
 typedef struct {
     uint32_t pc,version,first;
     uint16_t count;
     uint8_t control,service,valid;
     unsigned runs;
-    PpuNative native;
 } Block;
 struct PpuCache {
     Block slot[SLOTS];
+    PpuEntryPoint entry[SLOTS]; // native code of the block in the same slot
     DecodedOp *pool;
     uint32_t used;
     PpuJit *jit;
@@ -28,6 +29,7 @@ PpuCache *ppu_cache_create(void) {
     if (!k) return NULL;
     k->pool=malloc(POOL*sizeof *k->pool);
     if (!k->pool) { free(k); return NULL; }
+    for (unsigned i=0;i<SLOTS;i++) k->entry[i].pc=1; // never a program counter
     k->jit=ppu_jit_create();
     return k;
 }
@@ -41,7 +43,7 @@ const PpuCacheStats *ppu_cache_stats(const PpuCache *k) { return &k->stats; }
 const PpuJitInfo *ppu_cache_jit(const PpuCache *k) { return ppu_jit_info(k->jit); }
 
 static void drop_all(PpuCache *k) {
-    for (unsigned i=0;i<SLOTS;i++) k->slot[i].valid=0;
+    for (unsigned i=0;i<SLOTS;i++) { k->slot[i].valid=0; k->entry[i].pc=1; }
     k->used=0;
     ppu_jit_reset(k->jit);
 }
@@ -72,15 +74,17 @@ static Block *build(PpuCache *k,Block *b,Ppu *c) {
     ++k->stats.decoded;
     return b;
 }
-static void compile(PpuCache *k,Block *b) {
+static void compile(PpuCache *k,const Block *b) {
     PpuJitOp ops[BLOCK_OPS];
     for (unsigned i=0;i<b->count;i++) ops[i]=(PpuJitOp){k->pool[b->first+i].fn,k->pool[b->first+i].word};
-    b->native=ppu_jit_compile(k->jit,b->pc,ops,b->count,b->control);
+    void *native=ppu_jit_compile(k->jit,b->pc,ops,b->count,b->control);
+    if (native) k->entry[(b->pc>>2)&(SLOTS-1)]=(PpuEntryPoint){b->pc,b->version,native};
 }
 PpuStatus ppu_cache_run(PpuCache *k,Ppu *c,uint64_t budget) {
     uint64_t end=c->steps+budget;
     while (c->steps<end) {
-        Block *b=k->slot+((c->pc>>2)&(SLOTS-1));
+        unsigned at=(c->pc>>2)&(SLOTS-1);
+        Block *b=k->slot+at;
         if (!b->valid || b->pc!=c->pc || b->version!=c->map->version[c->pc>>CODE_SHIFT]) b=build(k,b,c);
         else ++k->stats.hits;
         if (!b || b->count>end-c->steps) {
@@ -91,19 +95,23 @@ PpuStatus ppu_cache_run(PpuCache *k,Ppu *c,uint64_t budget) {
             if (rc || word>>26==17) return rc;
             continue;
         }
-        if (k->jit && !b->native && ++b->runs==16) compile(k,b);
-        if (b->native) {
-            uint32_t out=b->native(c);
-            PpuStatus rc=(PpuStatus)(out&255);
-            unsigned at=out>>8,body=b->count-b->control;
-            if (rc && at<body) { // stopped inside the block
-                c->pc=b->pc+4*at;
-                c->steps+=at;
-                if (rc!=PPU_REDECODE) return rc;
-                c->pc+=4;
-                ++c->steps;
-            } else if (rc) return rc;
-            else if (b->service) return PPU_OK;
+        const PpuEntryPoint *entry=k->entry+at;
+        int native=entry->pc==b->pc && entry->version==b->version;
+        if (!native && k->jit && ++b->runs==WARM) { compile(k,b); native=entry->pc==b->pc && entry->version==b->version; }
+        if (native) {
+            PpuJitContext context={(int64_t)(end-c->steps),0,end};
+            uint64_t old=platform_float_enter(0,0);
+            c->host_scalar_mode=platform_float_mode(c->fpscr&3,0);
+            c->host_vector_mode=platform_float_mode(0,c->vnj);
+            if (c->fpscr&3) platform_float_enter(c->fpscr&3,0);
+            uint32_t out=ppu_jit_enter(k->jit,c,entry->native,k->entry,&context);
+            platform_float_leave(old);
+            c->steps=end-(uint64_t)context.left;
+            k->stats.native+=context.translated;
+            if (out==PPU_JIT_SERVICE) return PPU_OK; // a system call may have switched threads
+            PpuStatus rc=(PpuStatus)out;
+            if (rc==PPU_REDECODE) { c->pc+=4; ++c->steps; }
+            else if (rc) { if (rc==PPU_STOP) ++c->steps; return rc; }
             continue;
         }
         const DecodedOp *op=k->pool+b->first;

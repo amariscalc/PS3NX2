@@ -24,6 +24,8 @@ typedef struct {
     const char *jit_backend,*jit_failure;
     uint32_t jit_result;
     unsigned jit_inlined,jit_called;
+    uint64_t native_steps;         // PPU instructions executed as translated code
+    unsigned spu_blocks,spu_inlined,spu_called;
     uint64_t blocks,block_hits,blocks_retired;
     // Loader
     int container;                 // 1 when the boot file was an unencrypted SELF
