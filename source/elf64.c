@@ -191,6 +191,15 @@ static unsigned import_call(const char *module,uint32_t id) {
         default: return 0;
         }
     }
+    if (!strcmp(module,"sys_libc")) {
+        switch (id) {
+        case 0x5909e3c4: return LIBC_SET;
+        case 0x831d70a5: return LIBC_COPY;
+        case 0x5b162b7f: return LIBC_MOVE;
+        case 0xc3e14cbe: return LIBC_COMPARE;
+        default: return 0;
+        }
+    }
     if (strcmp(module,"sys_fs")) return 0;
     switch(id) {
     case 0x718bf5f8: return 801;
@@ -203,7 +212,7 @@ static unsigned import_call(const char *module,uint32_t id) {
     }
 }
 typedef struct { uint32_t slot,call; } Binding;
-typedef struct { Binding list[128]; unsigned used; } Plan;
+typedef struct { Binding list[128]; unsigned used; PrxDeferred *deferred; } Plan;
 static int writable_slot(const uint8_t *f,unsigned count,uint32_t slot) {
     if(!slot || (slot&3)) return 0;
     for(unsigned i=0;i<count;i++) {
@@ -252,7 +261,18 @@ static int inspect(const uint8_t *f,size_t n,const uint8_t *ram,size_t size,
                 if(vars || funcs>128-plan->used || !memchr(ram+name,0,size-name<48?size-name:48) || !within(slots,4u*funcs,size)) return 0;
                 for(unsigned j=0;j<funcs;j++) {
                     Binding b={slots+4*j,import_call((const char *)ram+name,u32(ram+ids+4*j))};
-                    if(!b.call || !writable_slot(f,count,b.slot)) return 0;
+                    if(!writable_slot(f,count,b.slot)) return 0;
+                    if(!b.call) {
+                        if (!plan->deferred) return 0;
+                        unsigned index=plan->deferred->count++;
+                        PrxFunction *fn=plan->deferred->functions+index;
+                        fn->nid=u32(ram+ids+4*j);
+                        for (unsigned k=0;k<47 && ram[name+k];k++) {
+                            unsigned ch=ram[name+k];
+                            fn->module[k]=ch>=32 && ch<127?(char)ch:'?';
+                        }
+                        b.call=PRX_TRAP+index;
+                    }
                     for(unsigned k=0;k<plan->used;k++)
                         if(plan->list[k].slot==b.slot) return 0;
                     plan->list[plan->used++]=b;
@@ -272,7 +292,11 @@ int elf64_imports(const uint8_t *f,size_t n,const uint8_t *ram,size_t size,
 // Called after mapping. Reserve one page above the image for guest OPDs and
 // syscall veneers. Commit only after every import has been resolved.
 int elf64_link_fs(const uint8_t *f,size_t n,uint8_t *ram,size_t size,uint32_t toc) {
-    Plan plan={0};
+    return elf64_link_guest(f,n,ram,size,toc,NULL);
+}
+int elf64_link_guest(const uint8_t *f,size_t n,uint8_t *ram,size_t size,uint32_t toc,PrxDeferred *deferred) {
+    if (deferred) memset(deferred,0,sizeof *deferred);
+    Plan plan={.deferred=deferred};
     unsigned imports=0;
     char name[48];
     uint32_t id;

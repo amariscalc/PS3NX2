@@ -159,6 +159,12 @@ static void boot_elf(void) {
         fprintf(log,"RSX methods=%u clears=%u last=%04x\n",r.methods,r.clears,r.last_method);
         fprintf(log,"GCM frames=%u size=%ux%u pad_reads=%u\n",r.frames,r.width,r.height,r.polls);
         fprintf(log,"VFS opens=%u bytes=%u\n",r.opens,r.bytes);
+        fprintf(log,"decoded_steps=%u\n",r.decoded_steps);
+        fprintf(log,"jit_backend=%s candidates=%u failure=%s result=%08X pc=%08X\n",
+            r.jit_backend?r.jit_backend:"not_started",r.jit_candidates,
+            r.jit_failure?r.jit_failure:"none",(unsigned)r.jit_result,(unsigned)r.jit_pc);
+        fprintf(log,"prx_deferred=%u missing_module=%s missing_nid=%08X return_pc=%08X\n",
+            r.deferred,r.missing_module,(unsigned)r.missing_nid,(unsigned)r.missing_lr);
         if(r.imports) fprintf(log,"PRX imports=%u first=%s NID=%08X\n",r.imports,r.module,(unsigned)r.nid);
         fclose(log);
     }
@@ -170,7 +176,10 @@ static void boot_elf(void) {
     snprintf(ui.result[1],192,"%s   /   %llu pasos   /   PC %08X   /   Op %08X",
         ppu_status(r.status),(unsigned long long)r.steps,(unsigned)r.pc,(unsigned)r.opcode);
     r.tty[strcspn(r.tty,"\r\n")]=0;
-    if (r.texels && r.exited && r.tty[0])
+    if (r.missing_lr || r.missing_module[0])
+        snprintf(ui.result[2],192,"PRX   %s   /   NID %08X   /   LR %08X",r.missing_module,
+            (unsigned)r.missing_nid,(unsigned)r.missing_lr);
+    else if (r.texels && r.exited && r.tty[0])
         snprintf(ui.result[2],192,"%.100s   /   LV2 exit %u   /   %u fotogramas",
             r.tty,(unsigned)r.exit_code,r.frames);
     else if (r.texels && r.exited)

@@ -1,13 +1,13 @@
 <p align="center"><img src="assets/banner.svg" alt="PS3NX2 Aurora" width="100%"></p>
 
 <p align="center">
-<img src="https://img.shields.io/badge/version-0.5.0--alpha.12-7667db?style=flat-square" alt="Version">
+<img src="https://img.shields.io/badge/version-0.5.0--alpha.13-7667db?style=flat-square" alt="Version">
 <img src="https://img.shields.io/badge/platform-Nintendo%20Switch%202-139cb4?style=flat-square" alt="Platform">
 <img src="https://img.shields.io/badge/language-C%20%2F%20C%2B%2B-345b9e?style=flat-square" alt="Language">
 <img src="https://img.shields.io/badge/status-experimental-d49b43?style=flat-square" alt="Experimental">
 </p>
 
-<p align="center"><strong>Nintendo Switch 2 homebrew</strong> · 0.5.0-alpha.12 · <a href="https://github.com/amariscalc">@amariscalc</a></p>
+<p align="center"><strong>Nintendo Switch 2 homebrew</strong> · 0.5.0-alpha.13 · <a href="https://github.com/amariscalc">@amariscalc</a></p>
 <p align="center"><a href="#aurora-interface">Gallery</a> · <a href="#current-capabilities">Capabilities</a> · <a href="#quick-start">Quick start</a> · <a href="#controls">Controls</a> · <a href="#validation">Validation</a> · <a href="#build">Build</a> · <a href="#architecture">Architecture</a></p>
 
 **PS3NX2 Aurora** is an experimental native PlayStation 3 emulation research project for Nintendo Switch 2. It combines a graphical ELF library with a bounded PowerPC interpreter, selected RPCS3 opcode definitions, experimental RawSPU execution, software RSX triangles, stereo audio, guest display output and native GPU diagnostics. It is not a complete RPCS3 port and cannot currently run commercial PS3 games.
@@ -51,7 +51,7 @@ These are unscaled 256 × 144 framebuffer captures from the host runner. The gue
 | Synchronization | 32/64-bit load-reserve and store-conditional, CR0 status, serialized sync, isync and eieio |
 | SPU | Up to five cooperative RawSPU contexts with independent local stores, mailboxes and synchronous aligned MFC GET/PUT. Word operations include addition, subtraction, bitwise logic and signed/unsigned comparisons. Immediate and indexed loads and stores, multiply, rotate, shifts, SELB, bit counts, linked branches and indirect returns |
 | LV2 | Selected process, memory, TTY, RawSPU and read-only filesystem calls |
-| ELF | Big-endian ELF64, direct or descriptor entry, PRX import inspection and selected sys_fs, cellGcmSys, cellAudio and sys_io bindings |
+| ELF | Big-endian ELF64, direct or descriptor entry, PRX import inspection and selected sys_libc, sys_fs, cellGcmSys, cellAudio and sys_io bindings |
 | Storage | Scoped read-only VFS, file open/read/seek/close, stat and fstat. ISO member reads and seeks stay within file extents |
 | Guest display | GCM address and offset translation within the initial mapping, current display ID, synchronous flips, eight buffer slots and 8 MiB of local video memory. Linear big-endian XRGB pixels scaled to the Switch framebuffer |
 | RSX | NV4097 surface A, scissor, color and depth clears, triangle lists, strips, fans and quads from immediate or array data, indexed draws with primitive restart, six-plane clipping, perspective-correct interpolation, color masks, additive blending with separate factors and Z24 depth comparison |
@@ -121,12 +121,13 @@ These are expected results for bundled deterministic programs, not a claim that 
 | Program | Expected exit | Coverage |
 | --- | ---: | --- |
 | Aurora ISO | 83 | Synthetic disc fixture with a static ELF in EBOOT.BIN. One file opened, four bytes read |
-| WIDE.ELF | 42 | Pulse Drop with five load segments, a high entry descriptor, static TLS and PRX imports. The image ends at 0x1034e660 and uses a 287 MiB arena. |
+| WIDE.ELF | 42 | Pulse Drop with five load segments, a high entry descriptor, static TLS and PRX imports. The synthetic image ends at 0x1034e660, declares 12,706,600 bytes across its load segments and initializes 276 bytes of main-thread TLS. It uses a 287 MiB arena. Its segment locations and code are specific to this demo. |
 | PULSE.ELF | 42 | Ten rounds, 15 imports, 600 pad reads and flips, 7,200 triangles, eight audio blocks per catch |
 | QUEUE.ELF | 42 | Seven PPU workers, queue capacity, batch receive, drain, timeout, wakeups and joins |
 | SPUKERN.ELF | 42 | Five RawSPUs executing a vector subroutine, 230 SPU steps and 80 bytes of DMA in each direction |
 | BOOT.ELF | 42 | PPU, TOC, stack, loop and TTY (33 instructions) |
 | CDEMO.ELF | 73 | Clang-generated PPC64 function |
+| LIBC.ELF | 73 | sys_libc memset, memcpy, overlapping memmove and equal/unequal memcmp through PRX imports |
 | MEMORY.ELF | 73 | Guest allocation, access and release |
 | SPUDMA.ELF | 42 | RawSPU, DMA and mailbox (34 SPU instructions) |
 | SPUVEC.ELF | 42 | RawSPU loop, comparison mask and DMA. The PPU checks all four words after 58 SPU instructions |
@@ -201,13 +202,13 @@ Host tests do not establish native GPU or NRO compatibility. The repository incl
 
 ## Current limitations
 
-Scalar floating point uses host rounding without FPSCR emulation. RawSPUs share one million instructions per run. The contiguous guest arena ranges from 58 to 347 MiB. The loader validates load ranges before allocation and rounds the image up to whole MiB, with a 31 MiB minimum and 320 MiB maximum. The remaining 27 MiB contain the main stack and import veneers, a 16 MiB heap, seven 256 KiB worker stack slots, a context area and 8 MiB of video memory. Allocation can fail on the console. Experimental main-thread static TLS accepts one PT_TLS template up to 256 KiB with alignment up to 64 KiB and uses the PPC64 r13 bias of 0x7000. Worker TLS pointers still come from the guest. PPU execution is single-host-thread round robin with a 256-instruction quantum and one million instructions shared across contexts. Reservations are conservatively cleared on switches, syscalls and SPU PUTs. Priority scheduling and interrupt threads are unsupported. ELF files are limited to 16 MiB. Static ELF imports support up to 128 writable function slots across the supported modules. Unknown imports stop execution. Dynamic PRX loading remains unsupported. SELF loading, full LV2 scheduling, asynchronous DMA, SPU thread groups, general PSL1GHT services, general shader execution, compressed textures, multichannel output and commercial game execution are not implemented. Graphics diagnostics are independent of guest execution. VFS access is read-only, with eight simultaneous files and a 16 MiB read budget per run.
+Scalar floating point uses host rounding without FPSCR emulation. RawSPUs share one million instructions per run. The contiguous guest arena ranges from 58 to 347 MiB. The loader validates load ranges before allocation and rounds the image up to whole MiB, with a 31 MiB minimum and 320 MiB maximum. The remaining 27 MiB contain the main stack and import veneers, a 16 MiB heap, seven 256 KiB worker stack slots, a context area and 8 MiB of video memory. Allocation can fail on the console. Experimental main-thread static TLS accepts one PT_TLS template up to 256 KiB with alignment up to 64 KiB and uses the PPC64 r13 bias of 0x7000. Worker TLS pointers still come from the guest. PPU execution is single-host-thread round robin with a 256-instruction quantum and one million instructions shared across contexts. Reservations are conservatively cleared on switches, syscalls and SPU PUTs. Priority scheduling and interrupt threads are unsupported. ELF files are limited to 16 MiB. Static ELF imports support up to 128 writable function slots across the supported modules. Unknown function imports receive deferred stubs. The first call to an unsupported function stops the guest and logs its module, NID and return address. Invalid bindings and variable imports still prevent loading. Dynamic PRX loading remains unsupported. SELF loading, full LV2 scheduling, asynchronous DMA, SPU thread groups, general PSL1GHT services, general shader execution, compressed textures, multichannel output and commercial game execution are not implemented. Graphics diagnostics are independent of guest execution. VFS access is read-only, with eight simultaneous files and a 16 MiB read budget per run.
 
 The guest graphics path runs on the CPU and consumes a forward-only command stream at flip time. It accepts incrementing and non-incrementing packets on subchannel zero, with a matching linear display surface and full color mask. Limits per run are 600 flips, 262,144 command words and 64 million pixels of clear and raster work. Unsupported methods stop execution. The standalone Drako3D tests do not accelerate this path.
 
 The renderer supports triangle lists with float or normalized unsigned byte attributes, 16/32-bit indices and a linear Z24 surface. It only handles a limited vertex program and a single fragment instruction. There is one normalized 2D sampler, one mip level and no anisotropic filtering. The renderer is limited to 262,144 submitted vertices per guest run. Audio submission is capped at 1,875 blocks. A full native queue waits for a released buffer. Waiters use FIFO order, including for priority attributes. There is no full LV2 implementation.
 
-ISO tests use synthetic volumes covering both boot names, a sparse file beyond 4 GiB, invalid extents, a truncated volume and a SELF signature. Pulse Drop runs with scripted digital, analog and missed catches in both interpreter modes and on the Linux x86-64 JIT. The audout ownership test uses a mock service. The mesh test compares every pixel across all 240 frames for array draws, both index widths, strips, fans and quads. It also checks camera changes, filtering and invalid guest buffers. The Linux x86-64 parity test compares 4,096 generated instructions with the interpreter. It does not validate ARM64 execution. A zero `jit_steps` count means the guest ran entirely under interpretation. The Switch 2 audio and ARM64 paths require on-device validation.
+ISO tests use synthetic volumes covering both boot names, a sparse file beyond 4 GiB, invalid extents, a truncated volume and a SELF signature. Pulse Drop runs with scripted digital, analog and missed catches in both interpreter modes and on the Linux x86-64 JIT. The audout ownership test uses a mock service. The mesh test compares every pixel across all 240 frames for array draws, both index widths, strips, fans and quads. It also checks camera changes, filtering and invalid guest buffers. The Linux x86-64 parity test compares 4,096 generated instructions with the interpreter. It does not validate ARM64 execution. The run log separates native `jit_steps` from cached `decoded_steps`. On a native mapping failure, the emulator records the failed operation, result and PC, then runs eligible integer blocks through a portable decoded cache. Other instructions use the interpreter. The Switch 2 audio and ARM64 paths require on-device validation.
 
 ## Credits and licensing
 

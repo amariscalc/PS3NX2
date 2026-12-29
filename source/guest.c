@@ -53,8 +53,10 @@ typedef struct {
     unsigned serial, tickets;
     uint64_t skipped_us;
     Geometry geo;
+    unsigned libc_bytes;
     unsigned audio_state;
     NativeCache cache;
+    PrxDeferred *deferred;
     const GuestIO *io;
     struct { uint32_t offset,pitch,width,height; } buffers[8];
     uint32_t current_display,io_base,io_size,pad_ready,flip_status;
@@ -151,6 +153,26 @@ static PpuStatus lv2(Ppu *cpu) {
     GuestReport *r = session->report;
     uint64_t *g = cpu->gpr;
     r->syscall_id = g[11];
+    if (g[11]>=PRX_TRAP && g[11]<PRX_TRAP+r->deferred) {
+        const PrxFunction *fn=session->deferred->functions+(g[11]-PRX_TRAP);
+        memcpy(r->missing_module,fn->module,sizeof r->missing_module);
+        r->missing_nid=fn->nid;
+        r->missing_lr=(uint32_t)cpu->lr;
+        return PPU_UNSUPPORTED;
+    }
+    if (g[11]>=LIBC_SET && g[11]<=LIBC_COMPARE) {
+        const uint32_t dst=(uint32_t)g[3],src=(uint32_t)g[4],n=(uint32_t)g[5];
+        if (!n) return reply(cpu,g[11]==LIBC_COMPARE?0:dst);
+        if (n>cpu->size || !pointer(cpu,dst,n,1) ||
+            (g[11]!=LIBC_SET && !pointer(cpu,src,n,1))) return PPU_BAD_ADDRESS;
+        if (n>256u*1024*1024-session->libc_bytes) return PPU_BUDGET;
+        session->libc_bytes+=n;
+        uint8_t *d=cpu->memory+dst;
+        if (g[11]==LIBC_SET) memset(d,src&255,n);
+        else if (g[11]==LIBC_COMPARE) return reply(cpu,(uint32_t)memcmp(d,cpu->memory+src,n));
+        else memmove(d,cpu->memory+src,n);
+        return reply(cpu,dst);
+    }
     if (g[11]>=AUDIO_INIT && g[11]<=AUDIO_ADD6) return audio_call(cpu,session);
     if ((g[11]>=GCM_INIT && g[11]<=PAD_END) || (g[11]>=PAD_INFO2 && g[11]<=GCM_CURRENT)) return display_call(cpu,session);
     if (g[11]==82 || g[11]==83 || (g[11]>=85 && g[11]<=87) ||
@@ -229,6 +251,7 @@ const char *guest_run_io(const char *path,const char *disc,GuestReport *r,const 
     FILE *f=image?iso_open_member(disc,path,&boot):fopen(path,"rb");
     if (!f) return "Cannot open ELF";
     const char *error = "Invalid ELF size (max 16 MiB)";
+    PrxDeferred *deferred=NULL;
     uint8_t *file = NULL, *ram = NULL;
     if (!image && fseek(f,0,SEEK_END)) goto done;
     long n=image?(long)boot.size:ftell(f);
@@ -259,8 +282,13 @@ const char *guest_run_io(const char *path,const char *disc,GuestReport *r,const 
     if(!elf64_imports(file,(size_t)n,ram,layout.image_size,&r->imports,r->module,&r->nid)) {
         error="Invalid PRX import table"; goto done;
     }
-    if(r->imports && !elf64_link_fs(file,(size_t)n,ram,layout.image_size+4096,r->toc)) {
-        error="PRX imports unresolved"; goto done;
+    if (r->imports) {
+        deferred=calloc(1,sizeof *deferred);
+        if (!deferred) { error="Insufficient PRX memory"; goto done; }
+        if (!elf64_link_guest(file,(size_t)n,ram,layout.image_size+4096,r->toc,deferred)) {
+            error="Invalid or unsupported PRX bindings"; goto done;
+        }
+        r->deferred=deferred->count;
     }
     // OPD veneers occupy the first page after the image. Keep the main
     // thread TLS template separate from both those veneers and its stack.
@@ -269,7 +297,7 @@ const char *guest_run_io(const char *path,const char *disc,GuestReport *r,const 
     free(file); file = NULL;
     GuestThread *threads=calloc(THREADS,sizeof *threads);
     if (!threads) { error="Insufficient thread memory"; goto done; }
-    Session session = {.extra=extra,.io=io,.threads=threads,.report=r,.fs={.disc=disc}};
+    Session session = {.deferred=deferred,.extra=extra,.io=io,.threads=threads,.report=r,.fs={.disc=disc}};
     session.geo.mask=0x01010101;
     session.geo.sf=0x00010001;
     threads[0].state=READY;
@@ -285,6 +313,13 @@ const char *guest_run_io(const char *path,const char *disc,GuestReport *r,const 
     cpu->user=&session;
     r->status=schedule(&session);
     for (unsigned i=0;i<session.cache.used;i++) if (session.cache.blocks[i].run) ++r->jit_blocks;
+    r->decoded_steps=session.cache.decoded_steps;
+    r->jit_steps-=r->decoded_steps;
+    r->jit_backend=JIT_BACKEND;
+    r->jit_failure=session.cache.failure;
+    r->jit_result=session.cache.result;
+    r->jit_pc=session.cache.failed_pc;
+    r->jit_candidates=session.cache.candidates;
     release_cache(&session.cache);
 #ifdef PS3NX2_RPCS3
     for (unsigned i=0;i<session.limit;i++) raw_destroy(session.raw[i]);
@@ -298,6 +333,6 @@ const char *guest_run_io(const char *path,const char *disc,GuestReport *r,const 
     free(threads);
     error = NULL;
 done:
-    free(file); free(ram); fclose(f);
+    free(deferred); free(file); free(ram); fclose(f);
     return error;
 }

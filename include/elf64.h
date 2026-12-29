@@ -25,6 +25,10 @@ Elf64Status elf64_load_guest(const uint8_t *file, size_t file_size,
                              uint8_t *ram, size_t size, uint32_t *entry, uint32_t *toc);
 int elf64_imports(const uint8_t *,size_t,const uint8_t *,size_t,unsigned *,char [48],uint32_t *);
 // Pass the mapped image capacity plus a reserved 4096-byte page.
+enum { PRX_TRAP=0x7100, PRX_MAX=128 };
+typedef struct { char module[48]; uint32_t nid; } PrxFunction;
+typedef struct { unsigned count; PrxFunction functions[PRX_MAX]; } PrxDeferred;
+int elf64_link_guest(const uint8_t *,size_t,uint8_t *,size_t,uint32_t,PrxDeferred *);
 int elf64_link_fs(const uint8_t *,size_t,uint8_t *,size_t,uint32_t);
 int elf64_selftest(void);
 #endif

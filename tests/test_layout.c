@@ -19,7 +19,7 @@ int main(int argc,char **argv) {
     fclose(f);
     ElfLayout plan={0};
     assert(elf64_layout(file,length,&plan)==ELF64_OK);
-    assert(plan.image_size==260*1024*1024 && plan.tls_size==64 && plan.tls_file==4);
+    assert(plan.image_size==260*1024*1024 && plan.tls_size==276 && plan.tls_file==4);
     uint8_t *high=file+64+5*56,*tls=high+56;
     put(high+16,ELF_IMAGE_LIMIT-0x660);
     assert(elf64_layout(file,length,&plan)==ELF64_OK && plan.image_size==ELF_IMAGE_LIMIT);

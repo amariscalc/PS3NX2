@@ -49,10 +49,12 @@ int main(int argc,char **argv) {
         assert(!err && r.exited && r.exit_code==42 && r.imports==15);
         assert(r.image_size==(argc==3?260u:31u)*1024*1024);
         assert(r.arena_size==r.image_size+27u*1024*1024);
-        assert(r.tls_size==(argc==3?64u:0u));
+        assert(r.tls_size==(argc==3?276u:0u));
         assert(!strcmp(r.tty,i==2?"PULSE   00 / 10 ":"PULSE   10 / 10 "));
         assert(r.frames==600 && r.polls==600 && r.triangles==7200 && r.texels);
-#ifdef PS3NX2_TEST_JIT
+#ifdef PS3NX2_SIMULATE_JIT_FAILURE
+        assert(r.decoded_steps && !r.jit_steps && !r.jit_blocks && r.jit_failure);
+#elif defined(PS3NX2_TEST_JIT)
         assert(r.jit_steps && r.jit_blocks);
 #endif
         assert(r.audio_blocks==p.blocks && p.blocks==(i==2?0u:80u));

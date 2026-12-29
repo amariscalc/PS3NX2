@@ -14,6 +14,7 @@ docker run --rm -v "$PWD:/src" -w /src ps3nx2-guest:040 bash -ec '
     python3 tools/c_guest.py /tmp/c.o "$out/CDEMO.ELF"
     python3 tools/demo.py "$out/BOOT.ELF"
     python3 tools/memory_demo.py "$out/MEMORY.ELF"
+    python3 tools/libc_demo.py "$out/LIBC.ELF"
     python3 tools/thread_demo.py "$out/THREADS.ELF"
     python3 tools/display_demo.py "$out/DISPLAY.ELF"
     python3 tools/display_demo.py "$out/TRIANGLE.ELF" --triangle

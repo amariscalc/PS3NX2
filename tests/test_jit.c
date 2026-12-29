@@ -31,6 +31,11 @@ int main(void) {
         assert(native_step(&block,&a,16)==16);
         assert(ppu_run(&b,16)==PPU_BUDGET);
         assert(a.steps==b.steps && a.pc==b.pc && !memcmp(a.gpr,b.gpr,sizeof a.gpr));
+#ifdef PS3NX2_SIMULATE_JIT_FAILURE
+        assert(block.failure && block.decoded_steps==16 && !block.blocks[0].run);
+#else
+        assert(!block.failure && !block.decoded_steps);
+#endif
         a.pc=0;
         bytes[63]^=1;
         assert(!native_step(&block,&a,16));

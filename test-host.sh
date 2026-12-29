@@ -80,15 +80,18 @@ fi
 python3 -B tests/test_pack.py
 
 python3 tools/memory_demo.py "$tmp/MEMORY.ELF"
+python3 tools/libc_demo.py "$tmp/LIBC.ELF"
 "${CC:-cc}" -std=c11 -O2 -Wall -Wextra -Werror -Iinclude source/ppu.c source/elf64.c source/guest.c source/vfs.c tests/test_core40.c -o "$tmp/core40"
 "$tmp/core40"
 "$tmp/core40" "$tmp/MEMORY.ELF"
+"$tmp/core40" "$tmp/LIBC.ELF"
 if [[ -x "$tmp/guest-rpcs3" ]]; then
     "${CC:-cc}" -std=c11 -O2 -Wall -Wextra -Werror -Iinclude -c tests/test_core40.c -o "$tmp/core40.o"
     "${CXX:-c++}" "$tmp/ppu.o" "$tmp/elf64.o" "$tmp/guest.o" "$tmp/vfs.o" "$tmp/spu.o" "$tmp/core40.o" \
         "$tmp/rpcs3_ppu.o" "$tmp/rpcs3_platform.o" "$tmp/rpcs3_platform_tid.o" -o "$tmp/core-rpcs3"
     "$tmp/core-rpcs3"
     "$tmp/core-rpcs3" "$tmp/MEMORY.ELF"
+    "$tmp/core-rpcs3" "$tmp/LIBC.ELF"
     if [[ -n "${C_GUEST:-}" ]]; then "$tmp/core-rpcs3" "$C_GUEST"; fi
 fi
 
@@ -191,6 +194,12 @@ if [[ $(uname -sm) == 'Linux x86_64' ]]; then
     "$tmp/jit-pulse" "$tmp/WIDE.ELF" wide
     "${CC:-cc}" -std=c11 -O2 -Wall -Wextra -Werror -D_GNU_SOURCE -DPS3NX2_TEST_JIT -Iinclude source/ppu.c tests/test_jit.c -o "$tmp/parity"
     "$tmp/parity"
+    fallback=(-std=c11 -O2 -Wall -Wextra -Werror -D_GNU_SOURCE -DPS3NX2_TEST_JIT -DPS3NX2_SIMULATE_JIT_FAILURE -Iinclude)
+    "${CC:-cc}" "${fallback[@]}" source/ppu.c tests/test_jit.c -o "$tmp/decoded"
+    "$tmp/decoded"
+    "${CC:-cc}" "${fallback[@]}" source/{ppu,guest,vfs,elf64}.c tests/test_pulse.c -o "$tmp/decoded-wide"
+    "$tmp/decoded-wide" "$tmp/WIDE.ELF" wide
+    echo "PASS: decoded ALU fallback after simulated JIT failure"
     echo "PASS: native x86-64 PPU block executed in triangle guest"
 fi
 "${CC:-cc}" -std=c11 -O2 -Wall -Wextra -Werror -Iinclude tests/test_texture.c source/{ppu,vfs,elf64}.c -o "$tmp/texture"

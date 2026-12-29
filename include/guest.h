@@ -13,7 +13,12 @@ typedef struct {
     unsigned vertices,indices,texels,clipped,jit_blocks;
     unsigned workers, switches, joins;
     uint32_t thread_id;
-    unsigned opens, bytes, imports;
+    unsigned opens, bytes, imports, deferred;
+    char missing_module[48];
+    uint32_t missing_nid,missing_lr;
+    const char *jit_backend,*jit_failure;
+    uint32_t jit_result,jit_pc;
+    unsigned jit_candidates,decoded_steps;
     char module[48];
     uint32_t nid;
     uint32_t entry, toc, pc, opcode, exit_code;

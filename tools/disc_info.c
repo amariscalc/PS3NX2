@@ -25,6 +25,8 @@ int main(int argc,char **argv) {
             r.pc,r.opcode,(unsigned long long)r.syscall_id,(unsigned long long)r.steps,
             r.frames,r.opens,r.bytes,r.exited,r.exit_code);
         printf("image_bytes=%u\narena_bytes=%u\ntls_bytes=%u\n",r.image_size,r.arena_size,r.tls_size);
+        printf("prx_deferred=%u\nmissing_module=%s\nmissing_nid=%08x\nreturn_pc=%08x\n",
+            r.deferred,r.missing_module,r.missing_nid,r.missing_lr);
         if (err || !r.exited) rc=3;
     }
     free(t);
