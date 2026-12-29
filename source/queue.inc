@@ -37,7 +37,7 @@ static PpuStatus queue_call(Ppu *c,Session *s) {
                 QueueEvent *items=calloc(g[6],sizeof *items);
                 if (!items) break;
                 unsigned id=0x8d000000u+(++s->serial);
-                s->queues[i]=(EventQueue){.id=id,.capacity=g[6],.items=items};
+                s->queues[i]=(EventQueue){.id=id,.type=type,.capacity=g[6],.items=items};
                 ppu_write32(c,a,id);
                 return reply(c,0);
             }

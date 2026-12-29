@@ -169,19 +169,18 @@ static PpuStatus guest_call(Ppu *c,Session *s,uint32_t opd,unsigned kind,uint32_
 static PpuStatus schedule(Session *s) {
     GuestReport *r=s->report;
     const unsigned quantum=s->unbounded?4096:256;
-    uint64_t polled=0;
+    uint64_t polled=0,spins=0;
     while (r->steps<s->budget) {
         GuestThread *t=&s->threads[s->current];
         Ppu *c=&t->cpu;
         r->thread_id=t->id;
-#ifdef PS3NX2_RPCS3
         c->io=s->active?io:NULL;
-#endif
         s->yielded=0;
         if (t->state==READY) for (uint64_t q=0;q<quantum && r->steps<s->budget;) {
             uint64_t left=quantum-q;
             if (left>s->budget-r->steps) left=s->budget-r->steps;
-            if (s->active && left>16) left=16;
+            int live=spu_live(s);
+            if (live && left>128) left=128;
             uint64_t before=c->steps;
             s->slice=1;
             s->slice_base=before;
@@ -191,11 +190,10 @@ static PpuStatus schedule(Session *s) {
             r->steps+=ran;
             q+=ran;
             if (rc!=PPU_OK) return rc;
-#ifdef PS3NX2_RPCS3
-            // SPUs advance in step with the PPU, sixteen instructions per PPU instruction.
-            for (uint64_t k=0;k<ran && s->active;k++) if ((rc=tick(c))!=PPU_OK) return rc;
+            // An SPU issues about two instructions while the PPU completes one.
+            int moved;
+            if (live && (rc=spu_slice(s,ran<32?64:2*(unsigned)ran,&moved))!=PPU_OK) return rc;
             c->io=s->active?io:NULL;
-#endif
             if (s->yielded || t->state!=READY) break;
         }
         if (s->io && s->io->poll && r->steps-polled>=2000000) {
@@ -212,14 +210,24 @@ static PpuStatus schedule(Session *s) {
         } while (next!=s->current);
         if (s->threads[next].state!=READY) {
             if (!waiting) return PPU_STOP;
-#ifdef PS3NX2_RPCS3
             // Parked PPU threads can still be released by a running SPU.
-            if (s->active && spu_running(s)) {
-                PpuStatus rc=tick(c);
+            if (spu_live(s)) {
+                int moved=0;
+                PpuStatus rc=spu_slice(s,1024,&moved);
                 if (rc!=PPU_OK) return rc;
+                if (s->io && s->io->poll && ++spins%256==0 && !s->io->poll(s->io->user)) { r->cancelled=1; return PPU_STOP; }
+                // Virtual time follows the SPUs while no PPU thread runs.
+                if (!s->io || !s->io->clock) s->skipped_us+=moved?16:0;
+                int ready=0;
+                for (unsigned i=0;i<THREADS;i++) ready|=s->threads[i].state==READY;
+                if (moved || ready) continue;
+                uint64_t wait=spu_next_event(s),timer=next_deadline(s),now=guest_now(s);
+                if (timer!=UINT64_MAX && (timer<=now || timer-now<wait)) wait=timer<=now?0:timer-now;
+                if (wait==UINT64_MAX) return PPU_DEADLOCK;
+                if (!s->io || !s->io->clock) s->skipped_us+=wait;
+                else if (s->io->idle && wait) s->io->idle(s->io->user,wait>2000?2000:(uint32_t)wait);
                 continue;
             }
-#endif
             if (s->io && s->io->clock && timed_wait(s)) {
                 if (s->io->poll && !s->io->poll(s->io->user)) { r->cancelled=1; return PPU_STOP; }
                 continue;

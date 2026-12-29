@@ -3,17 +3,20 @@
 #include "vfs.h"
 #include "iso9660.h"
 #include "loader.h"
+#include "platform.h"
 #include "ppu_jit.h"
+#include "raw_spu.h"
+#include "spu_jit.h"
 #include "self.h"
 #include <math.h>
+#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
-#include <time.h>
 
 typedef struct { uint64_t word[4]; } QueueEvent;
-typedef struct { unsigned id,head,count,capacity; QueueEvent *items; } EventQueue;
+typedef struct { unsigned id,head,count,capacity,type; QueueEvent *items; } EventQueue;
 typedef struct { unsigned id,queue; uint64_t name; } EventPort;
 typedef struct { unsigned id,single; uint64_t pattern; } EventFlag;
 typedef struct {
@@ -127,41 +130,25 @@ typedef struct {
     GuestReport *report;
     ExecImage image;
     Vfs fs;
-#ifdef PS3NX2_RPCS3
-    RawSpu *raw[5];
+    Spu *raw[5];
     unsigned limit;
     int initialized;
-#endif
+    struct SpuJit *spu_jit;
+    struct SpuSystem *spus;
 } Session;
 
-#ifdef PS3NX2_RPCS3
-static PpuStatus result(int rc) {
-    return rc==SPU_OK ? PPU_OK : rc==SPU_LIMIT ? PPU_BUDGET :
-           rc==SPU_INVALID ? PPU_BAD_ADDRESS : PPU_UNSUPPORTED;
+static int spu_live(const Session *);
+static PpuStatus spu_slice(Session *,unsigned,int *);
+static uint64_t spu_next_event(Session *);
+static PpuStatus result(SpuStatus rc) {
+    return rc==SPU_OK?PPU_OK:rc==SPU_LIMIT?PPU_BUDGET:rc==SPU_INVALID?PPU_BAD_ADDRESS:PPU_UNSUPPORTED;
 }
 static PpuStatus io(Ppu *cpu,uint32_t addr,int write,uint32_t *word) {
     Session *s=cpu->user;
     unsigned slot=(addr-0xe0000000u)>>20;
-    if (slot>=s->limit || !s->raw[slot]) return PPU_BAD_ADDRESS;
+    if (addr<0xe0000000u || slot>=s->limit || !s->raw[slot]) return PPU_BAD_ADDRESS;
     return result(raw_word(s->raw[slot],addr&0xfffffu,write,word));
 }
-static PpuStatus tick(Ppu *cpu) {
-    Session *s=cpu->user;
-    // One quantum per live slot. The instruction budget is shared per guest.
-    for (unsigned i=0;i<s->limit;i++) {
-        uint32_t before=s->report->spu.put_bytes;
-        int rc=raw_tick(s->raw[i]);
-        if (before!=s->report->spu.put_bytes) cpu->reserved_bytes=0;
-        if (rc!=SPU_OK) return result(rc);
-    }
-    return PPU_OK;
-}
-static int spu_running(Session *s) {
-    for (unsigned i=0;i<s->limit;i++) if (raw_running(s->raw[i])) return 1;
-    return 0;
-}
-#endif
-
 #include "threads.inc"
 #include "memory.inc"
 #include "queue.inc"
@@ -170,6 +157,7 @@ static int spu_running(Session *s) {
 #include "rsx.inc"
 #include "display.inc"
 #include "audio.inc"
+#include "spu_threads.inc"
 #include "hle.inc"
 
 static PpuStatus process_call(Ppu *c,Session *s) {
@@ -195,10 +183,9 @@ static PpuStatus process_call(Ppu *c,Session *s) {
         return reply(c,0);
     case 145: {
         if (!pointer(c,a,8,8) || !pointer(c,b,8,8)) return PPU_BAD_ADDRESS;
-        struct timespec now={0};
-        timespec_get(&now,TIME_UTC);
-        put64(c,(uint32_t)a,(uint64_t)now.tv_sec);
-        put64(c,(uint32_t)b,(uint64_t)now.tv_nsec);
+        PlatformTime now=platform_wall_time();
+        put64(c,(uint32_t)a,now.seconds);
+        put64(c,(uint32_t)b,now.nanoseconds);
         return reply(c,0);
     }
     case 402: return reply(c,E_IO); // no console input is attached
@@ -259,32 +246,11 @@ static PpuStatus dispatch(Ppu *cpu,Session *session) {
         (g[11]>=120 && g[11]<=127) || g[11]==141 || g[11]==142 || g[11]==147 || g[11]==148) return sync_call(cpu,session);
     if (g[11]>=324 && g[11]<=352) return memory_call(cpu,session);
     switch (g[11]) {
-#ifdef PS3NX2_RPCS3
-    case 169:
-        if (g[4]>5 || g[3]>6 || session->active) return PPU_UNSUPPORTED;
-        session->limit=(unsigned)g[4];
-        session->initialized=1;
-        return reply(cpu,0);
-    case 160: {
-        if (!session->initialized || g[4]) return PPU_UNSUPPORTED;
-        if (!pointer(cpu,g[3],4,4)) return PPU_BAD_ADDRESS;
-        unsigned slot=0;
-        while (slot<session->limit && session->raw[slot]) ++slot;
-        if (slot==session->limit) return reply(cpu,E_AGAIN);
-        session->raw[slot]=raw_attach(cpu,&r->spu);
-        if (!session->raw[slot]) return reply(cpu,E_NOMEM);
-        ++session->active;
-        ppu_write32(cpu,g[3],slot);
-        cpu->io=io;
-        return reply(cpu,0);
-    }
-    case 161:
-        if (g[3]>=session->limit || !session->raw[g[3]]) return reply(cpu,E_SRCH);
-        raw_destroy(session->raw[g[3]]);
-        session->raw[g[3]]=NULL;
-        --session->active;
-        return reply(cpu,0);
-#endif
+    case 150: case 151: case 152: case 153: case 154: case 155: case 156: case 157: case 158: case 159: case 160: case 161: case 163:
+    case 165: case 166: case 169: case 170: case 171: case 172: case 173: case 174: case 175: case 176: case 177: case 178: case 179:
+    case 180: case 181: case 182: case 184: case 185: case 186: case 187: case 188: case 190: case 191: case 192: case 193: case 194:
+    case 196: case 197: case 251: case 252:
+        return spu_call(cpu,session);
     case 41: case 43: case 44: case 45: case 46: case 47: case 48: case 49: case 52: case 53: case 56:
         return thread_call(cpu,session);
     case 801: case 802: case 804: case 805: case 806: case 807: case 808: case 809: case 818:
@@ -373,7 +339,7 @@ const char *guest_run_io(const char *path,const char *disc,GuestReport *r,const 
     session->budget=io && io->budget?io->budget:1000000;
     session->unbounded=io && io->unbounded;
     session->fs.unbounded=session->unbounded;
-    r->spu.limit=session->unbounded?UINT32_MAX:0;
+    r->spu.limit=session->unbounded?UINT64_MAX:0;
     session->video_mode=2;
     session->geo.mask=0x01010101;
     session->geo.sf=0x00010001;
@@ -470,9 +436,7 @@ const char *guest_run_io(const char *path,const char *disc,GuestReport *r,const 
     error=NULL;
 done:
     if (session) {
-#ifdef PS3NX2_RPCS3
-        for (unsigned i=0;i<session->limit;i++) raw_destroy(session->raw[i]);
-#endif
+        spu_release(session);
         for (unsigned i=0;i<QUEUES;i++) free(session->queues[i].items);
         vfs_close(&session->fs);
         loader_release(&session->link);

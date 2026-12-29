@@ -18,7 +18,7 @@ void report_write(FILE *f,const GuestReport *r,const char *error) {
         or_none(r->jit_failure),(unsigned)r->jit_result,r->jit_blocks,r->jit_inlined,r->jit_called);
     fprintf(f,"blocks=%llu block_hits=%llu retired=%llu\n",(unsigned long long)r->blocks,(unsigned long long)r->block_hits,(unsigned long long)r->blocks_retired);
     fprintf(f,"thread=%08X workers=%u switches=%u joins=%u\n",(unsigned)r->thread_id,r->workers,r->switches,r->joins);
-    fprintf(f,"SPU steps=%u pc=%08X op=%08X GET=%u PUT=%u mailbox=%u/%u\n",(unsigned)r->spu.steps,(unsigned)r->spu.pc,
+    fprintf(f,"SPU steps=%llu translated=%llu pc=%08X op=%08X GET=%u PUT=%u mailbox=%u/%u\n",(unsigned long long)r->spu.steps,(unsigned long long)r->spu.native_steps,(unsigned)r->spu.pc,
         (unsigned)r->spu.opcode,(unsigned)r->spu.get_bytes,(unsigned)r->spu.put_bytes,(unsigned)r->spu.received,(unsigned)r->spu.sent);
     fprintf(f,"RSX methods=%u clears=%u last=%04x triangles=%u fragments=%u vertices=%u indices=%u texels=%u clipped=%u\n",
         r->methods,r->clears,r->last_method,r->triangles,r->fragments,r->vertices,r->indices,r->texels,r->clipped);

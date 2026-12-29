@@ -95,7 +95,7 @@ static int timed_wait(Session *s) { return next_deadline(s)!=UINT64_MAX; }
 static void advance_idle(Session *s) {
     int ready=0;
     for (unsigned i=0;i<THREADS;i++) ready|=s->threads[i].state==READY;
-    if (!ready && !s->active) {
+    if (!ready && !spu_live(s)) {
         uint64_t first=next_deadline(s),now=guest_now(s);
         if (first!=UINT64_MAX && first>now) {
             if (!s->io || !s->io->clock) s->skipped_us+=first-now;

@@ -7,7 +7,10 @@
 enum { TRACE=48 };
 typedef struct { uint32_t id,thread,lr,arg[3],result; } GuestCall;
 typedef struct {
-    SpuStats spu;
+    SpuStats spu,spu_last;
+    const char *spu_error;
+    uint32_t spu_thread,spu_registers[128][4];
+    unsigned spu_groups,spu_threads;
     unsigned image_size,arena_size,tls_size;
     unsigned frames, width, height, polls;
     unsigned methods, clears, last_method;

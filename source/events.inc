@@ -7,6 +7,23 @@ static void consume_flag(EventFlag *f,GuestThread *t) {
     if (t->mode&16) f->pattern&=~t->bits;
     if (t->mode&32) f->pattern=0;
 }
+static uint32_t flag_set(Session *s,uint32_t id,uint64_t bits) { // also reached from SPU threads
+    EventFlag *f=NULL;
+    for (unsigned i=0;i<FLAGS;i++) if (id && s->flags[i].id==id) f=s->flags+i;
+    if (!f) return E_SRCH;
+    f->pattern|=bits;
+    for (;;) {
+        GuestThread *next=NULL;
+        for (unsigned i=0;i<THREADS;i++) {
+            GuestThread *t=s->threads+i;
+            if (t->state==WAITING && t->blocked==f->id && matches(f->pattern,t->bits,t->mode) &&
+                (!next || next->ticket>t->ticket)) next=t;
+        }
+        if (!next) return 0;
+        consume_flag(f,next);
+        wake(next);
+    }
+}
 static PpuStatus event_call(Ppu *c,Session *s) {
     const unsigned busy=0x8001000au,invalid=0x80010002u;
     uint64_t *g=c->gpr,sc=g[11],a=g[3],b=g[4];
@@ -61,20 +78,8 @@ static PpuStatus event_call(Ppu *c,Session *s) {
             ++n;
         }
         if (b) ppu_write32(c,b,n);
-    } else if (sc==87) {
-        f->pattern|=b;
-        for (;;) {
-            GuestThread *next=NULL;
-            for (unsigned i=0;i<THREADS;i++) {
-                GuestThread *t=s->threads+i;
-                if (t->blocked==f->id && matches(f->pattern,t->bits,t->mode) &&
-                    (!next || next->ticket>t->ticket)) next=t;
-            }
-            if (!next) break;
-            consume_flag(f,next);
-            wake(next);
-        }
-    } else {
+    } else if (sc==87) flag_set(s,f->id,b);
+    else {
         unsigned mode=(unsigned)g[5];
         GuestThread *t=s->threads+s->current;
         t->output=(uint32_t)g[6];

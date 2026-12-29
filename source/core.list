@@ -1,0 +1,1 @@
+platform jit_memory ppu ppu_cache ppu_jit guest_map spu spu_cache spu_jit raw_spu elf64 self loader guest vfs

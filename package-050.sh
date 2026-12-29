@@ -32,7 +32,7 @@ docker run --rm -v "$PWD:/src" -w /src ps3nx2-guest:040 bash -ec '
     python3 tools/spu_demo.py "$out/SPU5.ELF" --multi
     python3 tools/spu_demo.py "$out/SPUVEC.ELF" --vector
     python3 tools/spu_demo.py "$out/SPUKERN.ELF" --multi --kernel
-    gcc -std=c11 -D_DEFAULT_SOURCE -O2 -Iinclude tests/test_core40.c source/{guest,ppu,ppu_cache,ppu_jit,guest_map,loader,self,elf64,vfs}.c -lm -o /tmp/verify
+    gcc -std=c11 -D_DEFAULT_SOURCE -O2 -Iinclude tests/test_core40.c $(sed "s,[^ ]*,source/&.c,g" source/core.list) -lm -o /tmp/verify
     /tmp/verify
     /tmp/verify "$out/CDEMO.ELF"
     /tmp/verify "$out/MEMORY.ELF"

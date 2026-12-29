@@ -2,13 +2,14 @@
 # Host regression. Builds each configuration once, then runs every suite.
 #   WITH_RPCS3=1   require the RPCS3 submodule (RawSPU and decoder cross-check)
 #   ARM64=0        skip the AArch64 pass (needs a cross compiler and qemu-aarch64)
+#   SPU_ORACLE=dir RPCS3 tree with 3rdparty/asmjit, to compare the SPU with RPCS3's interpreter
 #   ORACLE=0       skip the PowerPC differential (needs a cross compiler and qemu-ppc64)
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")"
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 upstream=third_party/rpcs3
-core=(ppu ppu_cache ppu_jit guest_map elf64 self loader guest vfs)
+read -ra core < source/core.list
 cflags=(-std=c11 -ffp-contract=off -D_DEFAULT_SOURCE -O2 -Wall -Wextra -Werror -Iinclude)
 have_rpcs3=0
 if [[ -f "$upstream/rpcs3/Emu/Cell/PPUOpcodes.h" ]]; then have_rpcs3=1
@@ -97,15 +98,20 @@ suite() {
     python3 -B tests/mesh_variants.py "$g"
     $run "$dir/test_mesh" "$g"/{mesh,wide,array,point,badtex,badindex}.elf "$g"/{STRIP,FAN,QUADS}.ELF
     if [[ -x "$tmp/ppc/title.elf" || -f "$tmp/ppc/title.elf" ]]; then $run "$dir/test_runtime" "$tmp/ppc"; fi
+    program "${b[@]}" test_dma "$@"
+    python3 tools/spu_demo.py "$g/SPUDMA.ELF"
+    python3 tools/spu_demo.py "$g/SPU5.ELF" --multi
+    python3 tools/spu_demo.py "$g/SPUVEC.ELF" --vector
+    python3 tools/spu_demo.py "$g/SPUKERN.ELF" --multi --kernel
+    $run "$dir/test_dma" "$g/SPUDMA.ELF" "$g/SPU5.ELF" "$g/SPUVEC.ELF" "$g/SPUKERN.ELF"
+    program "${b[@]}" test_spu_diff "$@"
+    program "${b[@]}" test_spu_jit "$@"
+    if [[ -f "$tmp/spu-results" ]]; then $run "$dir/test_spu_diff" check "$tmp/spu-results"; fi
+    $run "$dir/test_spu_diff"
+    $run "$dir/test_spu_jit"
     if [[ $full == 1 ]]; then
-        program "${b[@]}" test_dma "$@"
-        python3 tools/spu_demo.py "$g/SPUDMA.ELF"
-        python3 tools/spu_demo.py "$g/SPU5.ELF" --multi
-        python3 tools/spu_demo.py "$g/SPUVEC.ELF" --vector
-        python3 tools/spu_demo.py "$g/SPUKERN.ELF" --multi --kernel
-        $run "$dir/test_dma" "$g/SPUDMA.ELF" "$g/SPU5.ELF" "$g/SPUVEC.ELF" "$g/SPUKERN.ELF"
         "$cxx" -std=gnu++23 -O2 -Iinclude "$@" tests/test_rpcs3_fields.cpp \
-            "$dir"/{rpcs3_ppu,rpcs3_platform,rpcs3_spu,rpcs3_platform_tid,ppu,guest_map}.o -lm -o "$dir/test_rpcs3_fields"
+            "$dir"/{rpcs3_ppu,rpcs3_platform,rpcs3_spu,rpcs3_platform_tid,platform,ppu,guest_map,spu,spu_cache,spu_jit,jit_memory}.o -lm -o "$dir/test_rpcs3_fields"
         $run "$dir/test_rpcs3_fields"
     fi
     echo "PASS: suite $(basename "$dir")"
@@ -118,11 +124,16 @@ if command -v "$ppc" >/dev/null; then
 else echo "SKIP: $ppc not installed, compiled guest title not built"; fi
 if [[ ${ORACLE:-1} == 1 ]] && command -v "$ppc" >/dev/null && command -v qemu-ppc64 >/dev/null; then
     "$ppc" -O1 -static -maltivec -mcpu=power7 -Itests tests/oracle_ppu.c -o "$tmp/oracle" 2>/dev/null
-    "${CC:-cc}" "${cflags[@]}" -Itests tests/test_ppu_diff.c source/{ppu,guest_map}.c -lm -o "$tmp/diff"
+    "${CC:-cc}" "${cflags[@]}" -Itests tests/test_ppu_diff.c source/{platform,ppu,guest_map}.c -lm -o "$tmp/diff"
     "$tmp/diff" gen "$tmp/cases"
     qemu-ppc64 -cpu power7 "$tmp/oracle" < "$tmp/cases" > "$tmp/results"
     "$tmp/diff" check "$tmp/cases" "$tmp/results"
 else echo "SKIP: PowerPC differential (install gcc-powerpc64-linux-gnu and qemu-user)"; fi
+
+asmjit=${SPU_ORACLE:-$upstream}
+if [[ $(uname -m) == x86_64 && -f "$asmjit/3rdparty/asmjit/asmjit/src/asmjit/asmjit.h" ]] &&
+    bash tools/spu_oracle.sh "$tmp/spu-oracle" "$asmjit"; then "$tmp/spu-oracle" > "$tmp/spu-results"
+else echo "SKIP: SPU differential (initialize RPCS3's 3rdparty/asmjit submodule or set SPU_ORACLE)"; fi
 
 suite "$tmp/portable" "${CC:-cc}" "${CXX:-c++}" 0 ""
 if [[ $have_rpcs3 == 1 ]]; then suite "$tmp/rpcs3" "${CC:-cc}" "${CXX:-c++}" 1 ""; fi
@@ -131,7 +142,7 @@ if [[ ${ARM64:-1} == 1 ]] && command -v aarch64-linux-gnu-gcc >/dev/null && comm
     if [[ $have_rpcs3 == 1 ]] && command -v aarch64-linux-gnu-g++ >/dev/null; then arm=1; fi
     suite "$tmp/arm64" aarch64-linux-gnu-gcc aarch64-linux-gnu-g++ "$arm" qemu-aarch64 -static
     if [[ -f "$tmp/cases" && -f "$tmp/results" ]]; then
-        aarch64-linux-gnu-gcc "${cflags[@]}" -static -Itests tests/test_ppu_diff.c source/{ppu,guest_map}.c -lm -o "$tmp/diff-arm64"
+        aarch64-linux-gnu-gcc "${cflags[@]}" -static -Itests tests/test_ppu_diff.c source/{platform,ppu,guest_map}.c -lm -o "$tmp/diff-arm64"
         qemu-aarch64 "$tmp/diff-arm64" check "$tmp/cases" "$tmp/results"
     fi
 else echo "SKIP: AArch64 pass (install gcc/g++-aarch64-linux-gnu and qemu-user)"; fi
@@ -158,7 +169,7 @@ for frame in "1 0" "2.2 0" "2.9 0" "4 0" "4 1" "4 2"; do
     test "$(wc -c < "$tmp/frame")" -eq 8294400
 done
 echo "PASS: Aurora opening, transition and all three views"
-"${CC:-cc}" "${cflags[@]}" tests/test_texture.c source/{ppu,ppu_cache,ppu_jit,guest_map,elf64,self,loader,vfs}.c -lm -o "$tmp/texture"
+"${CC:-cc}" "${cflags[@]}" tests/test_texture.c source/{platform,jit_memory,ppu,ppu_cache,ppu_jit,guest_map,elf64,self,loader,vfs}.c -lm -o "$tmp/texture"
 "$tmp/texture"
 "${CC:-cc}" -std=c11 -O2 -Wall -Wextra -Werror tests/test_audio_out.c -o "$tmp/audio-out"
 "$tmp/audio-out"
