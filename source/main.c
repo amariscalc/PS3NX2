@@ -1,3 +1,4 @@
+#define _POSIX_C_SOURCE 200809L
 // SPDX-License-Identifier: MIT
 #include <switch.h>
 #include <stdio.h>
@@ -67,40 +68,34 @@ static int run_copy(void) {
     return 0;
 }
 
-static void show_status(void) {
-    FILE *f = fopen(STATUS, "r");
-    char line[64];
-    if (f) {
-        if (fgets(line, sizeof line, f)) printf("Last GPU copy: %s", line);
-        fclose(f);
-    }
-    if (log_error) printf("Log error: %d\n", log_error);
-    puts("Y: schedule 64 KiB GPU copy on next launch");
-#ifdef PS3NX2_SHADERS
-    puts("R: schedule UAM2 triangle (6 seconds)");
-#else
-    puts("R: schedule color bars (6 seconds)");
-#endif
-}
 #endif
 #ifdef PS3NX2_UAM2
 #include "uam2_shader.h"
 #endif
 
 #define ROOT "sdmc:/switch/PS3NX2/"
-static char files[32][128] = {"BOOT.ELF"};
-static unsigned selected, count = 1;
+#include "aurora.h"
+#include <time.h>
+static Aurora ui;
+static void activity(const char *msg) {
+    memset(ui.result,0,sizeof ui.result);
+    snprintf(ui.result[0],sizeof ui.result[0],"%s",msg);
+}
 
 static void scan_files(void) {
     DIR *dir=opendir(ROOT);
     if (!dir) return;
     struct dirent *e;
-    while (count<32 && (e=readdir(dir))) {
+    while (ui.count<32 && (e=readdir(dir))) {
         size_t n=strlen(e->d_name);
-        if (n<5 || n>=sizeof files[0] || strcasecmp(e->d_name+n-4,".elf") ||
-            !strcasecmp(e->d_name,"BOOT.ELF") || strchr(e->d_name,'/') ||
-            strchr(e->d_name,':')) continue;
-        memcpy(files[count++],e->d_name,n+1);
+        if (n<5 || n>=sizeof ui.files[0] || strcasecmp(e->d_name+n-4,".elf") ||
+            strchr(e->d_name,'/') || strchr(e->d_name,':')) continue;
+        unsigned at=ui.count++;
+        if (!strcasecmp(e->d_name,"BOOT.ELF") && at) {
+            memcpy(ui.files[at],ui.files[0],sizeof ui.files[0]);
+            at=0;
+        }
+        memcpy(ui.files[at],e->d_name,n+1);
     }
     closedir(dir);
 }
@@ -108,26 +103,123 @@ static void scan_files(void) {
 static void boot_elf(void) {
     static GuestReport r;
     char path[192];
-    snprintf(path,sizeof path,ROOT "%s",files[selected]);
-    printf("Loading %s\n",path);
-    consoleUpdate(NULL);
+    snprintf(path,sizeof path,ROOT "%s",ui.files[ui.selected]);
+    if (!ui.count) { activity("No hay archivos ELF"); return; }
     const char *err = guest_run_file(path,&r);
     FILE *log=fopen(ROOT "last-run.txt","w");
     if (log) {
         fprintf(log,"PS3NX2 %s %s\n%s\nentry=%08X toc=%08X pc=%08X opcode=%08X steps=%llu last_sc=%llu exited=%d exit=%u\n%s\n",
-            PS3NX2_VERSION,files[selected],err ? err : ppu_status(r.status),
+            PS3NX2_VERSION,ui.files[ui.selected],err ? err : ppu_status(r.status),
             (unsigned)r.entry,(unsigned)r.toc,(unsigned)r.pc,(unsigned)r.opcode,
             (unsigned long long)r.steps,(unsigned long long)r.syscall_id,r.exited,(unsigned)r.exit_code,r.tty);
         fclose(log);
-    } else puts("Cannot write last-run.txt");
-    if (err) { puts(err); return; }
-    printf("Entry %08X TOC %08X\n%s\n", (unsigned)r.entry,(unsigned)r.toc,r.tty);
-    printf("%s after %llu steps | PC %08X op %08X\n",ppu_status(r.status),
-           (unsigned long long)r.steps,(unsigned)r.pc,(unsigned)r.opcode);
-    if (r.exited) printf("LV2 exit: %u\n",(unsigned)r.exit_code);
-    else if (r.opcode == 0x44000002u) printf("LV2 call: %llu\n",(unsigned long long)r.syscall_id);
+    }
+    activity(err ? err : ui.files[ui.selected]);
+    if (err) return;
+    snprintf(ui.result[1],192,"%s   /   %llu pasos   /   PC %08X   /   Op %08X",
+        ppu_status(r.status),(unsigned long long)r.steps,(unsigned)r.pc,(unsigned)r.opcode);
+    r.tty[strcspn(r.tty,"\r\n")]=0;
+    if (r.exited) snprintf(ui.result[2],192,"LV2 exit %u    %.140s",(unsigned)r.exit_code,r.tty);
+    else snprintf(ui.result[2],192,"Última llamada LV2   %llu",(unsigned long long)r.syscall_id);
 }
 
+static void diagnose(unsigned id) {
+    int ok=0;
+    if (id==0) {
+        ok=ppu_selftest();
+#ifdef PS3NX2_RPCS3
+        ok=ok && rpcs3_ppu_encoding_selftest();
+#endif
+    } else if (id==1) {
+#ifdef PS3NX2_RPCS3
+        ok=rpcs3_spu_selftest();
+#else
+        activity("SPU requiere RPCS3"); return;
+#endif
+    } else ok=elf64_selftest();
+    const char *names[]={"PPU","SPU local store","ELF + PPU"};
+    activity(names[id]);
+    strcpy(ui.result[1],ok?"PASS":"FAIL");
+}
+
+static void schedule(unsigned display) {
+#ifdef PS3NX2_DRAKO3D
+    if (!save_line(REQUEST,display ? PS3NX2_VERSION " display" : PS3NX2_VERSION)) {
+        activity("Error al escribir en la SD"); return;
+    }
+    activity(display?"Prueba gráfica programada":"Copia GPU de 64 KiB programada");
+    strcpy(ui.result[1],"Pulsa + y vuelve a abrir PS3NX2.");
+#else
+    (void)display;
+    activity("Drako3D desactivado");
+#endif
+}
+
+static void input(u64 k) {
+    if(k & (HidNpadButton_Up|HidNpadButton_Down)) {
+        ui.tab=(ui.tab+(k&HidNpadButton_Down?1:2))%3;
+        ui.test=0;
+    } else if(k & (HidNpadButton_Left|HidNpadButton_Right)) {
+        unsigned n=ui.tab==0?ui.count:ui.tab==1?3:2;
+        unsigned *index=ui.tab?&ui.test:&ui.selected;
+        if(n) *index=(*index+(k&HidNpadButton_Right?1:n-1))%n;
+    } else if(k&HidNpadButton_A) {
+        if(!ui.tab) boot_elf();
+        else if(ui.tab==1) diagnose(ui.test);
+        else schedule(!ui.test);
+    } else if(k&HidNpadButton_ZL) boot_elf();
+    else if(k&HidNpadButton_ZR) diagnose(1);
+    else if(k&HidNpadButton_X) diagnose(2);
+    else if(k&HidNpadButton_R) schedule(1);
+    else if(k&HidNpadButton_Y) schedule(0);
+#ifdef PS3NX2_UAM2
+    else if(k&HidNpadButton_L) {
+        size_t bytes=0;
+        activity(ps3nx2_uam2_compute_test(&bytes)?"UAM2 PASS":"UAM2 FAIL");
+    }
+#endif
+    else if(k&HidNpadButton_B) {
+        PlatformProbe p=platform_probe_run();
+        activity(platform_probe_ok(&p)?"Sistema   /   PASS":"Sistema   /   FAIL");
+        snprintf(ui.result[1],192,"ABI %zu bits    Heap %zu KiB    Atomics %s",p.pointer_bits,p.heap_bytes/1024,p.atomic64_ok?"OK":"FAIL");
+        snprintf(ui.result[2],192,"Reloj %s    Hilos %s",p.clock_ok?"OK":"FAIL",p.thread_ok?"OK":"FAIL");
+    }
+}
+
+static Framebuffer fb;
+static int width=AURORA_W, height=AURORA_H;
+static int open_fb(void) {
+    NWindow *win=nwindowGetDefault();
+    if(!win) return 0;
+    for(int attempt=0;attempt<2;attempt++) {
+        if(attempt) { width=1280; height=720; }
+        nwindowSetDimensions(win,width,height);
+        if(R_FAILED(framebufferCreate(&fb,win,width,height,PIXEL_FORMAT_RGBA_8888,2))) continue;
+        if(R_SUCCEEDED(framebufferMakeLinear(&fb))) return 1;
+        framebufferClose(&fb);
+    }
+    return 0;
+}
+static int show(double t) {
+    const uint32_t *pixels=aurora_render(&ui,t);
+    u32 stride=0;
+    unsigned char *dst=framebufferBegin(&fb,&stride);
+    if(!dst) return 0;
+    if(stride<(u32)width*4) { framebufferEnd(&fb); return 0; }
+    for(int y=0;y<height;y++) {
+        uint32_t *row=(uint32_t*)(dst+(size_t)y*stride);
+        const uint32_t *src=pixels+(y*AURORA_H/height)*AURORA_W;
+        if(width==AURORA_W) memcpy(row,src,width*4);
+        else for(int x=0;x<width;x++) row[x]=src[x*AURORA_W/width];
+    }
+    framebufferEnd(&fb);
+    return 1;
+}
+static double seconds(void) {
+    struct timespec t={0};
+    clock_gettime(CLOCK_MONOTONIC,&t);
+    return t.tv_sec+t.tv_nsec/1e9;
+}
 int main(int argc, char **argv) {
     (void)argc; (void)argv;
 #ifdef PS3NX2_DRAKO3D
@@ -140,91 +232,38 @@ int main(int argc, char **argv) {
         ps3_trace(sent ? "Display submitted" : "Display failed", sent ? 0 : 1);
         return 0;
     }
-    ps3_trace("BEGIN consoleInit", 0);
+    ps3_trace("BEGIN Aurora",0);
+    FILE *f=fopen(STATUS,"r");
+    strcpy(ui.gpu,"Sin resultados");
+    if(f) {
+        if(fgets(ui.gpu,sizeof ui.gpu,f)) ui.gpu[strcspn(ui.gpu,"\r\n")]=0;
+        fclose(f);
+    }
 #endif
-    if (!consoleInit(NULL)) return 1;
-#ifdef PS3NX2_DRAKO3D
-    ps3_trace("END consoleInit", 0);
-#endif
-    padConfigureInput(1, HidNpadStyleSet_NpadStandard);
+    scan_files();
+    activity("Biblioteca lista");
+    strcpy(ui.result[1],"Selecciona un ejecutable con la cruceta.");
+    if(!aurora_init()) return 1;
+    if(!open_fb()) { aurora_free(); return 1; }
+    padConfigureInput(1,HidNpadStyleSet_NpadStandard);
     PadState pad;
     padInitializeDefault(&pad);
-    printf("PS3NX2 " PS3NX2_VERSION " - diagnostics\n");
-    printf("Author: @amariscalc\nArchitecture: AArch64 / libounce\n");
-#ifdef PS3NX2_RPCS3
-    printf("D-pad up: isolated SPU test\n");
-    printf("PPU fields and dispatch lookup: RPCS3\nExecution: experimental interpreter\n");
-#else
-    printf("PPU fields: local bootstrap (upstream disabled)\n");
-#endif
-#ifdef PS3NX2_DRAKO3D
-    ps3_trace("Menu ready", 0);
-    show_status();
-    int first_frame = 1;
-#else
-    printf("Graphics: not enabled (WITH_DRAKO3D=1)\n");
-#endif
-#ifdef PS3NX2_UAM2
-    printf("Shaders: UAM2 runtime; L: compile synthetic compute shader\n");
-#else
-    printf("Shaders: not enabled (WITH_UAM2=1)\n");
-#endif
-    printf("No PS3 game execution or RSX renderer yet.\n\n");
-    scan_files();
-    printf("D-pad left/right: select | ZL: run BOOT.ELF\nA: execute synthetic PowerPC program\nX: load and interpret synthetic ELF\nB: test host runtime capabilities\n+ : return to hbmenu\n\n");
-    while (appletMainLoop()) {
+    double start=seconds();
+    int intro=1,rc=0;
+    while(appletMainLoop()) {
         padUpdate(&pad);
-        u64 down = padGetButtonsDown(&pad);
-        if (down & HidNpadButton_Plus) break;
-        if (down & (HidNpadButton_Left|HidNpadButton_Right)) {
-            selected=(selected+((down&HidNpadButton_Right)?1:count-1))%count;
-            printf("ELF %u/%u: %s\n",selected+1,count,files[selected]);
+        u64 k=padGetButtonsDown(&pad);
+        double t=seconds()-start;
+        if(intro) {
+            if(t>=3.45 || (t>0.6 && k)) intro=0;
+        } else {
+            if(k&HidNpadButton_Plus) break;
+            if(!k) { svcSleepThread(16000000); continue; }
+            input(k);
         }
-        if (down & HidNpadButton_ZL) boot_elf();
-#ifdef PS3NX2_RPCS3
-        if (down & HidNpadButton_Up) printf("SPU local store: %s\n",rpcs3_spu_selftest() ? "PASS" : "FAIL");
-#endif
-        if (down & HidNpadButton_A) {
-#ifdef PS3NX2_RPCS3
-            printf("RPCS3 opcode encoder: %s\n",
-                   rpcs3_ppu_encoding_selftest() ? "PASS" : "FAIL");
-#endif
-            printf("PPU test (expected result 42): %s\n", ppu_selftest() ? "PASS" : "FAIL");
-        }
-#ifdef PS3NX2_DRAKO3D
-        if (down & HidNpadButton_R) {
-            puts(save_line(REQUEST, PS3NX2_VERSION " display")
-                 ? "Display scheduled. Press + and relaunch."
-                 : "Cannot save request on SD.");
-        } else if (down & HidNpadButton_Y) {
-            puts(save_line(REQUEST, PS3NX2_VERSION)
-                 ? "Scheduled. Press + and relaunch twice to see the result."
-                 : "Cannot save request on SD.");
-        }
-#endif
-#ifdef PS3NX2_UAM2
-        if (down & HidNpadButton_L) {
-            size_t bytes = 0;
-            int ok = ps3nx2_uam2_compute_test(&bytes);
-            printf("UAM2 compute shader to DKSH: %s (%zu bytes)\n",
-                   ok ? "PASS" : "FAIL", bytes);
-        }
-#endif
-        if (down & HidNpadButton_X)
-            printf("ELF loader + PPU (expected 42): %s\n", elf64_selftest() ? "PASS" : "FAIL");
-        if (down & HidNpadButton_B) {
-            PlatformProbe probe = platform_probe_run();
-            platform_probe_print(stdout, &probe);
-        }
-#ifdef PS3NX2_DRAKO3D
-        if (first_frame) ps3_trace("BEGIN first consoleUpdate", 0);
-#endif
-        consoleUpdate(NULL);
-#ifdef PS3NX2_DRAKO3D
-        if (first_frame) ps3_trace("END first consoleUpdate", 0);
-        first_frame = 0;
-#endif
+        if(!show(intro?t:4.0)) {rc=1;break;}
     }
-    consoleExit(NULL);
-    return 0;
+    framebufferClose(&fb);
+    aurora_free();
+    return rc;
 }

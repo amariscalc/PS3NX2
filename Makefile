@@ -6,7 +6,7 @@ endif
 TOPDIR ?= $(CURDIR)
 include $(DEVKITPRO)/libounce/switch2_rules
 TARGET := PS3NX2
-APP_VERSION := 0.4.0
+APP_VERSION := 0.5.0-alpha.1
 DEFINES += -DPS3NX2_VERSION=\"$(APP_VERSION)\"
 BUILD := build
 SOURCES := source
@@ -37,11 +37,11 @@ CFLAGS := -std=c11 -O2 -g -Wall -Wextra -ffunction-sections $(ARCH) $(DEFINES) $
 CXXFLAGS := $(filter-out -std=c11,$(CFLAGS)) -std=gnu++23 -fno-rtti -fno-exceptions
 ASFLAGS := -g $(ARCH)
 LDFLAGS := -specs=$(DEVKITPRO)/libnx/switch.specs -g $(ARCH) -Wl,-Map,$(notdir $*.map)
-LIBS := -lnx
+LIBS := -lnx -lm
 LIBDIRS := $(PORTLIBS) $(LIBNX)
 ifeq ($(WITH_DRAKO3D),1)
 LIBDIRS := $(TOPDIR)/third_party/drako3d $(LIBDIRS)
-LIBS := -ldrako3dd -lnx
+LIBS := -ldrako3dd -lnx -lm
 DRAKO_DEP := drako3d-static
 DRAKO_LINK_DEP := $(TOPDIR)/third_party/drako3d/lib/libdrako3dd.a
 endif

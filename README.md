@@ -2,11 +2,17 @@
 
 Experimental native PlayStation 3 emulation research for Nintendo Switch 2, by **@amariscalc**.
 
-## 0.4.0 experimental runtime
+## Aurora preview
 
-With the existing `ounce-devkit-ps3nx2:uam2` image and initialized RPCS3 and Drako3D submodules, run `bash package-040.sh` from WSL. It uses a separate Clang container to cross-compile one freestanding C function and verifies its return value with the local interpreter before building the NRO. Copy the contents of `release-040/switch/PS3NX2` to `sdmc:/switch/PS3NX2` after backing up any files with matching names.
+The opening, typography, northern lights and sidebar are adapted from [NUPlay Aurora](https://github.com/amariscalc/NUPlay/tree/5799a7400b24a08c909fe0b318abfe0fb8a8a7dc/source/v29). See [credits and font licenses](docs/aurora/NOTICE.txt). The launcher uses a linear framebuffer. Drako3D sessions still run independently on the next launch.
 
-Use left/right on the D-pad to select a file and ZL to run. The list includes BOOT.ELF and up to 31 other ELF files in that folder. Each run replaces last-run.txt in the same directory.
+Press any button after 0.6 seconds to skip the opening. Use up/down for Library, Diagnostics or Graphics, left/right to select and A to launch. ZL runs the selected ELF, ZR tests the SPU, X tests the loader and B checks the system. R schedules presentation, Y schedules a GPU copy and + exits. Diagnostics include the PPU test. Runtime UAM2 compilation remains optional.
+
+## Experimental runtime
+
+With the existing `ounce-devkit-ps3nx2:uam2` image and initialized RPCS3 and Drako3D submodules, run `bash package-050.sh` from WSL. It uses a separate Clang container to cross-compile one freestanding C function and verifies its return value with the local interpreter before building the NRO. Copy the contents of `release-050/switch/PS3NX2` to `sdmc:/switch/PS3NX2` after backing up any files with matching names.
+
+Use left/right on the D-pad to select a file and ZL to run. The list includes up to 32 ELF files in that folder. Each run replaces last-run.txt in the same directory.
 
 | Program | Expected LV2 exit | Exercises |
 | --- | ---: | --- |
@@ -14,7 +20,7 @@ Use left/right on the D-pad to select a file and ZL to run. The list includes BO
 | CDEMO.ELF | 73 | Clang-generated PPC64 leaf function with a custom startup stub |
 | MEMORY.ELF | 73 | Allocate 64 KiB, store and load a word, free and compare available memory |
 
-The CPU core adds selected integer, single-precision and vector operations. Floating point uses host rounding without FPSCR emulation. The VMX subset handles aligned vector block transfers, XOR and wrapping byte addition. The graphics test still runs independently of the PPU. Press D-pad up to run an isolated SPU test with 256 KiB of local storage using the pinned RPCS3 opcode fields. It covers ILA, AI, A, STQD, LQD and a test stop code. PPU to SPU scheduling, DMA, general C runtime, PSL1GHT library services and RSX commands remain unimplemented.
+The CPU core adds selected integer, single-precision and vector operations. Floating point uses host rounding without FPSCR emulation. The VMX subset handles aligned vector block transfers, XOR and wrapping byte addition. The graphics test still runs independently of the PPU. Press ZR to run an isolated SPU test with 256 KiB of local storage using the pinned RPCS3 opcode fields. It covers ILA, AI, A, STQD, LQD and a test stop code. PPU to SPU scheduling, DMA, general C runtime, PSL1GHT library services and RSX commands remain unimplemented.
 
 ## Boot a freestanding PPU ELF
 
@@ -42,7 +48,7 @@ git submodule update --init --recursive
 bash switch2.sh 2>&1 | tee build-ps3nx2.log
 ```
 
-Expected output: `PS3NX2.nro`. Run through your existing homebrew environment. Press **A** to check the RPCS3 encoder and run the synthetic PPU test; **X** tests the ELF loader followed by interpretation; **B** runs the runtime diagnostic; **+** exits. The diagnostic only uses ordinary application memory and reports lock-free atomics separately from functional success.
+Expected output: `PS3NX2.nro`. Run through your existing homebrew environment. Choose PPU in Diagnostics to check the RPCS3 encoder and run the synthetic PPU test; **X** tests the ELF loader followed by interpretation; **B** runs the runtime diagnostic; **+** exits. The diagnostic only uses ordinary application memory and reports lock-free atomics separately from functional success.
 
 To include the experimental Drako3D device probe and statically build the upstream debug library for Switch 2, run:
 

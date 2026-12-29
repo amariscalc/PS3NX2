@@ -80,3 +80,11 @@ if [[ -x "$tmp/guest-rpcs3" ]]; then
     "$tmp/core-rpcs3" "$tmp/MEMORY.ELF"
     if [[ -n "${C_GUEST:-}" ]]; then "$tmp/core-rpcs3" "$C_GUEST"; fi
 fi
+
+"${CC:-cc}" -std=c11 -O2 -Wall -Wextra -Werror -Iinclude -DPS3NX2_VERSION='"preview"' \
+    -DPS3NX2_DRAKO3D -DPS3NX2_SHADERS source/aurora.c tests/preview_aurora.c -lm -o "$tmp/preview"
+for frame in "1 0" "2.2 0" "2.9 0" "4 0" "4 1" "4 2"; do
+    "$tmp/preview" $frame > "$tmp/frame"
+    test "$(wc -c < "$tmp/frame")" -eq 8294400
+done
+echo "PASS: Aurora opening, transition and all three views"

@@ -1,0 +1,7 @@
+PS3NX2 Aurora
+Original NUPlay UI by amariscalc and contributors, distributed under the Unlicense.
+https://github.com/amariscalc/NUPlay/tree/5799a7400b24a08c909fe0b318abfe0fb8a8a7dc/source/v29
+
+Adapted inspector_hybrid.c and intro.h for the PS3NX2 ELF launcher.
+The generated font_ui.h is unchanged. Figtree and Julius Sans One use the
+SIL Open Font License. See the accompanying font notices for details.
