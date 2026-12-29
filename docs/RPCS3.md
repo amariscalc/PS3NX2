@@ -2,11 +2,15 @@
 
 Upstream is pinned at 127867be7ace3eb40b2bdc0ac0b2e75bfedce18b. Initialize sources with `git submodule update --init --recursive`.
 
-## Current linked subset
+## Current use
 
-The C++23 adapter includes RPCS3's original `Emu/Cell/PPUOpcodes.h` and uses its `ppu_opcode_t` field accessors and the original `ppu_decoder<ppu_itype>` lookup table from `PPUAnalyser.h` to classify each instruction in the existing C interpreter. Unrecognized or unimplemented instructions stop before execution. The bridge provides the two platform symbols required by this subset: a main thread ID (using the public libounce thread-ID call on Switch 2) and a fail-fast range error handler. It also checks fixed instruction encodings against RPCS3's `ppu_instructions` helpers. Existing guest memory, instruction execution and stop/budget behavior remain local. RPCS3's complete interpreter, execution functions, JIT, LV2, SPU and RSX are **not linked**. Host tests exercise all 131,072 lookup keys, check known instruction classes, compare 65,536 deterministic instruction words and rerun the previous PPU/ELF regression suite in both modes. The optional UAM2 runtime adapter compiles a fixed original SPIR-V compute shader and checks the output container; native linking and execution are still unverified.
+PPU execution, loading and the runtime library are local C code. RPCS3 is used in three ways:
 
-The native build defaults to `WITH_RPCS3=1`; `WITH_RPCS3=0` brings back the original standalone build. The optional Drako3D adapter builds against its pinned public API and statically links the debug library when `WITH_DRAKO3D=1`. Its bounded buffer transfer is not an RSX renderer. It must still be validated on the real device.
+- `source/rpcs3_spu.cpp` includes `SPUOpcodes.h` for RawSPU decoding, and is linked into the NRO.
+- `source/rpcs3_ppu.cpp` includes `PPUOpcodes.h` and `PPUAnalyser.h`. The host tests require the local decoder to agree with `ppu_decoder<ppu_itype>` on all 131,072 keys, apart from eciwx, ecowx and the privileged dcbi.
+- `PPUModule.cpp`, `Modules/sys*.cpp` and `lv2/*` at the pinned revision are the behavioral reference for NIDs, PRX linking, process startup and error codes. No code from those files is copied.
+
+Instruction semantics are compared with QEMU's PowerPC emulation instead of RPCS3's interpreter, which cannot be linked without its memory manager, configuration and LLVM layers. `tests/oracle_ppu.c` runs one instruction with a complete register image, `tests/test_ppu_diff.c` generates and checks the cases. Excluded from the comparison: Cell-only vector transfers, estimates, reservations, dcbz, SPR moves and lmw/stmw, which have unit tests or no exact reference.
 
 ## Next integration boundary
 

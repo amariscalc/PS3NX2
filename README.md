@@ -1,16 +1,16 @@
 <p align="center"><img src="assets/banner.svg" alt="PS3NX2 Aurora" width="100%"></p>
 
 <p align="center">
-<img src="https://img.shields.io/badge/version-0.5.0--alpha.14-7667db?style=flat-square" alt="Version">
+<img src="https://img.shields.io/badge/version-0.5.0--alpha.15-7667db?style=flat-square" alt="Version">
 <img src="https://img.shields.io/badge/platform-Nintendo%20Switch%202-139cb4?style=flat-square" alt="Platform">
 <img src="https://img.shields.io/badge/language-C%20%2F%20C%2B%2B-345b9e?style=flat-square" alt="Language">
 <img src="https://img.shields.io/badge/status-experimental-d49b43?style=flat-square" alt="Experimental">
 </p>
 
-<p align="center"><strong>Nintendo Switch 2 homebrew</strong> · 0.5.0-alpha.14 · <a href="https://github.com/amariscalc">@amariscalc</a></p>
+<p align="center"><strong>Nintendo Switch 2 homebrew</strong> · 0.5.0-alpha.15 · <a href="https://github.com/amariscalc">@amariscalc</a></p>
 <p align="center"><a href="#aurora-interface">Gallery</a> · <a href="#current-capabilities">Capabilities</a> · <a href="#quick-start">Quick start</a> · <a href="#controls">Controls</a> · <a href="#validation">Validation</a> · <a href="#build">Build</a> · <a href="#architecture">Architecture</a></p>
 
-**PS3NX2 Aurora** is an experimental native PlayStation 3 emulation research project for Nintendo Switch 2. It combines a graphical ELF library with a bounded PowerPC interpreter, selected RPCS3 opcode definitions, experimental RawSPU execution, software RSX triangles, stereo audio, guest display output and native GPU diagnostics. It is not a complete RPCS3 port and cannot currently run commercial PS3 games.
+**PS3NX2 Aurora** is an experimental native PlayStation 3 emulation research project for Nintendo Switch 2. It combines a graphical library with a Cell PPU core, an executable and PRX loader, a PS3 runtime library, experimental RawSPU execution, software RSX triangles, stereo audio and native GPU diagnostics. It is not a complete RPCS3 port, and no commercial PS3 game has been run on it.
 
 ## Pulse Drop
 
@@ -45,21 +45,23 @@ These are unscaled 256 × 144 framebuffer captures from the host runner. The gue
 | Component | Current implementation |
 | --- | --- |
 | Aurora | Animated opening, sidebar, library, diagnostics, graphics, PNG covers and disc metadata |
-| PPU | 55 scalar memory forms, selected integer, single and double floating-point operations and VMX instructions; static PPC64 ELF execution |
-| Recompiler | Experimental ARM64 cache for up to 32 blocks of 4–16 instructions. Handles ADDI, ADDIS, ORI, ORIS, XORI, XORIS, MULLI, ADD, SUBF, MULLD, AND, OR and XOR. Falls back to the interpreter when no executable buffer is available |
-| PPU threads | One main context and up to seven workers with separate registers, stacks and TLS pointers. LV2 create, start, exit, yield, join, detach, join state and stack queries |
+| PPU | Full user-mode Cell instruction set: 64-bit integer, load/store including string, byte-reversed and reservation forms, scalar floating point, AltiVec and the Cell unaligned vector transfers. The decoder agrees with RPCS3's table on all 131,072 lookup keys |
+| Recompiler | Predecoded block cache with 4 KiB invalidation, always available. ARM64 backend compiles any cached block: frequent integer, compare, transfer and branch forms inline, everything else through the interpreter handler. Needs libkaihen, falls back to the cache otherwise |
+| PRX modules | Relocatable modules with nine relocation types, import and export linking in both directions, late binding, start and stop entry points and unloading |
+| Runtime library | Host implementation of sysPrxForUser: TLS, lightweight mutexes and condition variables, threads, heap, strings, formatted output, spinlocks and module control, plus cellSysmodule and the cellSysutil and video output queries used during startup |
+| PPU threads | Up to 64 contexts with separate stacks, TLS blocks and priorities. Create, start, exit, yield, join, detach and one-time initialization |
 | Synchronization | 32/64-bit load-reserve and store-conditional, CR0 status, serialized sync, isync and eieio |
 | SPU | Up to five cooperative RawSPU contexts with independent local stores, mailboxes and synchronous aligned MFC GET/PUT. Word operations include addition, subtraction, bitwise logic and signed/unsigned comparisons. Immediate and indexed loads and stores, multiply, rotate, shifts, SELB, bit counts, linked branches and indirect returns |
-| LV2 | Selected process, memory, TTY, RawSPU and read-only filesystem calls |
-| ELF | Big-endian ELF64, direct or descriptor entry, PRX import inspection and selected sys_libc, sys_fs, cellGcmSys, cellAudio and sys_io bindings |
-| Storage | Scoped read-only VFS, file open/read/seek/close, stat and fstat. ISO member reads and seeks stay within file extents |
+| LV2 | Process, memory, containers, shared memory, page attributes, timers, TTY, RawSPU, module and filesystem calls. Unknown calls stop with a trace |
+| ELF | Sparse mapping of big-endian PPC64 executables up to 512 MiB of address space, process parameters, TLS template, function and variable imports. Development SELF containers, plain or zlib. Encrypted SELF files are identified and never processed |
+| Storage | Scoped read-only VFS for `/dev_bdvd/PS3_GAME`, `/app_home`, `/dev_hdd0`, `/dev_usb000` and `/dev_flash`: open, read, seek, close, stat, fstat and directory listing, from folders or ISO members |
 | Guest display | GCM address and offset translation within the initial mapping, current display ID, synchronous flips, eight buffer slots and 8 MiB of local video memory. Linear big-endian XRGB pixels scaled to the Switch framebuffer |
 | RSX | NV4097 surface A, scissor, color and depth clears, triangle lists, strips, fans and quads from immediate or array data, indexed draws with primitive restart, six-plane clipping, perspective-correct interpolation, color masks, additive blending with separate factors and Z24 depth comparison |
 | Shaders | Vertex inputs, constants and 32 temporary registers. MOV, MUL, ADD, MAD, DP3, DPH, DP4, DST, MIN, MAX, comparisons, sign, fraction, floor and saturation. Fragment MOV from diffuse color or TEX from unit 0 |
 | Textures | Linear and power-of-two swizzled A1R5G5B5, A4R4G4B4, R5G6B5, A8R8G8B8 and D8R8G8B8. Nearest and bilinear sampling with wrap or edge clamping |
 | Audio | One stereo or eight-channel cellAudio port. AddData uses the port layout. Add2chData and Add6chData use fixed input widths. The mixer outputs 256-frame stereo PCM blocks to an eight-page libounce audout queue |
-| LV2 synchronization | Mutexes, semaphores, event flags, finite waits, sleep and timebase frequency. Virtual time advances one microsecond per instruction with idle jumps |
-| Event queues | Eight process-local FIFO queues with up to 127 events each and 16 local ports. Blocking receive, timed waits, batch reads, drain, disconnect and forced destruction |
+| LV2 synchronization | Mutexes, semaphores, condition variables, reader/writer locks, event flags, finite waits, sleep and timers connected to event queues. Bundled programs use a virtual clock, disc titles the console clock |
+| Event queues | 64 process-local FIFO queues with up to 127 events each and 64 local ports. Blocking receive, timed waits, batch reads, drain, disconnect and forced destruction |
 | Controller | One pad with digital buttons, both analog sticks and cellPadGetInfo2. Missing analog callbacks return centered axes |
 | Graphics diagnostics | Independent Drako3D transfer and presentation tests; optional UAM2 shader compilation |
 
@@ -73,7 +75,7 @@ Aurora scans up to 64 entries across the application directory, `homebrew/` and 
 
 ### Inspect a disc image
 
-Check the image on Linux or WSL before copying it to the console. The first command only inspects the image. The optional second command runs an eligible ELF in the bounded portable interpreter without graphics output, audio output, live input or RawSPU support.
+Check the image on Linux or WSL before copying it to the console. The first command only inspects the image. The second runs an eligible executable on the PC, without graphics, audio, input or RawSPU support, for up to two billion instructions.
 
 ```bash
 bash disc-info.sh "/path/to/game.iso"
@@ -83,15 +85,17 @@ bash disc-info.sh "/path/to/game.iso" --run
 | Result | Meaning |
 | --- | --- |
 | `PPC64 ELF candidate` | Recognized a big-endian PPC64 header. The loader still checks segments, entry and imports. |
-| `SELF container unsupported` | The executable is a SELF container. Execution stops before loading. |
+| `Development SELF candidate` | The container stores its segments in the clear and can be loaded. |
+| `Encrypted SELF` | A retail container. PS3NX2 contains no keys and does not decrypt it. |
+| `Decrypted PPC64 ELF supplied beside the image` | An ELF you provided replaces the encrypted boot file. Game data still comes from the image. |
 | `Unknown boot format` | The boot header was not recognized. |
 | `ISO: PS3_GAME unavailable` | The primary directory does not expose a readable PS3_GAME folder. |
 
-For SELF files, the inspector reports visible header metadata only. A readable ELF program table can reveal the target machine (21 means PPC64), the highest exclusive load address and the presence of dynamic, TLS or PRX headers. The range check compares the highest address with the 320 MiB image ceiling. `load_memsz_sum` and `tls_memsz_sum` sum the declared segment sizes separately. They do not measure host RAM use. It does not establish compatibility. SELF execution stays disabled even when the headers are readable. The console writes the same report to `last-run.txt` when you select the card.
+For an image with an encrypted boot file, place an already decrypted ELF that you are entitled to use in the same folder, named after the title ID (`BLUS30099.ELF`) or after the image (`game.ELF` for `game.iso`). Module files such as `USRDIR/*.sprx` follow the same rule: development containers and plain modules load, encrypted ones return an error to the guest.
 
-The tool returns 0 for an eligible header or a completed guest run, 2 for an unsupported image and 3 for a guest that failed to load or stopped without exiting. The guest exit code is printed separately.
+The tool returns 0 for an eligible header or a completed guest run, 2 for an unsupported image and 3 for a guest that failed to load or stopped without exiting.
 
-Put the image in `sdmc:/switch/PS3NX2/games/` and press **−** to rescan. Select the card and press **A**. Aurora reads `PARAM.SFO` and `ICON0.PNG` when available. It looks for a plain ELF in `PS3_GAME/USRDIR/BOOT.ELF`, then `EBOOT.BIN`. An **ISO INFO** card displays the reason execution is unavailable and writes it to `last-run.txt`.
+Put the image in `sdmc:/switch/PS3NX2/games/` and press **−** to rescan. Select the card and press **A**. Press **+** to stop a running title. Every run writes `last-run.txt` with the outcome, loader and engine statistics, registers, the first missing import and the last 48 service calls.
 
 The reader supports 2,048-byte sectors and contiguous files in an ISO 9660 primary volume. It does not support UDF-only, split, encrypted or multi-extent files. Commercial game compatibility is unverified. A recognized title or cover does not imply the game can boot.
 
@@ -121,7 +125,8 @@ These are expected results for bundled deterministic programs, not a claim that 
 | Program | Expected exit | Coverage |
 | --- | ---: | --- |
 | Aurora ISO | 83 | Synthetic disc fixture with a static ELF in EBOOT.BIN. One file opened, four bytes read |
-| WIDE.ELF | 42 | Pulse Drop with five load segments, a high entry descriptor, static TLS and PRX imports. The synthetic image ends at 0x1034e660, declares 12,706,600 bytes across its load segments and initializes 276 bytes of main-thread TLS. It uses a 287 MiB arena. Its segment locations and code are specific to this demo. |
+| RuntimeLab.iso | 42 | Compiled PS3-style title in a zlib development SELF: startup code, TLS, heap, formatted output, four workers with lightweight locks, timers, containers, shared memory, disc files, a PRX module and five integer, floating-point and AltiVec kernels. TTY must show `KERNELS 44abd3a119ced896` |
+| WIDE.ELF | 42 | Pulse Drop with five load segments, a high entry descriptor, static TLS and PRX imports. The image ends at 0x1034e660 and commits about 78 MiB including video memory |
 | PULSE.ELF | 42 | Ten rounds, 15 imports, 600 pad reads and flips, 7,200 triangles, eight audio blocks per catch |
 | QUEUE.ELF | 42 | Seven PPU workers, queue capacity, batch receive, drain, timeout, wakeups and joins |
 | SPUKERN.ELF | 42 | Five RawSPUs executing a vector subroutine, 230 SPU steps and 80 bytes of DMA in each direction |
@@ -146,7 +151,7 @@ These are expected results for bundled deterministic programs, not a claim that 
 
 After the opening, `intro.txt` records mean CPU rendering and framebuffer submission times (including waits), the slowest combined frame and the count above 20 ms. These timings include the first library frame and do not measure display refresh.
 
-Execution reports in `last-run.txt` include vertices, indices, clipped primitives, textured fragments, native block and instruction counts, triangles, fragments, stereo blocks, RSX method and clear counts, last method, frame dimensions, pad reads, the final PPU thread ID, workers created, context switches and accepted joins. A `DEADLOCK` stop means a join is pending with no runnable PPU context. GPU diagnostics use sdmc:/PS3NX2-gpu.log.
+A `DEADLOCK` stop means every guest thread waits for an event that cannot arrive. GPU diagnostics use sdmc:/PS3NX2-gpu.log.
 
 ## Build
 
@@ -170,11 +175,19 @@ git -C third_party/drako3d apply ../../docs/ampere-trace.patch
 bash build-gpu.sh
 ```
 
+The native recompiler needs libkaihen, which implements libounce's JIT mapping hooks. The build detects it in `$DEVKITPRO/portlibs/switch2` and prints a notice when it is missing. Install it with `sudo dkp-pacman -S libkaihen` from the [ounce repository](https://github.com/ouncebrew/pacman).
+
 See [UAM2 setup](docs/UAM2.md) for optional runtime compilation. Host regression tests:
 
 ```bash
 WITH_RPCS3=1 bash test-host.sh
 ```
+
+With `gcc-powerpc64-linux-gnu`, `gcc-aarch64-linux-gnu`, `g++-aarch64-linux-gnu` and `qemu-user` installed, the same script also:
+
+- compares 23,232 single-instruction cases over 484 encodings with a PowerPC CPU emulated by QEMU,
+- repeats every suite on emulated AArch64, where PPU blocks run as native ARM64 code,
+- compiles a PS3-style program and a PRX module, and runs them from ELF, SELF, zlib SELF and ISO.
 
 Host tests do not establish native GPU or NRO compatibility. The repository includes a [host Aurora preview renderer](tests/preview_aurora.c).
 
@@ -184,36 +197,48 @@ Host tests do not establish native GPU or NRO compatibility. The repository incl
 | --- | --- |
 | include/iso9660.h, source/vfs.c | ISO volume discovery, directory traversal and bounded guest file access |
 | source/aurora.c, source/catalog.c | UI and library |
-| source/ppu.c, source/rpcs3_ppu.cpp | PPU interpreter and RPCS3 opcode bridge |
+| source/ppu.c, source/ppu_fpu.inc, source/ppu_vmx.inc | PPU instruction handlers and decoder |
+| source/ppu_cache.c, source/ppu_jit.c | Predecoded blocks, invalidation and the ARM64 backend |
+| source/guest_map.c | Sparse guest address space |
+| source/self.c, source/elf64.c, source/loader.c | Containers, validation, mapping, relocation and linking |
+| source/hle.inc, tools/gen_hle.py | Runtime library and its NID table |
+| source/memory.inc | LV2 memory, containers, shared blocks and the runtime heap |
+| source/report.c | Run report |
+| source/rpcs3_ppu.cpp | RPCS3 decoder used as a cross-check |
 | source/display.inc, source/rsx.inc | GCM and pad calls, bounded command reader and software color clears |
 | source/geometry.inc, source/mesh.inc | Rasterizer, shader decoders, array fetch and homogeneous clipping |
 | source/texture.inc, source/blend.inc | Texture layouts, filtering, blend factors and write masks |
-| source/ppu_jit.inc | ARM64 block emitter and Linux x86-64 parity backend |
 | source/audio.inc, source/audio_out.inc | Port state, channel downmix, sample conversion and native buffer ownership |
 | source/queue.inc | PPU event queues and local ports |
 | tools/pulse.py | Guest game logic and frame data |
 | source/sync.inc, source/events.inc | Guest waits, wakeups and synchronization objects |
 | source/threads.inc | Deterministic PPU scheduler and thread lifecycle |
 | source/rpcs3_spu.cpp | Experimental RawSPU interpreter |
-| source/guest.c, source/elf64.c | Guest execution, LV2 and ELF loading |
+| source/guest.c | Guest session and LV2 dispatch |
 | source/vfs.c | Read-only virtual filesystem |
 | source/present.c, source/drako_transfer.c | Native GPU diagnostics |
 | source/uam2_shader.c | Optional shader compiler |
 
 ## Current limitations
 
-Scalar floating point uses host rounding without FPSCR emulation. RawSPUs share one million instructions per run. The contiguous guest arena ranges from 58 to 347 MiB. The loader validates load ranges before allocation and rounds the image up to whole MiB, with a 31 MiB minimum and 320 MiB maximum. The remaining 27 MiB contain the main stack and import veneers, a 16 MiB heap, seven 256 KiB worker stack slots, a context area and 8 MiB of video memory. Allocation can fail on the console. Experimental main-thread static TLS accepts one PT_TLS template up to 256 KiB with alignment up to 64 KiB and uses the PPC64 r13 bias of 0x7000. Worker TLS pointers still come from the guest. PPU execution is single-host-thread round robin with a 256-instruction quantum and one million instructions shared across contexts. Reservations are conservatively cleared on switches, syscalls and SPU PUTs. Priority scheduling and interrupt threads are unsupported. ELF files are limited to 16 MiB. Static ELF imports support up to 128 writable function slots across the supported modules. Unknown function imports receive deferred stubs. The first call to an unsupported function stops the guest and logs its module, NID and return address. Invalid bindings and variable imports still prevent loading. Dynamic PRX loading remains unsupported. SELF loading, full LV2 scheduling, asynchronous DMA, SPU thread groups, general PSL1GHT services, general shader execution, compressed textures, multichannel output and commercial game execution are not implemented. Graphics diagnostics are independent of guest execution. VFS access is read-only, with eight simultaneous files and a 16 MiB read budget per run.
+Retail executables and modules are encrypted and are not decrypted. System libraries such as libsre, libresc or librtc are not implemented, and are only loaded when a usable file exists under `dev_flash/sys/external`. An import nobody provides receives a stub that stops the guest on its first call and logs module, NID and return address.
 
-The guest graphics path runs on the CPU and consumes a forward-only command stream at flip time. It accepts incrementing and non-incrementing packets on subchannel zero, with a matching linear display surface and full color mask. Limits per run are 600 flips, 262,144 command words and 64 million pixels of clear and raster work. Unsupported methods stop execution. The standalone Drako3D tests do not accelerate this path.
+FPSCR keeps the rounding mode but not exception or result class flags. Reciprocal and logarithm estimates are more precise than the Cell tables. PPU threads run round robin on one host thread, so priorities are recorded without affecting scheduling. Interrupt threads, process-shared objects, IPC keys, multiple views of one shared memory block and real-time file writes are unsupported. User memory is limited to 213 MiB, as on LV2, and local video memory to 64 MiB.
 
-The renderer supports triangle lists with float or normalized unsigned byte attributes, 16/32-bit indices and a linear Z24 surface. It only handles a limited vertex program and a single fragment instruction. There is one normalized 2D sampler, one mip level and no anisotropic filtering. The renderer is limited to 262,144 submitted vertices per guest run. Audio submission is capped at 1,875 blocks. A full native queue waits for a released buffer. Waiters use FIFO order, including for priority attributes. There is no full LV2 implementation.
+SPU support covers up to five RawSPUs with a partial instruction set and synchronous aligned DMA. SPU thread groups, SPURS, atomic DMA, dynamic linking of ET_DYN files, general RSX command processing, compressed textures and general shaders are not implemented.
 
-ISO tests use synthetic volumes covering both boot names, a sparse file beyond 4 GiB, invalid extents, a truncated volume and a SELF signature. Pulse Drop runs with scripted digital, analog and missed catches in both interpreter modes and on the Linux x86-64 JIT. The audout ownership test uses a mock service. The mesh test compares every pixel across all 240 frames for array draws, both index widths, strips, fans and quads. It also checks camera changes, filtering and invalid guest buffers. The Linux x86-64 parity test compares 4,096 generated instructions with the interpreter. It does not validate ARM64 execution. The run log separates native `jit_steps` from cached `decoded_steps`. On a native mapping failure, the emulator records the failed operation, result and PC, then uses a 1,024-entry portable cache for integer arithmetic, D-form integer loads and stores, and unconditional direct branches. Each fetch checks the instruction word. The log reports cache hits, transfers and branches. Result 0x4759 means LibnxError_JitUnavailable on the tested Switch 2 setup. Other instructions use the interpreter. The Switch 2 audio and ARM64 paths require on-device validation.
+The guest graphics path runs on the CPU and consumes a forward-only command stream at flip time. It accepts incrementing and non-incrementing packets on subchannel zero, with a matching linear display surface and full color mask. Host tests cap each run at 600 flips, 262,144 command words and 64 million pixels. Unsupported methods stop execution. The standalone Drako3D tests do not accelerate this path.
+
+The renderer supports triangle lists with float or normalized unsigned byte attributes, 16/32-bit indices and a linear Z24 surface. It only handles a limited vertex program and a single fragment instruction. There is one normalized 2D sampler, one mip level and no anisotropic filtering. A full native queue waits for a released buffer. Waiters use FIFO order, including for priority attributes. There is no full LV2 implementation.
+
+ISO tests use synthetic volumes covering both boot names, a sparse file beyond 4 GiB, invalid extents, a truncated volume and encrypted and development SELF files. Pulse Drop runs with scripted digital, analog and missed catches and must execute the same number of instructions in every engine. The mesh test compares every pixel across all 240 frames for array draws, both index widths, strips, fans and quads. The audout ownership test uses a mock service. Damaged SELF and PRX files are checked for clean failure.
+
+The native JIT, the disc clock and the new loader have been exercised on emulated AArch64, not yet on a console.
 
 ## Credits and licensing
 
 Created by **[@amariscalc](https://github.com/amariscalc)**. Aurora UI adapted from [NUPlay Aurora](https://github.com/amariscalc/NUPlay/tree/5799a7400b24a08c909fe0b318abfe0fb8a8a7dc/source/v29); see [credits and font licenses](docs/aurora/NOTICE.txt).
 
-Thanks to [RPCS3](https://github.com/RPCS3/rpcs3), [PS5SX3](https://github.com/Swordpdf/PS5SX3), [libounce](https://github.com/ouncebrew/libounce), Drako3D, UAM2 and [stb_image](https://github.com/nothings/stb).
+Thanks to [RPCS3](https://github.com/RPCS3/rpcs3), whose loader, runtime modules and tables are the behavioral reference for this core, [PS5SX3](https://github.com/Swordpdf/PS5SX3), [libounce](https://github.com/ouncebrew/libounce), [kaiHEN](https://github.com/ouncebrew/kaihen), Drako3D, UAM2 and [stb_image](https://github.com/nothings/stb).
 
 Original PS3NX2 code is MIT-licensed. Builds incorporating RPCS3 code must comply with GPL-2.0 and applicable corresponding-source requirements. Other dependencies retain their upstream licenses. No firmware, game data, keys or telemetry are included.

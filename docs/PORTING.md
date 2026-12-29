@@ -11,12 +11,17 @@ PS5SX3's separate platform layer is a useful architectural reference, not a dire
 5. Establish OunceVK surface/device/feature compatibility before porting RSX rendering; use conservative resolution settings only once rendering works.
 6. Implement guest SPU behavior and PS3 system service abstractions. First integration test should use a custom, freely distributable homebrew program, not a commercial game.
 
-## Limits
-The interpreter uses a flat allocated byte array, not the real PS3 address-space layout. It implements only addi, addis, ori, lwz, stw, b/bl, add (without overflow/record forms), and exact blr. No CR/XER, SPU, floating point, MMU, general-purpose executable loader, exceptions, or syscalls. LR=0 is a synthetic-test return convention, not a full hardware implementation.
+## Engine layers
 
-Resolution reduction may reduce GPU workload later, but does not reduce CPU emulation complexity. No performance estimates are claimed.
+1. `ppu_decode` maps an instruction word to a handler. Handlers are the only definition of guest semantics.
+2. `ppu_cache.c` groups handlers into blocks. It needs no executable memory and is the baseline on every platform.
+3. `ppu_jit.c` compiles a cached block for ARM64. Any instruction without an inline form calls its handler, so a compile request never fails because of an unknown instruction.
 
-A limited static ELF importer now accepts only big-endian PPC64 ET_EXEC images with bounded, non-overlapping PT_LOAD segments and a direct executable entry. It does not interpret ABI function descriptors, relocate binaries, or support PS3 SELF files.
+A store or host write into a 4 KiB page that holds decoded code bumps the page version. Blocks compare that version on entry, and a block that rewrites its own page ends after the store.
+
+## Why jitCreate returned 0x4759
+
+libounce enables its Jit API in one of two cases: the loader hints the code mapping system calls, or the program links the weak hooks `__nx_jit_map_code` and `__nx_jit_unmap_code`. The kaiHEN environment provides the second path through the `ldr:ro` session that hbloader passes to each NRO, and libkaihen implements the hooks. PS3NX2 did not link it before alpha.15, so jitCreate reported JitUnavailable before attempting any mapping. libkaihen also exposes a persistent writable view, which lets the backend publish a new block without unmapping running code.
 
 ## Basic runtime diagnostic
 
