@@ -8,6 +8,10 @@ trap 'rm -rf "$tmp"' EXIT
 "${CC:-cc}" -std=c11 -Wall -Wextra -Werror -pedantic -O2 -pthread -Iinclude source/platform_probe.c tests/test_platform.c -o "$tmp/test_platform"
 "$tmp/test_platform"
 
+python3 tools/demo.py "$tmp/demo.elf"
+"${CC:-cc}" -std=c11 -O2 -Wall -Wextra -Werror -Iinclude source/ppu.c source/elf64.c source/guest.c tests/test_guest.c -o "$tmp/guest"
+"$tmp/guest" "$tmp/demo.elf"
+
 # The upstream-backed mode is required when WITH_RPCS3=1.
 upstream=third_party/rpcs3
 if [[ -f "$upstream/rpcs3/Emu/Cell/PPUOpcodes.h" ]]; then
@@ -29,6 +33,14 @@ if [[ -f "$upstream/rpcs3/Emu/Cell/PPUOpcodes.h" ]]; then
     "${CXX:-c++}" "$tmp/ppu.o" "$tmp/elf64.o" "$tmp/test_ppu.o" \
         "$tmp/rpcs3_ppu.o" "$tmp/rpcs3_platform.o" "$tmp/rpcs3_platform_tid.o" -o "$tmp/test_rpcs3_ppu"
     "$tmp/test_rpcs3_ppu"
+    python3 tools/demo.py "$tmp/demo-rpcs3.elf"
+    for src in source/guest.c tests/test_guest.c; do
+        "${CC:-cc}" -std=c11 -Wall -Wextra -Werror -pedantic -O2 -DPS3NX2_RPCS3 \
+            -Iinclude -c "$src" -o "$tmp/$(basename "$src" .c).o"
+    done
+    "${CXX:-c++}" "$tmp/ppu.o" "$tmp/elf64.o" "$tmp/guest.o" "$tmp/test_guest.o" \
+        "$tmp/rpcs3_ppu.o" "$tmp/rpcs3_platform.o" "$tmp/rpcs3_platform_tid.o" -o "$tmp/guest-rpcs3"
+    "$tmp/guest-rpcs3" "$tmp/demo-rpcs3.elf"
     echo "PASS: PPU and ELF regression suite with RPCS3 bitfields and dispatch"
 elif [[ "${WITH_RPCS3:-0}" == 1 ]]; then
     echo "Missing RPCS3 submodule; run git submodule update --init third_party/rpcs3" >&2

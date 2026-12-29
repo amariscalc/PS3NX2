@@ -1,0 +1,15 @@
+// SPDX-License-Identifier: MIT
+#ifndef PS3NX2_GUEST_H
+#define PS3NX2_GUEST_H
+#include "ppu.h"
+typedef struct {
+    uint32_t entry, toc, pc, opcode, exit_code;
+    uint64_t steps, syscall_id;
+    PpuStatus status;
+    int exited;
+    size_t length;
+    char tty[2049];
+} GuestReport;
+// Returns NULL once execution started. Inspect status and exited for the outcome.
+const char *guest_run_file(const char *path, GuestReport *out);
+#endif

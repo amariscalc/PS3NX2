@@ -15,6 +15,13 @@ typedef struct {
 typedef enum {
     RPCS3_PPU_UNKNOWN = 0,
     RPCS3_PPU_NOT_IMPLEMENTED = 1,
+    RPCS3_PPU_MULLI = 7,
+    RPCS3_PPU_CMPI = 11,
+    RPCS3_PPU_BC = 16,
+    RPCS3_PPU_SC = 17,
+    RPCS3_PPU_LD = 58,
+    RPCS3_PPU_STD = 62,
+    RPCS3_PPU_X = 31,
     RPCS3_PPU_ADDI = 14,
     RPCS3_PPU_ADDIS = 15,
     RPCS3_PPU_B = 18,

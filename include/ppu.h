@@ -8,7 +8,11 @@ typedef enum {
     PPU_OK, PPU_STOP, PPU_BAD_ADDRESS, PPU_UNSUPPORTED, PPU_BUDGET
 } PpuStatus;
 
-typedef struct {
+typedef struct Ppu {
+    uint64_t ctr;
+    uint32_t cr;
+    PpuStatus (*syscall_fn)(struct Ppu *);
+    void *user;
     uint64_t gpr[32], lr;
     uint32_t pc;
     uint8_t *memory;

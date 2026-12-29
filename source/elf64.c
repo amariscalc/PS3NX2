@@ -16,12 +16,12 @@ static int within(uint64_t off, uint64_t len, uint64_t limit) {
     return off <= limit && len <= limit - off;
 }
 typedef struct { uint64_t vaddr, offset, filesz, memsz; uint32_t flags; } Segment;
-Elf64Status elf64_load_ppc(const uint8_t *f, size_t n, uint8_t *ram,
-                          size_t ram_size, uint32_t *entry) {
+static Elf64Status load(const uint8_t *f, size_t n, uint8_t *ram,
+                          size_t ram_size, uint32_t *entry, uint32_t *toc) {
     if (!f || !ram || !entry || n < 64 || memcmp(f, "\x7f" "ELF", 4) ||
         f[4] != 2 || f[5] != 2 || f[6] != 1 || u32(f+20) != 1 ||
         u16(f+52) != 64) return ELF64_FORMAT;
-    // ET_EXEC, EM_PPC64. Direct-entry synthetic ELF only.
+    // ET_EXEC, EM_PPC64. Static images only.
     if (u16(f+16) != 2 || u16(f+18) != 21) return ELF64_UNSUPPORTED;
     uint64_t start = u64(f+24), phoff = u64(f+32);
     uint16_t entsz = u16(f+54), count = u16(f+56);
@@ -48,7 +48,31 @@ Elf64Status elf64_load_ppc(const uint8_t *f, size_t n, uint8_t *ram,
             start >= s.vaddr && start-s.vaddr <= s.filesz-4) entry_ok = 1;
         list[used++] = s;
     }
+    // A PPU function descriptor is a pair of BE32 words (entry, r2).
+    // OSABI CELL_LV2 (102) can put descriptors in executable segments.
+    uint32_t rtoc = 0;
+    if (toc && (!entry_ok || f[7] == 102)) {
+        entry_ok = 0;
+        for (size_t i=0;i<used;i++) {
+            Segment d = list[i];
+            if (start < d.vaddr || !within(start-d.vaddr,8,d.filesz)) continue;
+            const uint8_t *desc = f+d.offset+(start-d.vaddr);
+            uint32_t target = u32(desc);
+            rtoc = u32(desc+4);
+            if ((target & 3) || rtoc >= ram_size) return ELF64_RANGE;
+            for (size_t j=0;j<used;j++) {
+                Segment t = list[j];
+                if ((t.flags&1) && target >= t.vaddr && within(target-t.vaddr,4,t.filesz)) {
+                    entry_ok = 1;
+                    start = target;
+                    break;
+                }
+            }
+            break;
+        }
+    }
     if (!entry_ok) return ELF64_FORMAT;
+    if (toc) *toc = rtoc;
     // All validation precedes mutation.
     for (size_t i=0;i<used;++i) {
         Segment s = list[i];
@@ -57,6 +81,15 @@ Elf64Status elf64_load_ppc(const uint8_t *f, size_t n, uint8_t *ram,
     }
     *entry = (uint32_t)start;
     return ELF64_OK;
+}
+
+Elf64Status elf64_load_ppc(const uint8_t *f,size_t n,uint8_t *ram,size_t size,uint32_t *entry) {
+    return load(f,n,ram,size,entry,NULL);
+}
+Elf64Status elf64_load_guest(const uint8_t *f,size_t n,uint8_t *ram,size_t size,
+                             uint32_t *entry,uint32_t *toc) {
+    if (!toc) return ELF64_FORMAT;
+    return load(f,n,ram,size,entry,toc);
 }
 
 // A synthetic, direct-entry ELF with li r3,42; blr.

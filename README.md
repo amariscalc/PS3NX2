@@ -2,6 +2,12 @@
 
 Experimental native PlayStation 3 emulation research for Nintendo Switch 2, by **@amariscalc**.
 
+## Boot a freestanding PPU ELF
+
+Press **ZL** to load `sdmc:/switch/PS3NX2/BOOT.ELF`. Run `python3 tools/demo.py BOOT.ELF` to generate the original test executable. Copy it alongside PS3NX2.nro in that SD directory. Keep a backup of any existing BOOT.ELF. The example uses a PPU descriptor, TOC-relative data, a stack frame, a counted loop, TTY output and process exit. Expect 33 instructions and exit code 42.
+
+The loader accepts static, big-endian PPC64 ELF64 images with up to 32 program headers. CELL_LV2 images use a pair of 32-bit words for the entry and TOC. Direct-entry images with a generic OS ABI also work. The current model uses 32 MiB of flat guest RAM including a 1 MiB stack reserve, a 16 MiB file limit and one million instructions per run. It implements a small subset of LV2 calls 403 (bounded ASCII TTY capture) and 22 (exit). Unsupported instructions and calls stop the interpreter and report the guest PC. There is no dynamic linking, SELF loading, SPU execution or game support.
+
 ## GPU presentation experiment
 
 Run the build script inside the devkit container after applying the trace patch below. With the UAM2 CLI on PATH it compiles the original vertex and fragment shaders and embeds them in the executable. The script requires uam2 by default. Set USE_SHADERS=0 explicitly for color bars. Build the compiler image using `docker build -t ounce-devkit-ps3nx2:uam2 docker` from the repository root. This keeps the original :latest image and the Switch 1 uam command. The first build downloads the pinned UAM2 source and its Mesa dependency.
@@ -10,7 +16,7 @@ Press **R**, then **+**, then relaunch. Check for a gradient triangle or three c
 
 ## Current status
 
-A small native homebrew frontend and a portable, experimental PowerPC PPU instruction interpreter. The interpreter runs a fixed synthetic program and a tiny synthetic static ELF64, uses big-endian bounded guest memory, and stops on unsupported instructions or an instruction budget. A runtime diagnostic checks the host ABI, bounded heap allocation, 64-bit C atomics, monotonic clock and POSIX thread creation/join. The default native build compiles RPCS3's original PowerPC opcode bitfields and 131,072-entry lookup table directly into the experimental interpreter. Optional adapters implement a bounded Drako3D GPU buffer transfer/readback and a UAM2 runtime SPIR-V-to-DKSH compilation test. The complete RPCS3 emulation core, RSX renderer and PS3 firmware/game execution are not implemented.
+A small native homebrew frontend and a portable, experimental PowerPC PPU instruction interpreter. The interpreter runs external freestanding ELF programs and embedded checks, uses big-endian bounded guest memory, and stops on unsupported instructions or an instruction budget. A runtime diagnostic checks the host ABI, bounded heap allocation, 64-bit C atomics, monotonic clock and POSIX thread creation/join. The default native build compiles RPCS3's original PowerPC opcode bitfields and 131,072-entry lookup table directly into the experimental interpreter. Optional adapters implement a bounded Drako3D GPU buffer transfer/readback and a UAM2 runtime SPIR-V-to-DKSH compilation test. The complete RPCS3 emulation core, RSX renderer and PS3 firmware/game execution are not implemented.
 
 ## Building
 
@@ -48,7 +54,8 @@ WITH_RPCS3=1 bash test-host.sh
 - `source/rpcs3_platform.cpp`, `source/rpcs3_platform_tid.c` — minimal range-error and thread-ID dependencies of the upstream lookup table
 - `source/uam2_shader.c`, `source/dksh_validate.c` — optional runtime shader compiler test and container-layout checks
 - `third_party/` — pinned RPCS3, Drako3D and UAM2 sources
-- `source/elf64.c`, `include/elf64.h` — bounded static PPC64 ELF importer for synthetic direct-entry programs
+- `source/elf64.c`, `include/elf64.h` — bounded static PPC64 ELF importer with direct and descriptor entry points
+- `source/guest.c` — isolated PPU execution and minimal LV2 handlers
 - `source/platform_probe.c`, `include/platform_probe.h` — portable runtime capability checks
 - `tests/test_ppu.c`, `tests/test_platform.c` — host regression tests
 - `docs/PORTING.md` — engineering checkpoints for upstream integration

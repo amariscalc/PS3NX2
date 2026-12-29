@@ -15,7 +15,7 @@ int main() {
     assert(rpcs3_ppu_classify(0x7c642a15u) == RPCS3_PPU_NOT_IMPLEMENTED);
     assert(rpcs3_ppu_classify(0x80800080u) == RPCS3_PPU_LWZ);
     assert(rpcs3_ppu_classify(0x90600080u) == RPCS3_PPU_STW);
-    assert(rpcs3_ppu_classify(0x44000002u) == RPCS3_PPU_NOT_IMPLEMENTED);
+    assert(rpcs3_ppu_classify(0x44000002u) == RPCS3_PPU_SC);
     assert(rpcs3_ppu_classify(0u) == RPCS3_PPU_UNKNOWN);
     // Exercise every upstream lookup key. No unsupported instruction is executed.
     for (uint32_t key = 0; key < 0x20000; ++key) {

@@ -14,5 +14,7 @@ typedef enum {
 Elf64Status elf64_load_ppc(const uint8_t *file, size_t file_size,
                           uint8_t *memory, size_t memory_size,
                           uint32_t *entry);
+Elf64Status elf64_load_guest(const uint8_t *file, size_t file_size,
+                             uint8_t *ram, size_t size, uint32_t *entry, uint32_t *toc);
 int elf64_selftest(void);
 #endif

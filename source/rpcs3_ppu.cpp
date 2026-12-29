@@ -24,6 +24,16 @@ extern "C" Rpcs3PpuKind rpcs3_ppu_classify(uint32_t instruction) {
     // Use the original RPCS3 17-bit instruction lookup table and instruction types.
     static const ppu_decoder<ppu_itype> decoder;
     switch (decoder.decode(instruction)) {
+    case ppu_itype::MULLI: return RPCS3_PPU_MULLI;
+    case ppu_itype::CMPI: return RPCS3_PPU_CMPI;
+    case ppu_itype::BC: return RPCS3_PPU_BC;
+    case ppu_itype::SC: return RPCS3_PPU_SC;
+    case ppu_itype::LD: return RPCS3_PPU_LD;
+    case ppu_itype::STD:
+    case ppu_itype::STDU: return RPCS3_PPU_STD;
+    case ppu_itype::MFSPR:
+    case ppu_itype::MTSPR:
+    case ppu_itype::OR: return RPCS3_PPU_X;
     case ppu_itype::UNK: return RPCS3_PPU_UNKNOWN;
     case ppu_itype::ADDI: return RPCS3_PPU_ADDI;
     case ppu_itype::ADDIS: return RPCS3_PPU_ADDIS;

@@ -2,6 +2,7 @@
 #include <switch.h>
 #include <stdio.h>
 #include "ppu.h"
+#include "guest.h"
 #include "elf64.h"
 #include "platform_probe.h"
 #ifdef PS3NX2_RPCS3
@@ -83,6 +84,20 @@ static void show_status(void) {
 #include "uam2_shader.h"
 #endif
 
+static void boot_elf(void) {
+    static GuestReport r;
+    const char *path = "sdmc:/switch/PS3NX2/BOOT.ELF";
+    printf("Loading %s\n",path);
+    consoleUpdate(NULL);
+    const char *err = guest_run_file(path,&r);
+    if (err) { puts(err); return; }
+    printf("Entry %08X TOC %08X\n%s\n", (unsigned)r.entry,(unsigned)r.toc,r.tty);
+    printf("%s after %llu steps | PC %08X op %08X\n",ppu_status(r.status),
+           (unsigned long long)r.steps,(unsigned)r.pc,(unsigned)r.opcode);
+    if (r.exited) printf("LV2 exit: %u\n",(unsigned)r.exit_code);
+    else if (r.opcode == 0x44000002u) printf("LV2 call: %llu\n",(unsigned long long)r.syscall_id);
+}
+
 int main(int argc, char **argv) {
     (void)argc; (void)argv;
 #ifdef PS3NX2_DRAKO3D
@@ -124,11 +139,12 @@ int main(int argc, char **argv) {
     printf("Shaders: not enabled (WITH_UAM2=1)\n");
 #endif
     printf("No PS3 game execution or RSX renderer yet.\n\n");
-    printf("A: execute synthetic PowerPC program\nX: load and interpret synthetic ELF\nB: test host runtime capabilities\n+ : return to hbmenu\n\n");
+    printf("ZL: run sdmc:/switch/PS3NX2/BOOT.ELF\nA: execute synthetic PowerPC program\nX: load and interpret synthetic ELF\nB: test host runtime capabilities\n+ : return to hbmenu\n\n");
     while (appletMainLoop()) {
         padUpdate(&pad);
         u64 down = padGetButtonsDown(&pad);
         if (down & HidNpadButton_Plus) break;
+        if (down & HidNpadButton_ZL) boot_elf();
         if (down & HidNpadButton_A) {
 #ifdef PS3NX2_RPCS3
             printf("RPCS3 opcode encoder: %s\n",

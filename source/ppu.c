@@ -58,6 +58,52 @@ PpuStatus ppu_step(Ppu *cpu) {
     const uint64_t base = ra ? cpu->gpr[ra] : 0;
     uint32_t next = cpu->pc + 4;
     switch (op) {
+    case 7: // mulli
+        cpu->gpr[rt] = cpu->gpr[ra] * (uint64_t)(int64_t)imm;
+        break;
+    case 11: { // cmpwi / cmpdi, guest XER.SO stays zero in this subset
+        if (rt & 2) return PPU_UNSUPPORTED;
+        unsigned shift = 28 - 4 * (rt >> 2);
+        uint64_t a = cpu->gpr[ra], b = (uint64_t)(int64_t)imm;
+        if (!(rt & 1)) { a = (uint32_t)a; b = (uint32_t)b; }
+        uint64_t sign = UINT64_C(1) << ((rt & 1) ? 63 : 31);
+        uint32_t field = a == b ? 2 : (a ^ sign) < (b ^ sign) ? 8 : 4;
+        cpu->cr = (cpu->cr & ~(15u << shift)) | (field << shift);
+        break;
+    }
+    case 16: { // bc, including bdnz and beq/bne
+        if (!(rt & 4)) --cpu->ctr;
+        int ctr_ok = (rt & 4) || ((cpu->ctr != 0) != !!(rt & 2));
+        int cr_ok = (rt & 16) || (((cpu->cr >> (31-ra)) & 1) == !!(rt & 8));
+        if (lk) cpu->lr = next;
+        if (ctr_ok && cr_ok) next = (aa ? 0 : cpu->pc) + ((uint32_t)imm & ~3u);
+        break;
+    }
+    case 17:
+        if (insn != 0x44000002u || !cpu->syscall_fn) return PPU_UNSUPPORTED;
+        status = cpu->syscall_fn(cpu);
+        if (status == PPU_STOP) ++cpu->steps;
+        if (status != PPU_OK) return status;
+        break;
+    case 58: // ld
+    case 62: { // std / stdu
+        unsigned form = insn & 3;
+        if (form && !(form == 1 && op == 62 && ra)) return PPU_UNSUPPORTED;
+        uint64_t addr = base + (uint64_t)(int64_t)(imm - (int32_t)form);
+        if ((addr & 7) || !valid32(cpu, addr) || !valid32(cpu, addr+4))
+            return PPU_BAD_ADDRESS;
+        if (op == 58) {
+            uint32_t hi=0, lo=0;
+            ppu_read32(cpu,addr,&hi);
+            ppu_read32(cpu,addr+4,&lo);
+            cpu->gpr[rt] = ((uint64_t)hi << 32) | lo;
+        } else {
+            ppu_write32(cpu,addr,(uint32_t)(cpu->gpr[rt] >> 32));
+            ppu_write32(cpu,addr+4,(uint32_t)cpu->gpr[rt]);
+            if (form) cpu->gpr[ra] = addr;
+        }
+        break;
+    }
     case 14: // addi / li
         cpu->gpr[rt] = base + (uint64_t)(int64_t)imm;
         break;
@@ -83,9 +129,20 @@ PpuStatus ppu_step(Ppu *cpu) {
         next = aa ? (uint32_t)disp : cpu->pc + (uint32_t)disp;
         break;
     }
-    case 31: // add without OE/Rc (limited X-form)
-        if ((insn & 0x7ff) != (266u << 1)) return PPU_UNSUPPORTED;
-        cpu->gpr[rt] = cpu->gpr[ra] + cpu->gpr[rb];
+    case 31:
+        switch (insn & 0x7ff) {
+        case 266u << 1: cpu->gpr[rt] = cpu->gpr[ra] + cpu->gpr[rb]; break;
+        case 444u << 1: cpu->gpr[ra] = cpu->gpr[rt] | cpu->gpr[rb]; break;
+        case 339u << 1:
+        case 467u << 1: {
+            if (rb || (ra != 8 && ra != 9)) return PPU_UNSUPPORTED;
+            uint64_t *spr = ra == 8 ? &cpu->lr : &cpu->ctr;
+            if ((insn & 0x7ff) == (339u << 1)) cpu->gpr[rt] = *spr;
+            else *spr = cpu->gpr[rt];
+            break;
+        }
+        default: return PPU_UNSUPPORTED;
+        }
         break;
     case 19: // exact unconditional blr only
         if (insn != UINT32_C(0x4e800020)) return PPU_UNSUPPORTED;
