@@ -2,7 +2,9 @@
 #ifndef PS3NX2_GUEST_H
 #define PS3NX2_GUEST_H
 #include "ppu.h"
+#include "raw_spu.h"
 typedef struct {
+    SpuStats spu;
     uint32_t entry, toc, pc, opcode, exit_code;
     uint64_t steps, syscall_id;
     PpuStatus status;

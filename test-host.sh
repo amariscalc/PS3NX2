@@ -24,7 +24,8 @@ if [[ -f "$upstream/rpcs3/Emu/Cell/PPUOpcodes.h" ]]; then
     "${CC:-cc}" -std=c11 -Wall -Wextra -Werror -O2 \
         -c source/rpcs3_platform_tid.c -o "$tmp/rpcs3_platform_tid.o"
     "${CXX:-c++}" -std=gnu++23 -Wall -Wextra -Werror -O2 -Iinclude \
-        -isystem "$upstream" -isystem "$upstream/rpcs3" -fno-rtti -fno-exceptions source/rpcs3_spu.cpp tests/test_rpcs3_fields.cpp "$tmp/rpcs3_ppu.o" "$tmp/rpcs3_platform.o" "$tmp/rpcs3_platform_tid.o" -o "$tmp/test_rpcs3_fields"
+        -isystem "$upstream" -isystem "$upstream/rpcs3" -fno-rtti -fno-exceptions -c source/rpcs3_spu.cpp -o "$tmp/spu.o"
+    "${CXX:-c++}" -std=gnu++23 -O2 -Iinclude "$tmp/spu.o" tests/test_rpcs3_fields.cpp "$tmp/rpcs3_ppu.o" "$tmp/rpcs3_platform.o" "$tmp/rpcs3_platform_tid.o" -o "$tmp/test_rpcs3_fields"
     "$tmp/test_rpcs3_fields"
     for src in source/ppu.c source/elf64.c tests/test_ppu.c; do
         "${CC:-cc}" -std=c11 -Wall -Wextra -Werror -pedantic -O2 -DPS3NX2_RPCS3 \
@@ -38,9 +39,14 @@ if [[ -f "$upstream/rpcs3/Emu/Cell/PPUOpcodes.h" ]]; then
         "${CC:-cc}" -std=c11 -Wall -Wextra -Werror -pedantic -O2 -DPS3NX2_RPCS3 \
             -Iinclude -c "$src" -o "$tmp/$(basename "$src" .c).o"
     done
-    "${CXX:-c++}" "$tmp/ppu.o" "$tmp/elf64.o" "$tmp/guest.o" "$tmp/test_guest.o" \
+    "${CXX:-c++}" "$tmp/ppu.o" "$tmp/elf64.o" "$tmp/guest.o" "$tmp/spu.o" "$tmp/test_guest.o" \
         "$tmp/rpcs3_ppu.o" "$tmp/rpcs3_platform.o" "$tmp/rpcs3_platform_tid.o" -o "$tmp/guest-rpcs3"
     "$tmp/guest-rpcs3" "$tmp/demo-rpcs3.elf"
+    python3 tools/spu_demo.py "$tmp/SPUDMA.ELF"
+    "${CC:-cc}" -std=c11 -O2 -Wall -Wextra -Werror -Iinclude -c tests/test_dma.c -o "$tmp/dma.o"
+    "${CXX:-c++}" "$tmp/ppu.o" "$tmp/elf64.o" "$tmp/guest.o" "$tmp/spu.o" "$tmp/dma.o" \
+        "$tmp/rpcs3_ppu.o" "$tmp/rpcs3_platform.o" "$tmp/rpcs3_platform_tid.o" -o "$tmp/dma"
+    "$tmp/dma" "$tmp/SPUDMA.ELF"
     echo "PASS: PPU and ELF regression suite with RPCS3 bitfields and dispatch"
 elif [[ "${WITH_RPCS3:-0}" == 1 ]]; then
     echo "Missing RPCS3 submodule; run git submodule update --init third_party/rpcs3" >&2
@@ -74,7 +80,7 @@ python3 tools/memory_demo.py "$tmp/MEMORY.ELF"
 "$tmp/core40" "$tmp/MEMORY.ELF"
 if [[ -x "$tmp/guest-rpcs3" ]]; then
     "${CC:-cc}" -std=c11 -O2 -Wall -Wextra -Werror -Iinclude -c tests/test_core40.c -o "$tmp/core40.o"
-    "${CXX:-c++}" "$tmp/ppu.o" "$tmp/elf64.o" "$tmp/guest.o" "$tmp/core40.o" \
+    "${CXX:-c++}" "$tmp/ppu.o" "$tmp/elf64.o" "$tmp/guest.o" "$tmp/spu.o" "$tmp/core40.o" \
         "$tmp/rpcs3_ppu.o" "$tmp/rpcs3_platform.o" "$tmp/rpcs3_platform_tid.o" -o "$tmp/core-rpcs3"
     "$tmp/core-rpcs3"
     "$tmp/core-rpcs3" "$tmp/MEMORY.ELF"

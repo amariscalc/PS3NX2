@@ -14,6 +14,7 @@ docker run --rm -v "$PWD:/src" -w /src ps3nx2-guest:040 bash -ec '
     python3 tools/c_guest.py /tmp/c.o "$out/CDEMO.ELF"
     python3 tools/demo.py "$out/BOOT.ELF"
     python3 tools/memory_demo.py "$out/MEMORY.ELF"
+    python3 tools/spu_demo.py "$out/SPUDMA.ELF"
     gcc -std=c11 -O2 -Iinclude tests/test_core40.c source/{guest,ppu,elf64}.c -o /tmp/verify
     /tmp/verify
     /tmp/verify "$out/CDEMO.ELF"

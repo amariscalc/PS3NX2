@@ -1,0 +1,42 @@
+#include "guest.h"
+#include <assert.h>
+#include <stdio.h>
+static void reject_dma(uint32_t addr, uint32_t length) {
+    SpuStats stats={0};
+    uint8_t ram[32]={0};
+    RawSpu *s=raw_create(ram,sizeof ram,&stats);
+    assert(s);
+    uint32_t code[]={0x42000001u|(addr<<7), (0x10du<<21)|(18u<<7)|1,
+                     0x42000001u|(length<<7), (0x10du<<21)|(19u<<7)|1,
+                     0x42001001u, (0x10du<<21)|(21u<<7)|1};
+    for (unsigned i=0;i<6;i++) assert(!raw_word(s,i*4,1,&code[i]));
+    uint32_t run=1;
+    assert(!raw_word(s,0x4401c,1,&run));
+    assert(raw_tick(s)==SPU_INVALID && !stats.put_bytes);
+    for (unsigned i=0;i<sizeof ram;i++) assert(ram[i]==0);
+    raw_destroy(s);
+}
+int main(int argc,char **argv) {
+    reject_dma(32,16);
+    reject_dma(1,16);
+    reject_dma(0,0);
+    reject_dma(0,16384+16);
+    GuestReport r;
+    assert(argc==2 && !guest_run_file(argv[1],&r));
+    SpuStats s=r.spu;
+    fprintf(stderr,"PPU %s exit=%u pc=%08x SPU pc=%08x op=%08x steps=%u GET=%u PUT=%u mail=%u/%u\n",
+            ppu_status(r.status),r.exit_code,r.pc,s.pc,s.opcode,s.steps,s.get_bytes,s.put_bytes,s.received,s.sent);
+    assert(r.exited && r.exit_code==42 && s.get_bytes==16 && s.put_bytes==16);
+    assert(s.received==1 && s.sent==1 && s.opcode==2);
+    uint8_t ram[32]={0};
+    RawSpu *raw=raw_create(ram,sizeof ram,&s);
+    assert(raw);
+    uint32_t v=1;
+    assert(raw_word(raw,0x44004,0,&v)==SPU_INVALID);
+    assert(raw_word(raw,0x3ffff,1,&v)==SPU_INVALID);
+    for(int i=0;i<4;i++) assert(!raw_word(raw,0x4400c,1,&v));
+    assert(raw_word(raw,0x4400c,1,&v)==SPU_INVALID);
+    assert(!raw_word(raw,0x44014,0,&v) && !v);
+    raw_destroy(raw);
+    puts("PASS: PPU/SPU DMA and mailbox round trip");
+}

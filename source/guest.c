@@ -10,6 +10,10 @@ enum { RAM = 32*1024*1024, STACK = 1024*1024, MAX_FILE = 16*1024*1024 };
 enum { PAGE=65536, PAGES=256, HEAP=PAGE*PAGES };
 typedef struct {
     GuestReport *report;
+#ifdef PS3NX2_RPCS3
+    RawSpu *raw;
+    int initialized;
+#endif
     uint16_t blocks[PAGES];
 } Session;
 
@@ -55,12 +59,46 @@ static PpuStatus memory_call(Ppu *cpu, Session *session) {
     return PPU_OK;
 }
 
+#ifdef PS3NX2_RPCS3
+static PpuStatus result(int rc) {
+    return rc==SPU_OK ? PPU_OK : rc==SPU_LIMIT ? PPU_BUDGET :
+           rc==SPU_INVALID ? PPU_BAD_ADDRESS : PPU_UNSUPPORTED;
+}
+static PpuStatus io(Ppu *cpu,uint32_t addr,int write,uint32_t *word) {
+    Session *s=cpu->user;
+    if (addr<0xe0000000u || addr>=0xe0100000u) return PPU_BAD_ADDRESS;
+    return result(raw_word(s->raw,addr-0xe0000000u,write,word));
+}
+static PpuStatus tick(Ppu *cpu) {
+    Session *s=cpu->user;
+    return result(raw_tick(s->raw));
+}
+#endif
+
 static PpuStatus lv2(Ppu *cpu) {
     Session *session = cpu->user;
     GuestReport *r = session->report;
     uint64_t *g = cpu->gpr;
     r->syscall_id = g[11];
     switch (g[11]) {
+#ifdef PS3NX2_RPCS3
+    case 169:
+        if (g[4]!=1 || g[3]>6 || session->raw) return PPU_UNSUPPORTED;
+        session->initialized=1; g[3]=0; return PPU_OK;
+    case 160:
+        if (!session->initialized || session->raw || g[4]) return PPU_UNSUPPORTED;
+        if (g[3]>cpu->size-4 || (g[3]&3)) return PPU_BAD_ADDRESS;
+        session->raw=raw_create(cpu->memory,cpu->size,&r->spu);
+        if (!session->raw) { g[3]=0x80010004u; return PPU_OK; }
+        ppu_write32(cpu,g[3],0);
+        cpu->io=io; cpu->tick=tick;
+        g[3]=0; return PPU_OK;
+    case 161:
+        if (g[3] || !session->raw) return PPU_UNSUPPORTED;
+        raw_destroy(session->raw); session->raw=NULL;
+        cpu->io=NULL; cpu->tick=NULL;
+        return PPU_OK;
+#endif
     case 1: g[3]=1; return PPU_OK;
     case 348: case 349: case 352: return memory_call(cpu,session);
     case 22: // _sys_process_exit, single process only
@@ -117,6 +155,9 @@ const char *guest_run_file(const char *path, GuestReport *r) {
     Session session = {.report=r};
     cpu.user = &session;
     r->status = ppu_run(&cpu,1000000);
+#ifdef PS3NX2_RPCS3
+    raw_destroy(session.raw);
+#endif
     r->steps = cpu.steps;
     r->pc = cpu.pc;
     ppu_read32(&cpu,cpu.pc,&r->opcode);

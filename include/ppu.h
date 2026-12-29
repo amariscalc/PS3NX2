@@ -14,6 +14,8 @@ typedef struct Ppu {
     uint64_t ctr;
     uint32_t cr;
     PpuStatus (*syscall_fn)(struct Ppu *);
+    PpuStatus (*io)(struct Ppu *, uint32_t, int, uint32_t *);
+    PpuStatus (*tick)(struct Ppu *);
     void *user;
     uint64_t gpr[32], lr;
     uint32_t pc;

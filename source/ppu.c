@@ -189,15 +189,21 @@ PpuStatus ppu_step(Ppu *cpu) {
         break;
     case 32: { // lwz
         uint32_t value;
-        status = ppu_read32(cpu, base + (uint64_t)(int64_t)imm, &value);
+        uint64_t a=base+(uint64_t)(int64_t)imm;
+        status = cpu->io && (uint32_t)a>=0xe0000000u ?
+            cpu->io(cpu,(uint32_t)a,0,&value) : ppu_read32(cpu,a,&value);
         if (status != PPU_OK) return status;
         cpu->gpr[rt] = value;
         break;
     }
-    case 36: // stw
-        status = ppu_write32(cpu, base + (uint64_t)(int64_t)imm, (uint32_t)cpu->gpr[rt]);
+    case 36: { // stw
+        uint64_t a=base+(uint64_t)(int64_t)imm;
+        uint32_t value=(uint32_t)cpu->gpr[rt];
+        status = cpu->io && (uint32_t)a>=0xe0000000u ?
+            cpu->io(cpu,(uint32_t)a,1,&value) : ppu_write32(cpu,a,value);
         if (status != PPU_OK) return status;
         break;
+    }
     case 18: { // b / bl, AA and LK
         if (lk) cpu->lr = next;
         next = aa ? (uint32_t)disp : cpu->pc + (uint32_t)disp;
@@ -262,6 +268,10 @@ PpuStatus ppu_step(Ppu *cpu) {
 }
 PpuStatus ppu_run(Ppu *cpu, uint64_t budget) {
     while (budget--) {
+        if (cpu->tick) {
+            PpuStatus pending=cpu->tick(cpu);
+            if (pending!=PPU_OK) return pending;
+        }
         PpuStatus status = ppu_step(cpu);
         if (status != PPU_OK) return status;
     }

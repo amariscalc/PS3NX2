@@ -112,6 +112,9 @@ static void boot_elf(void) {
             PS3NX2_VERSION,ui.files[ui.selected],err ? err : ppu_status(r.status),
             (unsigned)r.entry,(unsigned)r.toc,(unsigned)r.pc,(unsigned)r.opcode,
             (unsigned long long)r.steps,(unsigned long long)r.syscall_id,r.exited,(unsigned)r.exit_code,r.tty);
+        fprintf(log,"SPU steps=%u pc=%08X op=%08X GET=%u PUT=%u mailbox=%u/%u\n",
+            (unsigned)r.spu.steps,(unsigned)r.spu.pc,(unsigned)r.spu.opcode,
+            (unsigned)r.spu.get_bytes,(unsigned)r.spu.put_bytes,(unsigned)r.spu.received,(unsigned)r.spu.sent);
         fclose(log);
     }
     activity(err ? err : ui.files[ui.selected]);
@@ -119,7 +122,14 @@ static void boot_elf(void) {
     snprintf(ui.result[1],192,"%s   /   %llu pasos   /   PC %08X   /   Op %08X",
         ppu_status(r.status),(unsigned long long)r.steps,(unsigned)r.pc,(unsigned)r.opcode);
     r.tty[strcspn(r.tty,"\r\n")]=0;
-    if (r.exited) snprintf(ui.result[2],192,"LV2 exit %u    %.140s",(unsigned)r.exit_code,r.tty);
+    if (r.spu.steps && r.exited)
+        snprintf(ui.result[2],192,"LV2 exit %u   /   SPU %u   /   GET %u    PUT %u   /   Buzones %u - %u",
+            (unsigned)r.exit_code,(unsigned)r.spu.steps,(unsigned)r.spu.get_bytes,(unsigned)r.spu.put_bytes,
+            (unsigned)r.spu.received,(unsigned)r.spu.sent);
+    else if (r.spu.steps || r.spu.opcode)
+        snprintf(ui.result[2],192,"SPU PC %08X   /   Op %08X   /   %u pasos",
+            (unsigned)r.spu.pc,(unsigned)r.spu.opcode,(unsigned)r.spu.steps);
+    else if (r.exited) snprintf(ui.result[2],192,"LV2 exit %u    %.140s",(unsigned)r.exit_code,r.tty);
     else snprintf(ui.result[2],192,"Última llamada LV2   %llu",(unsigned long long)r.syscall_id);
 }
 
