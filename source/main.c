@@ -128,6 +128,7 @@ static void boot_elf(void) {
                 fprintf(log,"PS3NX2 %s ISO\nid=%s\nversion=%s\nvolume_bytes=%llu\nboot=%s\nboot_bytes=%llu\nstatus=%s\n",
                     PS3NX2_VERSION,title->id,title->version,(unsigned long long)title->volume_bytes,
                     title->path,(unsigned long long)title->boot_bytes,title->diagnostic);
+                fputs(title->boot_report,log);
                 fclose(log);
             }
         } else strcpy(ui.result[1],"Solo ficha. Falta USRDIR/BOOT.ELF compatible.");

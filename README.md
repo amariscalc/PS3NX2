@@ -87,6 +87,8 @@ bash disc-info.sh "/path/to/game.iso" --run
 | `Unknown boot format` | The boot header was not recognized. |
 | `ISO: PS3_GAME unavailable` | The primary directory does not expose a readable PS3_GAME folder. |
 
+For SELF files, the inspector reports visible header metadata only. A readable ELF program table can reveal the target machine (21 means PPC64), the highest exclusive load address and the presence of dynamic, TLS or PRX headers. The load range check compares virtual addresses with the current 31 MiB image region. It does not establish compatibility. SELF execution stays disabled even when the headers are readable. The console writes the same report to `last-run.txt` when you select the card.
+
 The tool returns 0 for an eligible header or a completed guest run, 2 for an unsupported image and 3 for a guest that failed to load or stopped without exiting. The guest exit code is printed separately.
 
 Put the image in `sdmc:/switch/PS3NX2/games/` and press **−** to rescan. Select the card and press **A**. Aurora reads `PARAM.SFO` and `ICON0.PNG` when available. It looks for a plain ELF in `PS3_GAME/USRDIR/BOOT.ELF`, then `EBOOT.BIN`. An **ISO INFO** card displays the reason execution is unavailable and writes it to `last-run.txt`.

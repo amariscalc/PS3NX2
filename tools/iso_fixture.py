@@ -17,6 +17,16 @@ def build(name,kind):
     path=root/name
     boot=(source/"USRDIR/BOOT.ELF").read_bytes()
     if kind=="self": boot=b"SCE\0"+bytes(64)
+    if kind in ("visible","overflow","outside"):
+        # Synthetic public header tables only, with no executable payload.
+        elf=boot[:64]
+        table=bytearray(boot[64:176])
+        struct.pack_into(">Q",table,16,0xffffffffffffffff if kind=="overflow" else 0x2200000)
+        boot=bytearray(512)
+        struct.pack_into(">4sIHHIQQ",boot,0,b"SCE\0",2,0,1,0,512,0)
+        struct.pack_into(">QQQQ",boot,32,3,112,144,480 if kind=="outside" else 208)
+        boot[144:208]=elf
+        boot[208:320]=table
     sfo=(source/"PARAM.SFO").read_bytes()
     if kind=="demo":
         sfo=sfo.replace(b"Aurora Lab",b"Aurora ISO").replace(b"NX2DEMO01",b"NX2DEMO03")
@@ -48,6 +58,6 @@ def build(name,kind):
 if "--demo" in sys.argv:
     build("AuroraLab.iso","demo")
     sys.exit(0)
-for kind in ["sparse","plain","self","bad"]:
+for kind in ["sparse","plain","self","bad","visible","overflow","outside"]:
     build(kind+".ISO",kind)
 (root/"short.iso").write_bytes(b"short")

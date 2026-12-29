@@ -4,6 +4,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+enum { ELF_IMAGE_LIMIT=31*1024*1024 };
+
 typedef enum {
     ELF64_OK, ELF64_FORMAT, ELF64_RANGE, ELF64_UNSUPPORTED
 } Elf64Status;

@@ -30,13 +30,21 @@ static void check_reads(const Title *t) {
     vfs_close(&fs);
 }
 int main(int argc,char **argv) {
-    assert(argc==2 && catalog_scan(list,argv[1])==5);
+    assert(argc==2 && catalog_scan(list,argv[1])==8);
     unsigned ran=0,blocked=0,large=0;
-    for (unsigned i=0;i<5;i++) {
+    for (unsigned i=0;i<8;i++) {
         Title *t=list+i;
         printf("%s %s %s\n",t->disc,t->path,t->diagnostic);
         if (!t->runnable) {
             if (strstr(t->disc,"/self.ISO")) assert(strstr(t->diagnostic,"SELF"));
+            if (strstr(t->disc,"/self.ISO")) assert(strstr(t->boot_report,"header_status=truncated"));
+            if (strstr(t->disc,"/visible.ISO")) {
+                assert(strstr(t->boot_report,"elf_machine=21"));
+                assert(strstr(t->boot_report,"load_segments=2"));
+                assert(strstr(t->boot_report,"load_range_exceeds_limit=yes"));
+            }
+            if (strstr(t->disc,"/outside.ISO") || strstr(t->disc,"/overflow.ISO"))
+                assert(strstr(t->boot_report,"header_status=invalid_program_table"));
             ++blocked;
             continue;
         }
@@ -48,6 +56,6 @@ int main(int argc,char **argv) {
         large+=t->volume_bytes>UINT32_MAX;
         ++ran;
     }
-    assert(ran==2 && blocked==3 && large==1);
+    assert(ran==2 && blocked==6 && large==1);
     puts("PASS: ISO catalog, PPC64 boot, high LBA, member bounds and unsupported formats");
 }

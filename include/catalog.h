@@ -9,7 +9,7 @@ typedef struct {
     char path[512],disc[384];
     uint8_t cover[COVER_H][COVER_W][4];
     int image, runnable;
-    char diagnostic[96];
+    char diagnostic[96],boot_report[512];
     uint64_t volume_bytes,boot_bytes;
 } Title;
 void catalog_iso(Title *out,const char *path);

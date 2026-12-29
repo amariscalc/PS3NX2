@@ -13,6 +13,8 @@ int main(int argc,char **argv) {
     printf("volume_bytes=%llu\ntitle=%s\nid=%s\nversion=%s\ncover=%d\nboot=%s\nboot_bytes=%llu\nstatus=%s\n",
         (unsigned long long)t->volume_bytes,t->title,t->id,t->version,t->image,t->path,
         (unsigned long long)t->boot_bytes,t->diagnostic);
+    fputs(t->boot_report,stdout);
+    if (run && !t->runnable) puts("execution=not_started");
     int rc=t->runnable?0:2;
     if (run && t->runnable) {
         GuestReport r;

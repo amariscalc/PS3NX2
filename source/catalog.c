@@ -78,6 +78,8 @@ static void artwork(Title *t) {
     t->image=dw>0 && dh>0;
     stbi_image_free(img);
 }
+#include "elf64.h"
+#include "self_info.inc"
 void catalog_iso(Title *t,const char *path) {
     memset(t,0,sizeof *t);
     if (strlen(path)>=sizeof t->disc) {
@@ -97,12 +99,16 @@ void catalog_iso(Title *t,const char *path) {
             IsoExtent e;
             if (!iso_find(&v,files[i],&e)) continue;
             uint8_t h[20];
+            t->boot_report[0]=0;
             strcpy(t->path,files[i]);
             t->boot_bytes=e.size;
             if (e.size<sizeof h || !iso_fetch(&v,e.start,h,sizeof h)) {
                 reason="ISO: truncated boot header"; continue;
             }
-            if (!memcmp(h,"SCE\0",4)) reason="SELF container unsupported";
+            if (!memcmp(h,"SCE\0",4)) {
+                reason="SELF container unsupported";
+                inspect_self(&v,e,t->boot_report,sizeof t->boot_report);
+            }
             else if (memcmp(h,"\177ELF",4)) reason="Unknown boot format";
             else if (h[4]!=2 || h[5]!=2 || h[18] || h[19]!=21) reason="Expected big-endian PPC64 ELF";
             else if (e.size>16*1024*1024) reason="ELF exceeds 16 MiB guest limit";
