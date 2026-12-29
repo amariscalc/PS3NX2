@@ -12,9 +12,9 @@ static PpuStatus rsx_method(Ppu *cpu,Session *s,unsigned id,uint32_t method,uint
     case 0x8c4: s->scissor[1]=v; return PPU_OK;
     case 0x1d90: s->color=v; return PPU_OK;
     case 0x1d94: break;
-    default: return PPU_UNSUPPORTED;
+    default: return geometry(cpu,s,id,method,v);
     }
-    if (v!=0xf0 || s->pitch!=s->buffers[id].pitch ||
+    if ((v!=0xf0 && v!=1) || s->pitch!=s->buffers[id].pitch ||
         s->offset!=s->buffers[id].offset) return PPU_UNSUPPORTED;
     unsigned dim[]={s->buffers[id].width,s->buffers[id].height};
     unsigned lo[2],hi[2];
@@ -28,6 +28,16 @@ static PpuStatus rsx_method(Ppu *cpu,Session *s,unsigned id,uint32_t method,uint
     unsigned area=(hi[0]-lo[0])*(hi[1]-lo[1]);
     if (area>64000000u-s->pixels) return PPU_BUDGET;
     s->pixels+=area;
+    if (v==1) {
+        Geometry *g=&s->geo;
+        if (!valid_depth(g,dim[0],dim[1])) return PPU_BAD_ADDRESS;
+        for (unsigned y=lo[1];y<hi[1];y++) for (unsigned x=lo[0];x<hi[0];x++) {
+            uint8_t *p=cpu->memory+VIDEO+g->zbase+y*g->zpitch+x*4;
+            p[0]=g->zclear>>24; p[1]=g->zclear>>16; p[2]=g->zclear>>8;
+        }
+        ++s->report->clears;
+        return PPU_OK;
+    }
     // The matching display buffer was bounds checked at registration.
     for (unsigned y=lo[1];y<hi[1];++y) {
         uint8_t *p=cpu->memory+VIDEO+s->offset+y*s->pitch+4*lo[0];
@@ -64,6 +74,7 @@ static PpuStatus rsx_submit(Ppu *c,Session *s,unsigned id,uint32_t end) {
             if (!(header&0x40000000u)) method+=4;
         }
     }
+    if (s->geo.drawing) return PPU_UNSUPPORTED;
     s->cursor=end;
     return PPU_OK;
 }

@@ -3,9 +3,20 @@
 #include "vfs.h"
 #include "elf64.h"
 #include <stdio.h>
+#include <math.h>
+#include "ppu_jit.inc"
 #include <stdlib.h>
 #include <string.h>
 
+typedef struct { unsigned id,single; uint64_t pattern; } EventFlag;
+typedef struct { unsigned id,mutex,recursive,owner,count,max; } SyncObject;
+typedef struct { double pos[4],color[4]; } Vertex;
+typedef struct {
+    Vertex vertices[3];
+    unsigned zbase,zpitch,zfunc,zwrite,ztest,zclear;
+    float attr[16][4];
+    uint32_t vp[64],fp,loaded,start,count,drawing;
+} Geometry;
 enum { RAM = 32*1024*1024, STACK = 1024*1024, MAX_FILE = 16*1024*1024 };
 
 enum { PAGE=65536, PAGES=256, HEAP=PAGE*PAGES };
@@ -17,13 +28,24 @@ typedef struct {
     uint32_t id,base,size,output;
     unsigned joinable,waiter;
     uint64_t result;
-} Thread;
+    uint64_t deadline;
+    uint64_t bits;
+    unsigned mode;
+    unsigned blocked,ticket;
+} GuestThread;
 typedef struct {
+    EventFlag flags[16];
+    SyncObject objects[32];
+    unsigned serial, tickets;
+    uint64_t skipped_us;
+    Geometry geo;
+    unsigned audio_state;
+    NativeBlock block;
     const GuestIO *io;
     struct { uint32_t offset,pitch,width,height; } buffers[8];
     uint32_t io_base,io_size,pad_ready,flip_status;
     uint32_t cursor,cmd_size,clip[2],scissor[2],pitch,offset,color,words,pixels;
-    Thread *threads;
+    GuestThread *threads;
     unsigned current,yielded;
     GuestReport *report;
     Vfs fs;
@@ -102,15 +124,23 @@ static PpuStatus tick(Ppu *cpu) {
 #endif
 
 #include "threads.inc"
+#include "events.inc"
+#include "geometry.inc"
 #include "rsx.inc"
 #include "display.inc"
+#include "audio.inc"
 
 static PpuStatus lv2(Ppu *cpu) {
     Session *session = cpu->user;
     GuestReport *r = session->report;
     uint64_t *g = cpu->gpr;
     r->syscall_id = g[11];
+    if (g[11]>=AUDIO_INIT && g[11]<=AUDIO_ADD) return audio_call(cpu,session);
     if (g[11]>=GCM_INIT && g[11]<=PAD_END) return display_call(cpu,session);
+    if (g[11]==82 || g[11]==83 || (g[11]>=85 && g[11]<=87) ||
+        g[11]==118 || g[11]==132 || g[11]==139) return event_call(cpu,session);
+    if ((g[11]>=90 && g[11]<=94) || (g[11]>=100 && g[11]<=104) ||
+        g[11]==114 || g[11]==141 || g[11]==142 || g[11]==147) return sync_call(cpu,session);
     switch (g[11]) {
 #ifdef PS3NX2_RPCS3
     case 169:
@@ -204,7 +234,7 @@ const char *guest_run_io(const char *path,const char *disc,GuestReport *r,const 
         error="PRX imports unresolved"; goto done;
     }
     free(file); file = NULL;
-    Thread *threads=calloc(THREADS,sizeof *threads);
+    GuestThread *threads=calloc(THREADS,sizeof *threads);
     if (!threads) { error="Insufficient thread memory"; goto done; }
     Session session = {.io=io,.threads=threads,.report=r,.fs={.disc=disc}};
     threads[0].state=READY;
@@ -218,6 +248,7 @@ const char *guest_run_io(const char *path,const char *disc,GuestReport *r,const 
     cpu->syscall_fn=lv2;
     cpu->user=&session;
     r->status=schedule(&session);
+    release_block(&session.block);
 #ifdef PS3NX2_RPCS3
     for (unsigned i=0;i<session.limit;i++) raw_destroy(session.raw[i]);
 #endif

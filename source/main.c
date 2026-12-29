@@ -1,6 +1,7 @@
 #define _POSIX_C_SOURCE 200809L
 // SPDX-License-Identifier: MIT
 #include <switch.h>
+#include <switch/services/audout.h>
 #include <stdio.h>
 #include <dirent.h>
 #include <strings.h>
@@ -87,6 +88,28 @@ static void scan_files(void) {
     ui.selected=0;
 }
 
+static int audio_started;
+static _Alignas(4096) int16_t samples[2048];
+static AudioOutBuffer output;
+static int play_guest(void *unused,const int16_t *pcm) {
+    (void)unused;
+    if (!audio_started) {
+        if (R_FAILED(audoutInitialize())) return 0;
+        if (R_FAILED(audoutStartAudioOut())) { audoutExit(); return 0; }
+        audio_started=1;
+    }
+    memcpy(samples,pcm,1024);
+    output=(AudioOutBuffer){.buffer=samples,.buffer_size=sizeof samples,.data_size=1024};
+    AudioOutBuffer *released=NULL;
+    u32 count=0;
+    if (R_SUCCEEDED(audoutAppendAudioOutBuffer(&output)) &&
+        R_SUCCEEDED(audoutWaitPlayFinish(&released,&count,250000000)) &&
+        count && released==&output) return 1;
+    audoutStopAudioOut();
+    audoutExit();
+    audio_started=0;
+    return 0;
+}
 static PadState pad;
 static int application_ended;
 static int present_guest(void *,const uint8_t *,unsigned,unsigned,unsigned);
@@ -111,8 +134,13 @@ static void boot_elf(void) {
         snprintf(ui.result[2],192,"%s   %s   %s",title->id,title->version,title->category);
         return;
     }
-    const GuestIO io={NULL,present_guest,guest_buttons};
+    const GuestIO io={NULL,present_guest,guest_buttons,play_guest};
     const char *err=guest_run_io(title->path,title->disc,&r,&io);
+    if (audio_started) {
+        audoutStopAudioOut();
+        audoutExit();
+        audio_started=0;
+    }
     FILE *log=fopen(ROOT "last-run.txt","w");
     if (log) {
         fprintf(log,"PS3NX2 %s %s\n%s\nentry=%08X toc=%08X pc=%08X opcode=%08X steps=%llu last_sc=%llu exited=%d exit=%u\n%s\n",
@@ -123,6 +151,8 @@ static void boot_elf(void) {
             (unsigned)r.spu.steps,(unsigned)r.spu.pc,(unsigned)r.spu.opcode,
             (unsigned)r.spu.get_bytes,(unsigned)r.spu.put_bytes,(unsigned)r.spu.received,(unsigned)r.spu.sent);
         fprintf(log,"PPU thread=%08X workers=%u switches=%u joins=%u\n",(unsigned)r.thread_id,r.workers,r.switches,r.joins);
+        fprintf(log,"triangles=%u fragments=%u audio_blocks=%u jit_steps=%u\n",
+            r.triangles,r.fragments,r.audio_blocks,r.jit_steps);
         fprintf(log,"RSX methods=%u clears=%u last=%04x\n",r.methods,r.clears,r.last_method);
         fprintf(log,"GCM frames=%u size=%ux%u pad_reads=%u\n",r.frames,r.width,r.height,r.polls);
         fprintf(log,"VFS opens=%u bytes=%u\n",r.opens,r.bytes);
@@ -137,7 +167,13 @@ static void boot_elf(void) {
     snprintf(ui.result[1],192,"%s   /   %llu pasos   /   PC %08X   /   Op %08X",
         ppu_status(r.status),(unsigned long long)r.steps,(unsigned)r.pc,(unsigned)r.opcode);
     r.tty[strcspn(r.tty,"\r\n")]=0;
-    if(r.frames && r.exited)
+    if (r.triangles && r.exited)
+        snprintf(ui.result[2],192,"LV2 exit %u   /   Triángulos %u   /   Fragmentos %u   /   JIT %u",
+            (unsigned)r.exit_code,r.triangles,r.fragments,r.jit_steps);
+    else if (r.audio_blocks && r.exited)
+        snprintf(ui.result[2],192,"LV2 exit %u   /   Audio %u bloques   /   48 kHz estéreo",
+            (unsigned)r.exit_code,r.audio_blocks);
+    else if(r.frames && r.exited)
         snprintf(ui.result[2],192,"LV2 exit %u   /   %u x %u   /   %u fotogramas   /   Mando %u",
             (unsigned)r.exit_code,r.width,r.height,r.frames,r.polls);
     else if(r.opens && r.exited)

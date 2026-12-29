@@ -142,6 +142,18 @@ static unsigned import_call(const char *module,uint32_t id) {
         default: return 0;
         }
     }
+    if (!strcmp(module,"cellAudio")) {
+        switch(id) {
+        case 0x0b168f92: return AUDIO_INIT;
+        case 0xca5ac370: return AUDIO_QUIT;
+        case 0xcd7bc431: return AUDIO_OPEN;
+        case 0x89be28f2: return AUDIO_START;
+        case 0x5b1e2c73: return AUDIO_STOP;
+        case 0x4129fe2d: return AUDIO_CLOSE;
+        case 0xdab029aa: case 0x9e4b1db8: return AUDIO_ADD;
+        default: return 0;
+        }
+    }
     if (!strcmp(module,"sys_io")) {
         switch(id) {
         case 0x1cf98800: return PAD_INIT;

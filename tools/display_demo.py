@@ -45,22 +45,62 @@ code.append(0x40820000 | ((row-len(code))*4 & 0xfffc))
 # Submit surface/clip and scissor once, then append color and clear each frame.
 packets = [0x80200, 160<<16, 90<<16, 0x8020c, 640, 0,
            0x808c0, 160<<16, (2<<16)|43, 0x81d90, 0xf0]
-struct.pack_into(">11I", data, 384, *packets)
-code.extend([0x3dc00010, 0x82620008])
-for i in range(9):
-    code.extend([0x81220180+4*i, 0x912e0000+4*i])
-code.extend([0x39ce0024, 0x3a4000f0])
-frame = len(code)
-code.extend([0x38600000, 0x38820200])
-call(5)
-# Orange bar while Cross is held, cyan at rest.
-code.extend([0xa122020a, 0x71290040, 0x3de00024, 0x61efe8dd, 0x4182000c,
-             0x3de000ff, 0x61ef7830, 0x812201a4, 0x912e0000, 0x91ee0004,
-             0x812201a8, 0x912e0008, 0x39ce000c, 0x91d30008])
-code.extend([0x80620008, 0x38800000])
-call(3)
-code.extend([0x3a52ffff, 0x2c120000])
-code.append(0x40820000 | ((frame-len(code))*4 & 0xfffc))
+if "--triangle" in sys.argv:
+    data.extend(bytes(1024))
+    def packet(method,*values):
+        return [len(values)<<18 | method, *values]
+    def mov(src,dst,end):
+        return [0x401f9c6c, (1<<22)|(src<<8)|13, 0x81000000,
+                0x1ff80|(dst<<2)|end]
+    # MOV o[HPOS], v0; MOV o[COL0], v3. Identity swizzle xyzw.
+    program = mov(0,0,0)+mov(3,1,1)
+    commands = packets[:6]+packet(0x8c0,160<<16,90<<16)
+    commands += packet(0x214,0x20000)+packet(0x22c,640)
+    commands += packet(0xa6c,0x201,1,1)+packet(0x1d8c,0xffffff00)+packet(0x1d94,1)
+    commands += packet(0x1e9c,0,0)+packet(0xb80,*program)
+    commands += packet(0x8e4,0x10001)+packet(0x1808,5)
+    def vec(x,y,z,w):
+        return struct.unpack(">4I",struct.pack(">4f",x,y,z,w))
+    for pos,color in [((0,.85,.1,1),(1,.2,.3,1)),
+                      ((-1.6,-1.4,1,2),(.1,1,.6,1)),
+                      ((.8,-.7,.3,1),(.2,.3,1,1))]:
+        commands+=packet(0x1c30,*vec(*color))+packet(0x1c00,*vec(*pos))
+    # A second triangle behind the first must fail the LESS comparison.
+    for x,y in [(0,.85),(-.8,-.7),(.8,-.7)]:
+        commands+=packet(0x1c30,*vec(1,1,1,1))+packet(0x1c00,*vec(x,y,.95,1))
+    commands+=packet(0x1808,0)
+    struct.pack_into(">%dI"%len(commands),data,768,*commands)
+    # Fragment MOV R0, COL0. RSX fragment instructions swap halfwords.
+    struct.pack_into(">4I",data,448,0x3e010100,0xc801001d,0,0)
+    code.extend([0x81c20010,0x3dce0001])
+    for i in range(4):
+        code.extend([0x812201c0+4*i,0x912e0000+4*i])
+    code.extend([0x3dc00010,0x82620008])
+    for i in range(len(commands)):
+        code.extend([0x81220300+4*i,0x912e0000+4*i])
+    code.extend([0x39ce0000+4*len(commands),0x91d30008,0x3a4000f0])
+    frame=len(code)
+    code.extend([0x80620008,0x38800000])
+    call(3)
+    code.extend([0x3a52ffff,0x2c120000])
+    code.append(0x40820000|((frame-len(code))*4 & 0xfffc))
+else:
+    struct.pack_into(">11I", data, 384, *packets)
+    code.extend([0x3dc00010, 0x82620008])
+    for i in range(9):
+        code.extend([0x81220180+4*i, 0x912e0000+4*i])
+    code.extend([0x39ce0024, 0x3a4000f0])
+    frame = len(code)
+    code.extend([0x38600000, 0x38820200])
+    call(5)
+    # Orange bar while Cross is held, cyan at rest.
+    code.extend([0xa122020a, 0x71290040, 0x3de00024, 0x61efe8dd, 0x4182000c,
+                 0x3de000ff, 0x61ef7830, 0x812201a4, 0x912e0000, 0x91ee0004,
+                 0x812201a8, 0x912e0008, 0x39ce000c, 0x91d30008])
+    code.extend([0x80620008, 0x38800000])
+    call(3)
+    code.extend([0x3a52ffff, 0x2c120000])
+    code.append(0x40820000 | ((frame-len(code))*4 & 0xfffc))
 call(6)
 code.extend([0x3860002a, 0x39600016, 0x44000002])
 for i in fail:

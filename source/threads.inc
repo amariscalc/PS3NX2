@@ -14,7 +14,7 @@ static PpuStatus reply(Ppu *c,uint32_t rc) {
 
 static PpuStatus thread_call(Ppu *c,Session *s) {
     uint64_t *g=c->gpr;
-    Thread *self=&s->threads[s->current];
+    GuestThread *self=&s->threads[s->current];
     const uint32_t invalid=0x80010002u, missing=0x80010005u;
     switch (g[11]) {
     case 52: { // _sys_ppu_thread_create: param -> {OPD pointer, TLS}
@@ -29,7 +29,7 @@ static PpuStatus thread_call(Ppu *c,Session *s) {
         unsigned i=1;
         while (i<THREADS && s->threads[i].state!=UNUSED) ++i;
         if (i==THREADS) return reply(c,0x80010001u);
-        Thread *t=&s->threads[i];
+        GuestThread *t=&s->threads[i];
         memset(t,0,sizeof *t);
         t->state=CREATED;
         t->joinable=(unsigned)g[9];
@@ -51,7 +51,7 @@ static PpuStatus thread_call(Ppu *c,Session *s) {
     case 41: // _sys_ppu_thread_exit
         self->result=g[3];
         if (self->waiter) {
-            Thread *parent=&s->threads[self->waiter-1];
+            GuestThread *parent=&s->threads[self->waiter-1];
             put64(c,parent->output,self->result);
             parent->state=READY;
             self->state=UNUSED;
@@ -73,7 +73,7 @@ static PpuStatus thread_call(Ppu *c,Session *s) {
     unsigned i=0;
     while (i<THREADS && (s->threads[i].state==UNUSED || s->threads[i].id!=(uint32_t)g[3])) ++i;
     if (i==THREADS) return reply(c,missing);
-    Thread *t=&s->threads[i];
+    GuestThread *t=&s->threads[i];
     if (g[11]==53) {
         if (t->state!=CREATED) return reply(c,invalid);
         t->state=READY;
@@ -99,10 +99,12 @@ static PpuStatus thread_call(Ppu *c,Session *s) {
     return reply(c,0);
 }
 
+#include "sync.inc"
+
 static PpuStatus schedule(Session *s) {
     GuestReport *r=s->report;
     while (r->steps<1000000) {
-        Thread *t=&s->threads[s->current];
+        GuestThread *t=&s->threads[s->current];
         Ppu *c=&t->cpu;
         r->thread_id=t->id;
 #ifdef PS3NX2_RPCS3
@@ -115,12 +117,19 @@ static PpuStatus schedule(Session *s) {
                 PpuStatus rc=c->tick(c);
                 if (rc!=PPU_OK) return rc;
             }
+#if defined(NATIVE_ARM) || defined(TEST_X64)
+            if (!c->tick && r->steps<=1000000-16) {
+                unsigned n=native_step(&s->block,c,256-q);
+                if (n) { r->jit_steps+=n; r->steps+=n; q+=n-1; continue; }
+            }
+#endif
             uint64_t before=c->steps;
             PpuStatus rc=ppu_step(c);
             r->steps+=c->steps-before;
             if (rc!=PPU_OK) return rc;
             if (s->yielded || t->state!=READY) break;
         }
+        advance_idle(s);
         unsigned next=s->current;
         int waiting=0;
         do {

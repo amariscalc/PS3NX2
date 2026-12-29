@@ -130,3 +130,29 @@ if [[ -x "$tmp/guest-rpcs3" ]]; then
     python3 tools/display_demo.py "$tmp/DISPLAY.ELF"
     "$tmp/display-rpcs3" "$tmp/DISPLAY.ELF"
 fi
+
+# Exercise the additional guest paths with both decoders.
+for mode in portable rpc; do
+    if [[ $mode == rpc && ! -x "$tmp/guest-rpcs3" ]]; then continue; fi
+    python3 tools/display_demo.py "$tmp/triangle.elf" --triangle
+    python3 tools/audio_demo.py "$tmp/audio.elf"
+    python3 tools/thread_demo.py "$tmp/sync.elf" --sync
+    for name in triangle audio sync; do
+        "${CC:-cc}" -std=c11 -O2 -Wall -Wextra -Werror -Iinclude -c "tests/test_$name.c" -o "$tmp/probe.o"
+        if [[ $mode == rpc ]]; then
+            "${CXX:-c++}" "$tmp"/{ppu,elf64,guest,vfs,spu,probe,rpcs3_ppu,rpcs3_platform,rpcs3_platform_tid}.o -o "$tmp/probe"
+        else
+            "${CC:-cc}" -std=c11 -O2 -Iinclude source/{ppu,guest,vfs,elf64}.c "$tmp/probe.o" -o "$tmp/probe"
+        fi
+        "$tmp/probe" "$tmp/$name.elf"
+    done
+done
+if [[ $(uname -sm) == 'Linux x86_64' ]]; then
+    python3 tools/display_demo.py "$tmp/triangle.elf" --triangle
+    "${CC:-cc}" -std=c11 -O2 -Wall -Wextra -Werror -D_GNU_SOURCE -DPS3NX2_TEST_JIT -Iinclude \
+        source/{ppu,guest,vfs,elf64}.c tests/test_triangle.c -o "$tmp/jit"
+    "$tmp/jit" "$tmp/triangle.elf"
+    "${CC:-cc}" -std=c11 -O2 -Wall -Wextra -Werror -D_GNU_SOURCE -DPS3NX2_TEST_JIT -Iinclude source/ppu.c tests/test_jit.c -o "$tmp/parity"
+    "$tmp/parity"
+    echo "PASS: native x86-64 PPU block executed in triangle guest"
+fi
