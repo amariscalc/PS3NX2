@@ -1,0 +1,18 @@
+// SPDX-License-Identifier: MIT
+#pragma once
+#include <stdint.h>
+
+// Private dispatch numbers used by the static linker, not PS3 syscall IDs.
+enum { GCM_INIT=0x7000, GCM_CONFIG, GCM_BUFFER, GCM_FLIP, GCM_MODE,
+       GCM_STATUS, GCM_RESET, GCM_WAIT, PAD_INIT, PAD_READ, PAD_END };
+
+typedef struct {
+    void *user;
+    // The guest owns the BE XRGB pixels until the callback returns.
+    int (*present)(void *,const uint8_t *,unsigned,unsigned,unsigned);
+    uint16_t (*buttons)(void *);
+} GuestIO;
+
+static inline uint32_t guest_rgba(const uint8_t *p) {
+    return 0xff000000u|((uint32_t)p[3]<<16)|((uint32_t)p[2]<<8)|p[1];
+}

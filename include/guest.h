@@ -2,9 +2,12 @@
 #ifndef PS3NX2_GUEST_H
 #define PS3NX2_GUEST_H
 #include "ppu.h"
+#include "guest_io.h"
 #include "raw_spu.h"
 typedef struct {
     SpuStats spu;
+    unsigned frames, width, height, polls;
+    unsigned methods, clears, last_method;
     unsigned workers, switches, joins;
     uint32_t thread_id;
     unsigned opens, bytes, imports;
@@ -17,6 +20,7 @@ typedef struct {
     size_t length;
     char tty[2049];
 } GuestReport;
+const char *guest_run_io(const char *,const char *,GuestReport *,const GuestIO *);
 // Returns NULL once execution started. Inspect status and exited for the outcome.
 const char *guest_run_file(const char *path, GuestReport *out);
 const char *guest_run_disc(const char *path,const char *disc,GuestReport *out);

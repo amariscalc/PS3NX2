@@ -127,7 +127,30 @@ int elf64_selftest(void) {
 
 // Inspect the process PRX parameter segment after mapping a static executable.
 // PSL1GHT libsysfs exports. Only calls implemented by the read-only VFS.
-static unsigned fs_call(uint32_t id) {
+#include "guest_io.h"
+static unsigned import_call(const char *module,uint32_t id) {
+    if (!strcmp(module,"cellGcmSys")) {
+        switch(id) {
+        case 0x15bae46b: return GCM_INIT;
+        case 0xe315a0b2: return GCM_CONFIG;
+        case 0xa53d12ae: return GCM_BUFFER;
+        case 0xdc09357e: return GCM_FLIP;
+        case 0x4ae8d215: return GCM_MODE;
+        case 0x72a577ce: return GCM_STATUS;
+        case 0xb2e761d4: return GCM_RESET;
+        case 0x983fb9aa: return GCM_WAIT;
+        default: return 0;
+        }
+    }
+    if (!strcmp(module,"sys_io")) {
+        switch(id) {
+        case 0x1cf98800: return PAD_INIT;
+        case 0x8b72cda1: return PAD_READ;
+        case 0x4d9b75d5: return PAD_END;
+        default: return 0;
+        }
+    }
+    if (strcmp(module,"sys_fs")) return 0;
     switch(id) {
     case 0x718bf5f8: return 801;
     case 0x4d5ff8e2: return 802;
@@ -183,10 +206,9 @@ static int inspect(const uint8_t *f,size_t n,const uint8_t *ram,size_t size,
             *imports+=funcs+vars;
             if(plan && (funcs || vars)) {
                 uint32_t slots=u32(lib+24);
-                if(vars || funcs>128-plan->used || !within(name,7,size) ||
-                   memcmp(ram+name,"sys_fs",7) || !within(slots,4u*funcs,size)) return 0;
+                if(vars || funcs>128-plan->used || !memchr(ram+name,0,size-name<48?size-name:48) || !within(slots,4u*funcs,size)) return 0;
                 for(unsigned j=0;j<funcs;j++) {
-                    Binding b={slots+4*j,fs_call(u32(ram+ids+4*j))};
+                    Binding b={slots+4*j,import_call((const char *)ram+name,u32(ram+ids+4*j))};
                     if(!b.call || !writable_slot(f,count,b.slot)) return 0;
                     for(unsigned k=0;k<plan->used;k++)
                         if(plan->list[k].slot==b.slot) return 0;

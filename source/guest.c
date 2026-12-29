@@ -9,7 +9,8 @@
 enum { RAM = 32*1024*1024, STACK = 1024*1024, MAX_FILE = 16*1024*1024 };
 
 enum { PAGE=65536, PAGES=256, HEAP=PAGE*PAGES };
-enum { THREADS=8, WORK_STACK=256*1024, TOTAL=RAM+HEAP+(THREADS-1)*WORK_STACK };
+enum { THREADS=8, WORK_STACK=256*1024, CONTEXT=RAM+HEAP+(THREADS-1)*WORK_STACK,
+       VIDEO=50*1024*1024, VRAM=8*1024*1024, TOTAL=VIDEO+VRAM };
 typedef struct {
     Ppu cpu;
     enum { UNUSED, CREATED, READY, WAITING, FINISHED } state;
@@ -18,6 +19,10 @@ typedef struct {
     uint64_t result;
 } Thread;
 typedef struct {
+    const GuestIO *io;
+    struct { uint32_t offset,pitch,width,height; } buffers[8];
+    uint32_t io_base,io_size,pad_ready,flip_status;
+    uint32_t cursor,cmd_size,clip[2],scissor[2],pitch,offset,color,words,pixels;
     Thread *threads;
     unsigned current,yielded;
     GuestReport *report;
@@ -97,12 +102,15 @@ static PpuStatus tick(Ppu *cpu) {
 #endif
 
 #include "threads.inc"
+#include "rsx.inc"
+#include "display.inc"
 
 static PpuStatus lv2(Ppu *cpu) {
     Session *session = cpu->user;
     GuestReport *r = session->report;
     uint64_t *g = cpu->gpr;
     r->syscall_id = g[11];
+    if (g[11]>=GCM_INIT && g[11]<=PAD_END) return display_call(cpu,session);
     switch (g[11]) {
 #ifdef PS3NX2_RPCS3
     case 169:
@@ -164,6 +172,10 @@ const char *guest_run_file(const char *path, GuestReport *r) {
 }
 
 const char *guest_run_disc(const char *path,const char *disc,GuestReport *r) {
+    return guest_run_io(path,disc,r,NULL);
+}
+
+const char *guest_run_io(const char *path,const char *disc,GuestReport *r,const GuestIO *io) {
     memset(r,0,sizeof *r);
     FILE *f = fopen(path,"rb");
     if (!f) return "Cannot open ELF";
@@ -194,7 +206,7 @@ const char *guest_run_disc(const char *path,const char *disc,GuestReport *r) {
     free(file); file = NULL;
     Thread *threads=calloc(THREADS,sizeof *threads);
     if (!threads) { error="Insufficient thread memory"; goto done; }
-    Session session = {.threads=threads,.report=r,.fs={.disc=disc}};
+    Session session = {.io=io,.threads=threads,.report=r,.fs={.disc=disc}};
     threads[0].state=READY;
     threads[0].id=0x1000000u;
     threads[0].base=RAM-STACK+4096;

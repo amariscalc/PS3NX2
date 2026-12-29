@@ -120,3 +120,13 @@ if [[ -x "$tmp/guest-rpcs3" ]]; then
     "${CXX:-c++}" "$tmp"/{ppu,elf64,guest,vfs,spu,import,rpcs3_ppu,rpcs3_platform,rpcs3_platform_tid}.o -o "$tmp/import-rpcs3"
     "$tmp/import-rpcs3" "$disc/USRDIR/BOOT.ELF" "$disc"
 fi
+
+python3 tools/display_demo.py "$tmp/DISPLAY.ELF"
+"${CC:-cc}" -std=c11 -O2 -Wall -Wextra -Werror -Iinclude -c tests/test_display.c -o "$tmp/display.o"
+"${CC:-cc}" -std=c11 -O2 -Iinclude source/{ppu,guest,vfs,elf64}.c "$tmp/display.o" -o "$tmp/display"
+"$tmp/display" "$tmp/DISPLAY.ELF"
+if [[ -x "$tmp/guest-rpcs3" ]]; then
+    "${CXX:-c++}" "$tmp"/{ppu,elf64,guest,vfs,spu,display,rpcs3_ppu,rpcs3_platform,rpcs3_platform_tid}.o -o "$tmp/display-rpcs3"
+    python3 tools/display_demo.py "$tmp/DISPLAY.ELF"
+    "$tmp/display-rpcs3" "$tmp/DISPLAY.ELF"
+fi

@@ -87,6 +87,20 @@ static void scan_files(void) {
     ui.selected=0;
 }
 
+static PadState pad;
+static int application_ended;
+static int present_guest(void *,const uint8_t *,unsigned,unsigned,unsigned);
+static uint16_t guest_buttons(void *unused) {
+    (void)unused;
+    u64 k=padGetButtons(&pad);
+    return ((k&HidNpadButton_Minus)?0x0100:0) |
+           ((k&HidNpadButton_Up)?0x1000:0) | ((k&HidNpadButton_Right)?0x2000:0) |
+           ((k&HidNpadButton_Down)?0x4000:0) | ((k&HidNpadButton_Left)?0x8000:0) |
+           ((k&HidNpadButton_ZL)?1:0) | ((k&HidNpadButton_ZR)?2:0) |
+           ((k&HidNpadButton_L)?4:0) | ((k&HidNpadButton_R)?8:0) |
+           ((k&HidNpadButton_X)?16:0) | ((k&HidNpadButton_A)?32:0) |
+           ((k&HidNpadButton_B)?64:0) | ((k&HidNpadButton_Y)?128:0);
+}
 static void boot_elf(void) {
     static GuestReport r;
     const Title *title=ui.titles+ui.selected;
@@ -97,7 +111,8 @@ static void boot_elf(void) {
         snprintf(ui.result[2],192,"%s   %s   %s",title->id,title->version,title->category);
         return;
     }
-    const char *err=guest_run_disc(title->path,title->disc,&r);
+    const GuestIO io={NULL,present_guest,guest_buttons};
+    const char *err=guest_run_io(title->path,title->disc,&r,&io);
     FILE *log=fopen(ROOT "last-run.txt","w");
     if (log) {
         fprintf(log,"PS3NX2 %s %s\n%s\nentry=%08X toc=%08X pc=%08X opcode=%08X steps=%llu last_sc=%llu exited=%d exit=%u\n%s\n",
@@ -108,6 +123,8 @@ static void boot_elf(void) {
             (unsigned)r.spu.steps,(unsigned)r.spu.pc,(unsigned)r.spu.opcode,
             (unsigned)r.spu.get_bytes,(unsigned)r.spu.put_bytes,(unsigned)r.spu.received,(unsigned)r.spu.sent);
         fprintf(log,"PPU thread=%08X workers=%u switches=%u joins=%u\n",(unsigned)r.thread_id,r.workers,r.switches,r.joins);
+        fprintf(log,"RSX methods=%u clears=%u last=%04x\n",r.methods,r.clears,r.last_method);
+        fprintf(log,"GCM frames=%u size=%ux%u pad_reads=%u\n",r.frames,r.width,r.height,r.polls);
         fprintf(log,"VFS opens=%u bytes=%u\n",r.opens,r.bytes);
         if(r.imports) fprintf(log,"PRX imports=%u first=%s NID=%08X\n",r.imports,r.module,(unsigned)r.nid);
         fclose(log);
@@ -120,7 +137,10 @@ static void boot_elf(void) {
     snprintf(ui.result[1],192,"%s   /   %llu pasos   /   PC %08X   /   Op %08X",
         ppu_status(r.status),(unsigned long long)r.steps,(unsigned)r.pc,(unsigned)r.opcode);
     r.tty[strcspn(r.tty,"\r\n")]=0;
-    if(r.opens && r.exited)
+    if(r.frames && r.exited)
+        snprintf(ui.result[2],192,"LV2 exit %u   /   %u x %u   /   %u fotogramas   /   Mando %u",
+            (unsigned)r.exit_code,r.width,r.height,r.frames,r.polls);
+    else if(r.opens && r.exited)
         snprintf(ui.result[2],192,"LV2 exit %u   /   VFS %u archivos   /   %u bytes",(unsigned)r.exit_code,r.opens,r.bytes);
     else if (r.spu.steps && r.exited)
         snprintf(ui.result[2],192,"LV2 exit %u   /   SPU %u   /   GET %u    PUT %u   /   Buzones %u - %u",
@@ -215,6 +235,31 @@ static int open_fb(void) {
     }
     return 0;
 }
+static int present_guest(void *unused,const uint8_t *pixels,unsigned w,unsigned h,unsigned pitch) {
+    (void)unused;
+    if (!appletMainLoop()) { application_ended=1; return 0; }
+    padUpdate(&pad);
+    if (padGetButtonsDown(&pad)&HidNpadButton_Plus) return 0;
+    u32 stride=0;
+    unsigned char *dst=framebufferBegin(&fb,&stride);
+    if (!dst) return 0;
+    if (stride<(u32)width*4) { framebufferEnd(&fb); return 0; }
+    unsigned cols[1920];
+    for (int x=0;x<width;x++) cols[x]=4*((unsigned)x*w/(unsigned)width);
+    unsigned last=h;
+    for (int y=0;y<height;y++) {
+        unsigned sy=(unsigned)y*h/(unsigned)height;
+        uint32_t *row=(uint32_t*)(dst+(size_t)y*stride);
+        if (sy==last) memcpy(row,dst+(size_t)(y-1)*stride,(size_t)width*4);
+        else {
+            const uint8_t *src=pixels+(size_t)sy*pitch;
+            for (int x=0;x<width;x++) row[x]=guest_rgba(src+cols[x]);
+        }
+        last=sy;
+    }
+    framebufferEnd(&fb);
+    return 1;
+}
 static double seconds(void);
 static double render_end;
 static int show(double t) {
@@ -264,7 +309,6 @@ int main(int argc, char **argv) {
     if(!aurora_init()) return 1;
     if(!open_fb()) { aurora_free(); return 1; }
     padConfigureInput(1,HidNpadStyleSet_NpadStandard);
-    PadState pad;
     padInitializeDefault(&pad);
     double start=seconds();
     int intro=1,rc=0;
@@ -281,6 +325,7 @@ int main(int argc, char **argv) {
             if(k&HidNpadButton_Plus) break;
             if(!k) { svcSleepThread(16000000); continue; }
             input(k);
+            if(application_ended) break;
         }
         if(!show(intro?t:4.0)) {rc=1;break;}
         if (measuring) {
