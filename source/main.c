@@ -159,6 +159,8 @@ static void boot_elf(void) {
         fprintf(log,"RSX methods=%u clears=%u last=%04x\n",r.methods,r.clears,r.last_method);
         fprintf(log,"GCM frames=%u size=%ux%u pad_reads=%u\n",r.frames,r.width,r.height,r.polls);
         fprintf(log,"VFS opens=%u bytes=%u\n",r.opens,r.bytes);
+        fprintf(log,"decoded_hits=%u decoded_transfers=%u decoded_branches=%u\n",
+            r.decoded_hits,r.decoded_transfers,r.decoded_branches);
         fprintf(log,"decoded_steps=%u\n",r.decoded_steps);
         fprintf(log,"jit_backend=%s candidates=%u failure=%s result=%08X pc=%08X\n",
             r.jit_backend?r.jit_backend:"not_started",r.jit_candidates,

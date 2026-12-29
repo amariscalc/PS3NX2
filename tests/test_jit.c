@@ -9,7 +9,41 @@ static uint32_t random_word(void) {
     state=1664525u*state+1013904223u;
     return state;
 }
+static void portable_parity(void) {
+    NativeCache cache={0};
+    uint8_t bytes[128]={0},ref[128];
+    Ppu a,b;
+    for (unsigned op=32;op<=45;op++) {
+        ppu_init(&a,bytes,sizeof bytes,0);
+        a.gpr[3]=0x81234567;
+        a.gpr[4]=68;
+        a.reserved_bytes=4;
+        assert(!ppu_write32(&a,0,(op<<26)|(3u<<21)|(4u<<16)|0xfffc));
+        assert(!ppu_write32(&a,64,0xdeadbeef));
+        a.reserved_bytes=4;
+        b=a;
+        memcpy(ref,bytes,sizeof ref);
+        b.memory=ref;
+        assert(portable_step(&cache,&a,1)==1 && ppu_step(&b)==PPU_OK);
+        assert(a.pc==b.pc && a.steps==b.steps && a.reserved_bytes==b.reserved_bytes);
+        assert(!memcmp(a.gpr,b.gpr,sizeof a.gpr) && !memcmp(ref,bytes,sizeof ref));
+    }
+    ppu_init(&a,bytes,sizeof bytes,0);
+    // Store replaces the next instruction, followed by a backwards link branch.
+    a.gpr[3]=0x38840001;
+    assert(!ppu_write32(&a,0,0x90600004));
+    assert(!ppu_write32(&a,4,0x38840002));
+    assert(!ppu_write32(&a,8,0x4bfffffd));
+    assert(portable_step(&cache,&a,7)==7 && a.gpr[4]==3 && a.lr==12 && a.pc==4);
+    assert(cache.hits && cache.branches==3 && cache.transfers==15);
+    assert(!ppu_write32(&a,4,0x80600081));
+    assert(!portable_step(&cache,&a,1) && a.pc==4 && a.steps==7);
+    assert(ppu_step(&a)==PPU_BAD_ADDRESS);
+    release_cache(&cache);
+    puts("PASS: portable PPU transfers, writeback, code changes, branches and faults");
+}
 int main(void) {
+    portable_parity();
     uint8_t bytes[64];
     for (unsigned i=0;i<256;i++) {
         Ppu a;

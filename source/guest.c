@@ -313,6 +313,9 @@ const char *guest_run_io(const char *path,const char *disc,GuestReport *r,const 
     cpu->user=&session;
     r->status=schedule(&session);
     for (unsigned i=0;i<session.cache.used;i++) if (session.cache.blocks[i].run) ++r->jit_blocks;
+    r->decoded_hits=session.cache.hits;
+    r->decoded_transfers=session.cache.transfers;
+    r->decoded_branches=session.cache.branches;
     r->decoded_steps=session.cache.decoded_steps;
     r->jit_steps-=r->decoded_steps;
     r->jit_backend=JIT_BACKEND;

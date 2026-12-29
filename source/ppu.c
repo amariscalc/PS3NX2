@@ -97,6 +97,11 @@ static PpuStatus transfer(Ppu *c, unsigned rt, unsigned ra, uint64_t addr,
     if (update) c->gpr[ra]=addr;
     return PPU_OK;
 }
+PpuStatus ppu_d_transfer(Ppu *cpu,unsigned op,unsigned rt,unsigned ra,uint64_t addr) {
+    static const unsigned width[]={4,1,4,1,2,2,2};
+    if (op<32 || op>45 || rt>=32 || ra>=32) return PPU_UNSUPPORTED;
+    return transfer(cpu,rt,ra,addr,width[(op-32)/2],(op&4)!=0,op&1,(op&~1u)==42,0);
+}
 PpuStatus ppu_step(Ppu *cpu) {
     uint32_t insn;
     PpuStatus status = ppu_read32(cpu, cpu->pc, &insn);
@@ -194,26 +199,9 @@ PpuStatus ppu_step(Ppu *cpu) {
         if (lk) compare(cpu,0,cpu->gpr[ra],0,1,1);
         break;
     }
-    case 32: case 33: // lwz[u]
-        status=transfer(cpu,rt,ra,base+(uint64_t)(int64_t)imm,4,0,op&1,0,0);
-        break;
-    case 34: case 35: // lbz[u]
-        status=transfer(cpu,rt,ra,base+(uint64_t)(int64_t)imm,1,0,op&1,0,0);
-        break;
-    case 36: case 37: // stw[u]
-        status=transfer(cpu,rt,ra,base+(uint64_t)(int64_t)imm,4,1,op&1,0,0);
-        break;
-    case 38: case 39: // stb[u]
-        status=transfer(cpu,rt,ra,base+(uint64_t)(int64_t)imm,1,1,op&1,0,0);
-        break;
-    case 40: case 41: // lhz[u]
-        status=transfer(cpu,rt,ra,base+(uint64_t)(int64_t)imm,2,0,op&1,0,0);
-        break;
-    case 42: case 43: // lha[u]
-        status=transfer(cpu,rt,ra,base+(uint64_t)(int64_t)imm,2,0,op&1,1,0);
-        break;
-    case 44: case 45: // sth[u]
-        status=transfer(cpu,rt,ra,base+(uint64_t)(int64_t)imm,2,1,op&1,0,0);
+    case 32: case 33: case 34: case 35: case 36: case 37: case 38: case 39:
+    case 40: case 41: case 42: case 43: case 44: case 45:
+        status=ppu_d_transfer(cpu,op,rt,ra,base+(uint64_t)(int64_t)imm);
         break;
     case 48: case 49: // lfs[u]
         status=transfer(cpu,rt,ra,base+(uint64_t)(int64_t)imm,4,0,op&1,0,1);

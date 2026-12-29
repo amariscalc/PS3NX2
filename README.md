@@ -1,13 +1,13 @@
 <p align="center"><img src="assets/banner.svg" alt="PS3NX2 Aurora" width="100%"></p>
 
 <p align="center">
-<img src="https://img.shields.io/badge/version-0.5.0--alpha.13-7667db?style=flat-square" alt="Version">
+<img src="https://img.shields.io/badge/version-0.5.0--alpha.14-7667db?style=flat-square" alt="Version">
 <img src="https://img.shields.io/badge/platform-Nintendo%20Switch%202-139cb4?style=flat-square" alt="Platform">
 <img src="https://img.shields.io/badge/language-C%20%2F%20C%2B%2B-345b9e?style=flat-square" alt="Language">
 <img src="https://img.shields.io/badge/status-experimental-d49b43?style=flat-square" alt="Experimental">
 </p>
 
-<p align="center"><strong>Nintendo Switch 2 homebrew</strong> · 0.5.0-alpha.13 · <a href="https://github.com/amariscalc">@amariscalc</a></p>
+<p align="center"><strong>Nintendo Switch 2 homebrew</strong> · 0.5.0-alpha.14 · <a href="https://github.com/amariscalc">@amariscalc</a></p>
 <p align="center"><a href="#aurora-interface">Gallery</a> · <a href="#current-capabilities">Capabilities</a> · <a href="#quick-start">Quick start</a> · <a href="#controls">Controls</a> · <a href="#validation">Validation</a> · <a href="#build">Build</a> · <a href="#architecture">Architecture</a></p>
 
 **PS3NX2 Aurora** is an experimental native PlayStation 3 emulation research project for Nintendo Switch 2. It combines a graphical ELF library with a bounded PowerPC interpreter, selected RPCS3 opcode definitions, experimental RawSPU execution, software RSX triangles, stereo audio, guest display output and native GPU diagnostics. It is not a complete RPCS3 port and cannot currently run commercial PS3 games.
@@ -208,7 +208,7 @@ The guest graphics path runs on the CPU and consumes a forward-only command stre
 
 The renderer supports triangle lists with float or normalized unsigned byte attributes, 16/32-bit indices and a linear Z24 surface. It only handles a limited vertex program and a single fragment instruction. There is one normalized 2D sampler, one mip level and no anisotropic filtering. The renderer is limited to 262,144 submitted vertices per guest run. Audio submission is capped at 1,875 blocks. A full native queue waits for a released buffer. Waiters use FIFO order, including for priority attributes. There is no full LV2 implementation.
 
-ISO tests use synthetic volumes covering both boot names, a sparse file beyond 4 GiB, invalid extents, a truncated volume and a SELF signature. Pulse Drop runs with scripted digital, analog and missed catches in both interpreter modes and on the Linux x86-64 JIT. The audout ownership test uses a mock service. The mesh test compares every pixel across all 240 frames for array draws, both index widths, strips, fans and quads. It also checks camera changes, filtering and invalid guest buffers. The Linux x86-64 parity test compares 4,096 generated instructions with the interpreter. It does not validate ARM64 execution. The run log separates native `jit_steps` from cached `decoded_steps`. On a native mapping failure, the emulator records the failed operation, result and PC, then runs eligible integer blocks through a portable decoded cache. Other instructions use the interpreter. The Switch 2 audio and ARM64 paths require on-device validation.
+ISO tests use synthetic volumes covering both boot names, a sparse file beyond 4 GiB, invalid extents, a truncated volume and a SELF signature. Pulse Drop runs with scripted digital, analog and missed catches in both interpreter modes and on the Linux x86-64 JIT. The audout ownership test uses a mock service. The mesh test compares every pixel across all 240 frames for array draws, both index widths, strips, fans and quads. It also checks camera changes, filtering and invalid guest buffers. The Linux x86-64 parity test compares 4,096 generated instructions with the interpreter. It does not validate ARM64 execution. The run log separates native `jit_steps` from cached `decoded_steps`. On a native mapping failure, the emulator records the failed operation, result and PC, then uses a 1,024-entry portable cache for integer arithmetic, D-form integer loads and stores, and unconditional direct branches. Each fetch checks the instruction word. The log reports cache hits, transfers and branches. Result 0x4759 means LibnxError_JitUnavailable on the tested Switch 2 setup. Other instructions use the interpreter. The Switch 2 audio and ARM64 paths require on-device validation.
 
 ## Credits and licensing
 

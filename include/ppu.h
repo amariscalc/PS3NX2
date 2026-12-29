@@ -29,6 +29,7 @@ typedef struct Ppu {
 void ppu_init(Ppu *cpu, uint8_t *memory, size_t size, uint32_t entry);
 PpuStatus ppu_read32(const Ppu *cpu, uint64_t address, uint32_t *value);
 PpuStatus ppu_write32(Ppu *cpu, uint64_t address, uint32_t value);
+PpuStatus ppu_d_transfer(Ppu *,unsigned op,unsigned rt,unsigned ra,uint64_t addr);
 PpuStatus ppu_step(Ppu *cpu);
 PpuStatus ppu_run(Ppu *cpu, uint64_t budget);
 const char *ppu_status(PpuStatus status);

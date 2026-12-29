@@ -53,6 +53,9 @@ int main(int argc,char **argv) {
         assert(!strcmp(r.tty,i==2?"PULSE   00 / 10 ":"PULSE   10 / 10 "));
         assert(r.frames==600 && r.polls==600 && r.triangles==7200 && r.texels);
 #ifdef PS3NX2_SIMULATE_JIT_FAILURE
+        printf("Portable steps=%u hits=%u transfers=%u branches=%u\n",
+            r.decoded_steps,r.decoded_hits,r.decoded_transfers,r.decoded_branches);
+        assert(r.decoded_steps>52 && r.decoded_hits && r.decoded_transfers);
         assert(r.decoded_steps && !r.jit_steps && !r.jit_blocks && r.jit_failure);
 #elif defined(PS3NX2_TEST_JIT)
         assert(r.jit_steps && r.jit_blocks);

@@ -32,6 +32,12 @@ typedef struct {
 #endif
 } NativeBlock;
 typedef struct {
+    struct DecodedWord {
+        uint32_t word;
+        unsigned kind;
+        Alu args;
+    } *words;
+    unsigned hits,transfers,branches;
     NativeBlock *blocks;
     unsigned used,disabled,candidates,decoded_steps;
     const char *failure;
@@ -94,7 +100,8 @@ static int compile_block(NativeBlock *b,Ppu *c,NativeCache *cache) {
 #ifdef NATIVE_ARM
     Result result=jitCreate(&b->page,4096);
     if (R_FAILED(result)) {
-        cache->failure="jitCreate";
+        cache->failure=result==MAKERESULT(Module_Libnx,LibnxError_JitUnavailable)?
+            "jitCreate/JitUnavailable":"jitCreate";
         cache->result=result;
         return -1;
     }
@@ -165,6 +172,64 @@ static int compile_block(NativeBlock *b,Ppu *c,NativeCache *cache) {
     memcpy(&b->run,&entry,sizeof b->run);
     return 1;
 }
+static void execute_alu(Ppu *c,const Alu *op) {
+    uint64_t a=op->zero?0:c->gpr[op->a];
+    uint64_t v=op->immediate?op->value:c->gpr[op->b];
+    switch (op->op) {
+    case ADD64: a+=v; break;
+    case SUB64: a-=v; break;
+    case MUL64: a*=v; break;
+    case AND64: a&=v; break;
+    case OR64: a|=v; break;
+    case XOR64: a^=v; break;
+    }
+    c->gpr[op->d]=a;
+}
+
+// Direct mapping by PC, tagged by the complete instruction. Always fetch again
+// after a store. Branch destinations are relative to the live PC, never the tag.
+static inline unsigned portable_step(NativeCache *cache,Ppu *c,unsigned left) {
+    if (!cache->words) cache->words=calloc(1024,sizeof *cache->words);
+    if (!cache->words) return 0;
+    unsigned done=0;
+    while (done<left && done<BLOCK_WORDS) {
+        uint32_t word;
+        if (ppu_read32(c,c->pc,&word)) break;
+        struct DecodedWord *slot=cache->words+((c->pc>>2)&1023);
+        Alu *x=&slot->args;
+        unsigned op=word>>26;
+        if (!slot->kind || slot->word!=word) {
+            slot->word=word;
+            slot->kind=0;
+            if (decode_alu(word,x)) slot->kind=1;
+            else if (op>=32 && op<=45) {
+                slot->kind=2;
+                x->value=(uint64_t)(int64_t)((int32_t)(word&32767)-(int32_t)(word&32768));
+            } else if (op==18) {
+                slot->kind=3;
+                x->value=(word&0x1fffffc)-(word&0x2000000);
+            } else break;
+        } else ++cache->hits;
+        uint32_t next=c->pc+4;
+        if (slot->kind==1) execute_alu(c,x);
+        else if (slot->kind==2) {
+            uint64_t addr=(x->a?c->gpr[x->a]:0)+x->value;
+            // Keep MMIO callbacks and precise faults on the interpreter path.
+            if (c->io && (uint32_t)addr>=0xe0000000u) break;
+            if (ppu_d_transfer(c,op,x->d,x->a,addr)!=PPU_OK) break;
+            ++cache->transfers;
+        } else {
+            if (word&1) c->lr=next;
+            next=(word&2?0:c->pc)+(uint32_t)x->value;
+            ++cache->branches;
+        }
+        c->pc=next;
+        ++c->steps;
+        ++done;
+    }
+    cache->decoded_steps+=done;
+    return done;
+}
 static unsigned native_step(NativeCache *cache,Ppu *c,unsigned left) {
     if (cache->disabled || left<4) return 0;
     unsigned slot=(c->pc>>2)&127;
@@ -196,17 +261,7 @@ static unsigned native_step(NativeCache *cache,Ppu *c,unsigned left) {
     else {
         for (unsigned i=0;i<b->n;i++) {
             const Alu *op=b->ops+i;
-            uint64_t a=op->zero?0:c->gpr[op->a];
-            uint64_t v=op->immediate?op->value:c->gpr[op->b];
-            switch (op->op) {
-            case ADD64: a+=v; break;
-            case SUB64: a-=v; break;
-            case MUL64: a*=v; break;
-            case AND64: a&=v; break;
-            case OR64: a|=v; break;
-            case XOR64: a^=v; break;
-            }
-            c->gpr[op->d]=a;
+            execute_alu(c,op);
         }
         cache->decoded_steps+=b->n;
     }
@@ -225,5 +280,6 @@ static void release_cache(NativeCache *cache) {
         if (b->page && b->page!=MAP_FAILED) munmap(b->page,4096);
 #endif
     }
+    free(cache->words);
     free(cache->blocks);
 }

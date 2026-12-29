@@ -119,7 +119,8 @@ static PpuStatus schedule(Session *s) {
             }
 #if defined(NATIVE_ARM) || defined(TEST_X64)
             if (!c->tick && r->steps<=1000000-16) {
-                unsigned n=native_step(&s->cache,c,256-q);
+                unsigned n=s->cache.failure ? portable_step(&s->cache,c,256-q)
+                                            : native_step(&s->cache,c,256-q);
                 if (n) { r->jit_steps+=n; r->steps+=n; q+=n-1; continue; }
             }
 #endif

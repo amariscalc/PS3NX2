@@ -18,7 +18,7 @@ typedef struct {
     uint32_t missing_nid,missing_lr;
     const char *jit_backend,*jit_failure;
     uint32_t jit_result,jit_pc;
-    unsigned jit_candidates,decoded_steps;
+    unsigned jit_candidates,decoded_steps,decoded_hits,decoded_transfers,decoded_branches;
     char module[48];
     uint32_t nid;
     uint32_t entry, toc, pc, opcode, exit_code;
