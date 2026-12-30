@@ -51,7 +51,7 @@ typedef struct {
     uint32_t used[CACHED],clock,pinned;
     uint32_t constant[128];
     uint8_t known[128]; // every word holds constant[]
-    Stub stub[3*SPU_BLOCK];
+    Stub stub[6*SPU_BLOCK]; // a loop holds two copies of the block
     unsigned stubs,index,count;
     uint32_t pc;
 } Block;
@@ -308,12 +308,159 @@ static int shuffle(Block *b,uint32_t op) {
     rrr(e,V_ORR,d,0,1);
     return 1;
 }
+static void set_mode(Emit *e,int doubles) { // FPCR for double precision, or back to the single precision state
+    imm(e,2,doubles?platform_float_mode(0,0):platform_float_mode(1,1));
+    w(e,0xd51b4402u);                           // msr fpcr,x2
+}
+static void rev64w(Emit *e,unsigned d,unsigned n) { rr(e,0x4ea00800u,d,n); } // word order of a double
+static void clean_double(Emit *e) { // v0.2d with canonical NaNs, uses v1 and x2
+    w(e,0x4e60e401u);                           // fcmeq v1.2d,v0.2d,v0.2d
+    imm(e,2,UINT64_C(0x7ff8000000000000)); w(e,0x4e080c42u); // dup v2.2d,x2
+    rrr(e,V_BIF,0,2,1);
+}
+// Rounds to nearest natively. Any other mode in FPSCR goes through the handler.
+static int doubles(Block *b,uint32_t op,SpuFn fn,int kind) {
+    Emit *e=b->e;
+    unsigned a=use(b,RA),c=kind==8 || kind==9?a:use(b,RB),t=kind>=4 && kind<8?use(b,RT):0;
+    unsigned before=b->map.dirty,d=def(b,RT);
+    Stub *s=stub(b,NULL,STUB_FLOAT);
+    s->fn=fn; s->word=op;
+    unsigned i=slot(b,RT,0);
+    if (!(before>>i&1)) s->map.dirty&=~(1u<<i);
+    if (kind==8) { // fesd: words 0 and 2, denormals read as zero
+        rrr(e,0x4e801800u,0,a,a);               // uzp1 v0.4s
+        w(e,0x0e617800u);                       // fcvtl v0.2d,v0.2s
+        clean_double(e); rev64w(e,d,0);
+        b->stubs--;                             // never fails
+        return 1;
+    }
+    ldw(e,2,OFF(fpscr));
+    w(e,0x72180c5fu);                           // tst w2,#0xf00
+    s->from=bcond(e,C_NE);
+    set_mode(e,1);
+    rev64w(e,1,a);
+    if (kind==9) { // frds: words 0 and 2, results below the normal range become zero
+        w(e,0x0e616820u);                       // fcvtn v0.2s,v1.2d
+        set_mode(e,0);
+        w(e,0x0e20e401u);                       // fcmeq v1.2s,v0.2s,v0.2s
+        vsplat(e,2,0x7fc00000); rrr(e,0x2ee01c00u,0,2,1); // bif v0.8b
+        vsplat(e,2,0x7f800000); rrr(e,V3(V_CMTST,2),1,0,2);
+        vsplat(e,2,0x80000000); rrr(e,V_ORR,1,1,2); rrr(e,V_AND,0,0,1);
+        w(e,0x2f20a400u|d);                     // ushll d.2d,v0.2s,#0
+        s->back=e->p;
+        return 1;
+    }
+    rev64w(e,2,c);
+    switch (kind) {
+    case 0: w(e,0x4e62d420u); break;            // fadd v0.2d,v1,v2
+    case 1: w(e,0x4ee2d420u); break;
+    case 2: w(e,0x6e62dc20u); break;
+    default: // 4 a*b+t, 5 a*b-t, 6 -(a*b-t), 7 -(a*b+t)
+        rev64w(e,0,t);
+        if (kind==5 || kind==6) w(e,0x6ee0f800u); // fneg v0.2d
+        w(e,0x4e62cc20u);                       // fmla v0.2d,v1,v2
+        if (kind>=6) w(e,0x6ee0f800u);
+    }
+    clean_double(e);
+    rev64w(e,d,0);
+    set_mode(e,0);
+    s->back=e->p;
+    return 1;
+}
+#include "spu_tables.inc"
+static int estimate(Block *b,uint32_t op,int root) {
+    Emit *e=b->e;
+    unsigned a=use(b,RA);
+    vmov(e,0,a);
+    imm(e,16,(uint64_t)(uintptr_t)(root?spu_frsqest_fraction_lut:spu_frest_fraction_lut));
+    imm(e,17,(uint64_t)(uintptr_t)(root?spu_frsqest_exponent_lut:spu_frest_exponent_lut));
+    for (unsigned i=0;i<4;i++) {
+        umov(e,1,0,i);
+        w(e,root?0x53125c22u:0x53125822u);      // ubfx w2,w1,#18,#6 or #5
+        w(e,0x53177823u);                       // ubfx w3,w1,#23,#8
+        w(e,0xb8625a02u); w(e,0xb8635a23u);     // ldr w2,[x16,w2,uxtw #2]; ldr w3,[x17,w3,uxtw #2]
+        w(e,0x2a030042u);
+        if (!root) { w(e,0x12010021u); w(e,0x2a010042u); } // keep the sign
+        w(e,0x4e001c00u|(8*i+4)<<16|2<<5|0);    // ins v0.s[i],w2
+    }
+    out(b,RT,0);
+    return 1;
+}
+static int interpolate(Block *b,uint32_t op) { // see s_fi
+    Emit *e=b->e;
+    unsigned a=use(b,RA),c=use(b,RB);
+    vsplat(e,3,0x7ffc00); rrr(e,V_AND,0,c,3); vshl(e,2,0,0,9);
+    vsplat(e,3,0x3ff); rrr(e,V_AND,1,c,3);
+    vsplat(e,3,0x7ffff); rrr(e,V_AND,3,a,3); rrr(e,V3(V_MUL,2),1,1,3);
+    rrr(e,V3(V_CMHI,2),2,1,0); rrr(e,V3(V_SUB,2),0,0,1);
+    vsplat(e,1,0xfffffff7u); rrr(e,V3(V_SUB,2),1,1,2); rrr(e,V3(V_USHL,2),0,0,1);
+    vsplat(e,1,0x7fffff); rrr(e,V_AND,0,0,1); rrr(e,V_BIC,1,c,1);
+    vsplat(e,3,0x7f800000); rrr(e,V3(V_CMTST,2),3,c,3); rrr(e,V_AND,2,2,3);
+    vushr(e,2,2,2,31); vshl(e,2,2,2,23); rrr(e,V3(V_SUB,2),1,1,2);
+    unsigned d=def(b,RT);
+    rrr(e,V_ORR,d,0,1);
+    return 1;
+}
+static void preferred(Block *b,unsigned r,unsigned x) { // word 0 from wx, the rest zero
+    unsigned d=def(b,r);
+    w(b->e,0x1e270000u|x<<5|d);                 // fmov s,w clears the other lanes
+}
 static int translate(Block *b,uint32_t op,SpuFn fn) {
     Emit *e=b->e;
     unsigned d;
     b->pinned=0;
     switch (op>>21) {
     case 0x001: case 0x003: case 0x1ac: case 0x201: return 1;
+    case 0x1b0: case 0x1b1: { // gather low bits of words or halfwords
+        unsigned a=use(b,RA),h=op>>21==0x1b1;
+        if (h) { vsplat(e,1,0x10001); quad(e,2,0x70006,0x50004,0x30002,0x10000); } else { vsplat(e,1,1); quad(e,2,3,2,1,0); }
+        rrr(e,V_AND,0,a,1); rrr(e,V3(V_USHL,h?1:2),0,0,2);
+        w(e,h?0x4e71b800u:0x4eb1b800u);         // addv
+        w(e,0x1e260001u);                       // fmov w1,s0
+        preferred(b,RT,1); return 1;
+    }
+    case 0x1b2: {
+        unsigned a=use(b,RA);
+        vmovi8(e,1,1); quad(e,2,0x07060504,0x03020100,0x07060504,0x03020100);
+        rrr(e,V_AND,0,a,1); rrr(e,V3(V_USHL,0),0,0,2);
+        vext(e,1,0,0,8);
+        w(e,0x0e31b800u); w(e,0x0e31b821u);     // addv b0,v0.8b; addv b1,v1.8b
+        w(e,0x1e260001u); w(e,0x1e260022u); w(e,0x2a012041u); // orr w1,w2,w1,lsl #8
+        preferred(b,RT,1); return 1;
+    }
+    case 0x1b4: { word0(b,1,RA); vdup(e,2,0,1); quad(e,1,8,4,2,1); d=def(b,RT); rrr(e,V3(V_CMTST,2),d,0,1); return 1; }
+    case 0x1b5: { word0(b,1,RA); vdup(e,1,0,1); quad(e,1,0x800040,0x200010,0x80004,0x20001); d=def(b,RT); rrr(e,V3(V_CMTST,1),d,0,1); return 1; }
+    case 0x1b6: {
+        word0(b,1,RA);
+        vdup(e,0,0,1); w(e,0x53087c21u); vdup(e,0,1,1); // low byte, high byte
+        w(e,0x6e080420u);                       // ins v0.d[0],v1.d[0]
+        quad(e,1,0x80402010,0x08040201,0x80402010,0x08040201);
+        d=def(b,RT); rrr(e,V3(V_CMTST,0),d,0,1); return 1;
+    }
+    case 0x342: { // carry out of a+b+(t&1)
+        unsigned a=use(b,RA),c=use(b,RB),t=use(b,RT);
+        vsplat(e,1,1); rrr(e,V_AND,1,t,1); rrr(e,V3(V_ADD,2),0,a,c); rrr(e,V3(V_CMHI,2),2,a,0);
+        rrr(e,V3(V_ADD,2),1,0,1); rrr(e,V3(V_CMHI,2),1,0,1); rrr(e,V_ORR,1,1,2);
+        d=def(b,RT); vushr(e,2,d,1,31); return 1;
+    }
+    case 0x343: { // no borrow from b-a-!(t&1)
+        unsigned a=use(b,RA),c=use(b,RB),t=use(b,RT);
+        vshl(e,2,1,t,31); vsshr(e,2,1,1,31); rrr(e,V3(V_CMEQ,2),2,a,c); rrr(e,V_AND,1,1,2);
+        rrr(e,V3(V_CMHI,2),2,c,a); rrr(e,V_ORR,1,1,2);
+        d=def(b,RT); vushr(e,2,d,1,31); return 1;
+    }
+    case 0x1b8: return estimate(b,op,0);
+    case 0x1b9: return estimate(b,op,1);
+    case 0x3d4: return interpolate(b,op);
+    case 0x2cc: return doubles(b,op,fn,0);
+    case 0x2cd: return doubles(b,op,fn,1);
+    case 0x2ce: return doubles(b,op,fn,2);
+    case 0x35c: return doubles(b,op,fn,4);
+    case 0x35d: return doubles(b,op,fn,5);
+    case 0x35e: return doubles(b,op,fn,6);
+    case 0x35f: return doubles(b,op,fn,7);
+    case 0x3b8: return doubles(b,op,fn,8);
+    case 0x3b9: return doubles(b,op,fn,9);
     case 0x040: return bin(b,op,V3(V_SUB,2),1);
     case 0x0c0: return bin(b,op,V3(V_ADD,2),0);
     case 0x048: return bin(b,op,V3(V_SUB,1),1);
@@ -642,6 +789,69 @@ void *spu_jit_compile(SpuJit *j,uint32_t pc,const uint32_t *words,const SpuFn *f
 #endif
     return native;
 }
+static unsigned body_of(Block *b,const uint32_t *words,const SpuFn *fn,unsigned body) {
+    Emit *e=b->e;
+    unsigned inlined=0;
+    for (unsigned i=0;i<body;i++) {
+        b->index=i;
+        if (translate(b,words[i],fn[i])) { ++inlined; continue; }
+        spill(e,&b->map); forget(b);
+        memset(b->known,0,sizeof b->known);
+        handler(e,fn[i],words[i]);
+        w(e,0x91000000u|OFF(code)<<10|19<<5|6);
+        stub(b,cbnz(e,0),STUB_FAIL);
+    }
+    b->index=body;
+    return inlined;
+}
+// A block that branches back to its own start. The code just emitted ran once from
+// memory; the copy below starts with its registers in place and stays there.
+static void self_loop(Block *b,SpuJit *j,const uint32_t *words,const SpuFn *fn,unsigned body,unsigned inlined) {
+    Emit *e=b->e;
+    uint32_t op=words[body],x=op>>23,at=b->pc+4*body,*spent;
+    uint32_t *leave[2]; Map left[2]; unsigned exits=0;
+    int always=x==0x64;
+    Map start;
+    uint32_t *top=NULL;
+    for (unsigned copy=0;copy<2;copy++) {
+        b->pinned=0;
+        if (!always) {
+            word0(b,3,op&127);
+            if (x>=0x44) w(e,0x12003c63u);
+            left[exits]=b->map;
+            leave[exits++]=x&2?cbz(e,3):cbnz(e,3); // brnz continues while the word is not zero
+        }
+        if (!copy) {
+            start=b->map; top=e->p;
+            w(e,0xf10002d6u|b->count<<10);
+            spent=bcond(e,C_LT);
+            w(e,0x91000339u|inlined<<10);
+            memset(b->known,0,sizeof b->known);
+            body_of(b,words,fn,body);
+            continue;
+        }
+        // Back to the arrangement the copy started with
+        for (unsigned i=0;i<CACHED;i++) if (b->map.reg[i]!=start.reg[i]) {
+            if (b->map.dirty>>i&1) stq(e,host[i],19,REG((unsigned)b->map.reg[i]));
+            b->map.dirty&=~(1u<<i);
+        }
+        for (unsigned i=0;i<CACHED;i++) if (b->map.reg[i]!=start.reg[i] && start.reg[i]>=0) {
+            // It may live in another slot by now, possibly newer than memory
+            for (unsigned k=0;k<CACHED;k++) if (b->map.reg[k]==start.reg[i] && b->map.dirty>>k&1) stq(e,host[k],19,REG((unsigned)start.reg[i]));
+        }
+        for (unsigned i=0;i<CACHED;i++) if (b->map.reg[i]!=start.reg[i] && start.reg[i]>=0) ldq(e,host[i],19,REG((unsigned)start.reg[i]));
+        // Registers that are dirty now but clean at the top are written once here.
+        for (unsigned i=0;i<CACHED;i++) if (b->map.reg[i]==start.reg[i] && b->map.dirty>>i&1 && !(start.dirty>>i&1)) stq(e,host[i],19,REG((unsigned)start.reg[i]));
+        aim(jump(e),top);
+    }
+    aim(spent,e->p);
+    w(e,0x910002d6u|b->count<<10);
+    spill(e,&start);
+    set_pc(e,b->pc);
+    w(e,0x52800000u);
+    far(e,j,j->leave);
+    for (unsigned i=0;i<exits;i++) { aim(leave[i],e->p); spill(e,&left[i]); set_pc(e,at+4); far(e,j,j->dispatch); }
+}
 static void *compile_block(SpuJit *j,uint32_t pc,const uint32_t *words,const SpuFn *fn,unsigned count,int control) {
     if (!j || !j->enter || j->code.failure || spu_jit_full(j)) return NULL;
     uint32_t h=pc*2654435761u;
@@ -661,19 +871,12 @@ static void *compile_block(SpuJit *j,uint32_t pc,const uint32_t *words,const Spu
     uint32_t *spent=bcond(e,C_LT);
     w(e,0x91000000u|OFF(code)<<10|19<<5|6);      // x6=code granules
     uint32_t *counter=e->p; w(e,0);
-    unsigned inlined=0,body=count-(unsigned)control;
-    for (unsigned i=0;i<body;i++) {
-        b->index=i;
-        if (translate(b,words[i],fn[i])) { ++inlined; continue; }
-        spill(e,&b->map); forget(b);
-        memset(b->known,0,sizeof b->known);
-        handler(e,fn[i],words[i]);
-        w(e,0x91000000u|OFF(code)<<10|19<<5|6);
-        stub(b,cbnz(e,0),STUB_FAIL);
-    }
-    b->index=body;
-    uint32_t at=pc+4*body;
-    if (!control) { spill(e,&b->map); set_pc(e,at); }
+    unsigned inlined,body=count-(unsigned)control;
+    inlined=body_of(b,words,fn,body);
+    uint32_t at=pc+4*body,last=control?words[body]:0,kind=last>>23;
+    int self=control && (kind==0x64 || kind==0x40 || kind==0x42 || kind==0x44 || kind==0x46) && ((at+((last>>7&0xffff)<<2))&SPU_MASK)==pc && body;
+    if (self) { ++inlined; self_loop(b,j,words,fn,body,inlined); ++j->info.loops; }
+    else if (!control) { spill(e,&b->map); set_pc(e,at); }
     else if (branches(b,words[body],at)) ++inlined;
     else {
         spill(e,&b->map); forget(b);
@@ -688,7 +891,7 @@ static void *compile_block(SpuJit *j,uint32_t pc,const uint32_t *words,const Spu
         far(e,j,j->leave);
         aim(running,e->p);
     }
-    far(e,j,j->dispatch);
+    if (!self) far(e,j,j->dispatch);
     *counter=0x91000339u|inlined<<10;            // add x25,x25,#inlined
     aim(spent,e->p);
     w(e,0x910002d6u|count<<10);

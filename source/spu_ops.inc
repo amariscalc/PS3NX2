@@ -237,12 +237,14 @@ static inline void dput(Spu *s,unsigned r,unsigned i,double d) {
     if (d!=d) v=UINT64_C(0x7ff8000000000000);
     s->r[r][2*i]=(uint32_t)(v>>32); s->r[r][2*i+1]=(uint32_t)v;
 }
+// Flips the sign of a rounded result. Written out because -fma() may become FNMADD, whose exact zero has the other sign.
+static inline double opposite(double d) { uint64_t v; memcpy(&v,&d,8); v^=UINT64_C(1)<<63; memcpy(&d,&v,8); return d; }
 #define DOUBLES(name,expr) SOP(name) { double t[2]; \
     for (unsigned i=0;i<2;i++) { \
         uint64_t old=platform_float_enter((s->fpscr[0]>>(i?8:10))&3,0); \
         volatile double x=dget(s,RA,i),y=dget(s,RB,i),z=dget(s,RT,i); (void)z; t[i]=(expr); platform_float_leave(old); } \
     dput(s,RT,0,t[0]); dput(s,RT,1,t[1]); DONE; }
-DOUBLES(dfa,x+y) DOUBLES(dfs,x-y) DOUBLES(dfm,x*y) DOUBLES(dfma,fma(x,y,z)) DOUBLES(dfms,fma(x,y,-z)) DOUBLES(dfnms,-fma(x,y,-z)) DOUBLES(dfnma,-fma(x,y,z))
+DOUBLES(dfa,x+y) DOUBLES(dfs,x-y) DOUBLES(dfm,x*y) DOUBLES(dfma,fma(x,y,z)) DOUBLES(dfms,fma(x,y,-z)) DOUBLES(dfnms,opposite(fma(x,y,-z))) DOUBLES(dfnma,opposite(fma(x,y,z)))
 SOP(fesd) {
     for (unsigned i=0;i<2;i++) {
         uint32_t v=s->r[RA][2*i];

@@ -6,11 +6,12 @@ typedef struct { uint32_t pc,version; void *native; } SpuEntryPoint;
 typedef struct {
     const char *backend,*failure;
     uint32_t result;
+    unsigned loops;        // blocks that keep their registers while they repeat
     unsigned blocks,shared,resets;
     unsigned inlined,called;      // instructions translated to ARM64, and left to interpreter calls
     size_t bytes;
 } SpuJitInfo;
-enum { SPU_SLOTS=2048, SPU_BLOCK=48 };
+enum { SPU_SLOTS=2048, SPU_BLOCK=96 };
 SpuJit *spu_jit_create(void);
 void spu_jit_destroy(SpuJit *);
 const SpuJitInfo *spu_jit_info(const SpuJit *);

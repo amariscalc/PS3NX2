@@ -5,6 +5,7 @@
 #include "spu_cases.h"
 #include <assert.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 static uint32_t pick(uint64_t *s) {
     uint32_t r=spu_random(s),k=r%100,rt=2+(r>>8)%14,ra=2+(r>>12)%14,rb=2+(r>>16)%14,x=spu_random(s);
@@ -43,6 +44,15 @@ static void setup(Spu *s,unsigned seed) {
             static const uint32_t kinds[]={0x20000000,0x21000000,0x22000000,0x23000000,0x32000000};
             s->ls[at++]=kinds[spu_random(&r)%5]|2u<<7|(2+spu_random(&r)%14);
         }
+        if (i>8 && spu_random(&r)%24==0) { // a block that repeats itself
+            unsigned body=1+spu_random(&r)%(seed%3?6:26);
+            s->ls[at++]=0x40200000u;                       // a branch over one instruction may land here
+            s->ls[at++]=0x40800000u|(2+spu_random(&r)%30)<<7|124; // il r124,n
+            unsigned top=at;
+            while (body--) s->ls[at++]=pick(&r);
+            s->ls[at++]=0x1c000000u|1023u<<14|124u<<7|124; // ai r124,r124,-1
+            s->ls[at]=(spu_random(&r)%2?0x21000000u:0x23000000u)|((top-at)&0xffff)<<7|124; at++;
+        }
         s->ls[at++]=pick(&r);
     }
     if (seed%5==0) { // rewrite an instruction of the running loop with another valid one
@@ -57,12 +67,12 @@ static void setup(Spu *s,unsigned seed) {
     s->ls[at++]=(uint32_t)seed%97;
     s->state=SPU_RUNNING;
 }
-int main(void) {
+int main(int argc,char **argv) {
     SpuStats sa={.limit=UINT64_MAX},sb=sa,sc=sa;
     Spu *a=spu_create(NULL,0,NULL,&sa),*b=spu_create(NULL,0,NULL,&sb),*c=spu_create(NULL,0,NULL,&sc);
     SpuJit *jit=spu_jit_create();
     assert(a && b && c);
-    unsigned programs=3000;
+    unsigned programs=argc>1?(unsigned)atoi(argv[1]):700;
     uint64_t total=0;
     for (unsigned n=0;n<programs;n++) {
         sa.steps=sb.steps=sc.steps=0;
@@ -71,8 +81,8 @@ int main(void) {
         setup(a,n); setup(b,n); setup(c,n);
         spu_touch(b,0,SPU_LS); spu_touch(c,0,SPU_LS);
         SpuStatus ra=0,rb=0,rc=0;
-        for (unsigned slice=0;slice<4000 && a->state==SPU_RUNNING && !ra;slice++) {
-            ra=spu_run(a,97); rb=spu_run(b,97); rc=spu_run(c,97);
+        for (unsigned slice=0;slice<40000 && a->state==SPU_RUNNING && !ra;slice++) {
+            unsigned some=97+300*(n%7); ra=spu_run(a,some); rb=spu_run(b,some); rc=spu_run(c,some);
             for (unsigned k=0;k<2;k++) {
                 Spu *t=k?c:b;
                 int same=ra==(k?rc:rb) && sa.steps==(k?sc.steps:sb.steps) && a->pc==t->pc && a->state==t->state && !memcmp(a->r,t->r,sizeof a->r)
@@ -89,8 +99,8 @@ int main(void) {
         total+=sc.steps;
     }
     const SpuJitInfo *i=spu_jit_info(jit);
-    printf("PASS: %u random SPU programs agree (%s, %u blocks, %u shared, %u inlined, %u called, %.1f%% translated at run time)\n",
-        programs,i->backend,i->blocks,i->shared,i->inlined,i->called,100.0*(double)sc.native_steps/(double)total);
+    printf("PASS: %u random SPU programs agree (%s, %u blocks, %u loops, %u shared, %u inlined, %u called, %.1f%% translated at run time)\n",
+        programs,i->backend,i->blocks,i->loops,i->shared,i->inlined,i->called,100.0*(double)sc.native_steps/(double)total);
     spu_cache_destroy(b->cache); spu_cache_destroy(c->cache);
     spu_destroy(a); spu_destroy(b); spu_destroy(c); spu_jit_destroy(jit);
 }

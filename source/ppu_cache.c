@@ -115,6 +115,7 @@ PpuStatus ppu_cache_run(PpuCache *k,Ppu *c,uint64_t budget) {
         int native=entry->pc==b->pc && entry->version==b->version;
         if (!native && k->jit && ++b->runs==WARM) { compile(k,b); native=entry->pc==b->pc && entry->version==b->version; }
         if (native) {
+            uint64_t before=c->steps; // system calls write the counter while native code runs
             PpuJitContext context={(int64_t)(end-c->steps),0,end};
             uint64_t old=platform_float_enter(0,0);
             c->host_scalar_mode=platform_float_mode(c->fpscr&3,0);
@@ -122,7 +123,6 @@ PpuStatus ppu_cache_run(PpuCache *k,Ppu *c,uint64_t budget) {
             if (c->fpscr&3) platform_float_enter(c->fpscr&3,0);
             uint32_t out=ppu_jit_enter(k->jit,c,entry->native,k->entry,&context);
             platform_float_leave(old);
-            uint64_t before=c->steps;
             c->steps=end-(uint64_t)context.left;
             if (c->steps-before>context.translated) k->stats.native+=c->steps-before-context.translated; // the rest went through handlers
             if (out==PPU_JIT_SERVICE) return PPU_OK; // a system call may have switched threads
