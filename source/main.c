@@ -135,6 +135,7 @@ static void save_stage(unsigned index,ReportStage stage,const char *why) {
 }
 
 // ---- Output while a title runs
+#include "audio_sink.h"
 #include "audio_out.inc"
 static Settings active;             // settings of the running title
 static GuestReport report;
@@ -326,6 +327,7 @@ static void boot_title(void) {
     live.at=live.frame=seconds();
     leaving=0;
     const char *err=guest_run_io(title->path,title->disc,&report,&io);
+    report.audio_rate=audio_started?sink.rate:0; report.audio_gaps=(unsigned)sink.gaps;
     finish_audio(!err && report.exited);
     stop_rumble();
     write_reports(title,err,&active);

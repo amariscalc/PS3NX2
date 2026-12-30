@@ -6,6 +6,7 @@ static AudioOutBuffer output[AUDIO_PAGES];
 static unsigned pending,audio_pages=AUDIO_PAGES; // latency: pages in flight
 static int audio_started;
 
+static AudioSink sink;
 static int release_audio_page(void) {
     AudioOutBuffer *released=NULL;
     u32 count=0;
@@ -32,15 +33,20 @@ static int play_guest(void *unused,const int16_t *pcm) {
         if (R_FAILED(audoutInitialize())) return 0;
         if (R_FAILED(audoutStartAudioOut())) { audoutExit(); return 0; }
         audio_started=1;
+        audio_sink_reset(&sink);
     }
+    AudioOutBuffer *done=NULL; u32 count=0; // what the device has finished
+    while (pending && R_SUCCEEDED(audoutGetReleasedAudioOutBuffer(&done,&count)) && count) for (unsigned i=0;i<AUDIO_PAGES;i++) if (done==output+i) pending&=~(1u<<i);
     if ((unsigned)__builtin_popcount(pending)>=audio_pages && !release_audio_page()) {
         finish_audio(0);
         return 0;
     }
     unsigned i=0;
     while (pending&(1u<<i)) ++i;
-    memcpy(samples[i],pcm,1024);
-    output[i]=(AudioOutBuffer){.buffer=samples[i],.buffer_size=sizeof samples[i],.data_size=1024};
+    unsigned waiting=0,target=audio_pages>2?audio_pages/2:1;
+    for (unsigned k=0;k<AUDIO_PAGES;k++) if (pending>>k&1) waiting+=(unsigned)output[k].data_size/4;
+    unsigned n=audio_sink_block(&sink,pcm,samples[i],waiting,target*SINK_BLOCK);
+    output[i]=(AudioOutBuffer){.buffer=samples[i],.buffer_size=sizeof samples[i],.data_size=4*n};
     if (R_FAILED(audoutAppendAudioOutBuffer(output+i))) {
         finish_audio(0);
         return 0;

@@ -14,6 +14,7 @@ typedef struct {
     uint32_t spu_thread,spu_registers[128][4];
     unsigned spurs_dispatches,spurs_syscalls,spurs_finished; // SPURS tasks
     unsigned spu_groups,spu_threads;
+    int audio_thread; double audio_rate; unsigned audio_gaps;  // output device
     int rsx_thread; uint64_t rsx_busy_us,present_us; // time the RSX thread worked, and inside present
     unsigned spu_workers; // host threads that ran SPUs, 0 when they took turns
     unsigned image_size,arena_size,tls_size;

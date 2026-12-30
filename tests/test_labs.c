@@ -33,7 +33,7 @@ int main(int argc,char **argv) {
     unsigned workers=getenv("SPU_WORKERS")?(unsigned)atoi(getenv("SPU_WORKERS")):0;
     for (int i=1;i<argc;i++) {
         static GuestReport r;
-        GuestIO io={.spu_workers=workers,.budget=400000000,.unbounded=1,.audio=audio,.present=present,.pad=strstr(argv[i],"PADS") || strstr(argv[i],"ARENA")?pad:NULL,.rumble=rumble,.clock=strstr(argv[i],"AUDIOSYNC")?wall:NULL,.idle=nap,.rsx_thread=getenv("RSX_THREAD")!=NULL};
+        GuestIO io={.spu_workers=workers,.budget=400000000,.unbounded=1,.audio=audio,.present=present,.pad=strstr(argv[i],"PADS") || strstr(argv[i],"ARENA")?pad:NULL,.rumble=rumble,.clock=strstr(argv[i],"AUDIOSYNC")?wall:NULL,.idle=nap,.rsx_thread=getenv("THREADS")!=NULL,.audio_thread=getenv("THREADS")!=NULL};
         polls=0; game=strstr(argv[i],"ARENA")!=NULL;
         const char *error=guest_run_io(argv[i],"/tmp",&r,&io);
         const char *name=strrchr(argv[i],'/');

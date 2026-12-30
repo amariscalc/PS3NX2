@@ -142,6 +142,7 @@ typedef struct {
     struct SpuJit *spu_jit;
     struct Crew *crew;
     struct Engine *engine;
+    struct Mixer *mixer;
     uint64_t shared_time; // guest_now for the other threads in virtual time
     struct SpuSystem *spus;
     struct Spurs *spurs[4];
@@ -267,7 +268,7 @@ static PpuStatus libc_call(Ppu *c,Session *s) {
 
 static PpuStatus library_call(Ppu *c,Session *s,unsigned id) {
 #define IN(module) (id>=H_FIRST_##module && id<=H_LAST_##module)
-    if ((id>=AUDIO_INIT && id<=AUDIO_ADD6) || IN(CELLAUDIO)) return audio_call(c,s);
+    if ((id>=AUDIO_INIT && id<=AUDIO_ADD6) || IN(CELLAUDIO)) { mixer_lock(s); Mixer *m=s->mixer; PpuStatus rc=audio_call(c,s); if (m) host_unlock(&m->lock); return rc; }
     if (id>=H_CELLKBINIT && id<=H_CELLMOUSEEND) return input_call(c,s);
     if (IN(SYS_IO)) return pad_call(c,s);
     if (id<=GCM_CALLBACK || IN(CELLGCMSYS)) {
@@ -531,6 +532,7 @@ const char *guest_run_io(const char *path,const char *disc,GuestReport *r,const 
     r->unresolved_variables=session->link.unresolved_variables;
     note_missing(session);
     engine_stop(session);
+    mixer_stop(session);
     live_report(session);
     thread_report(session);
     if (session->rsx) {
@@ -553,6 +555,7 @@ const char *guest_run_io(const char *path,const char *disc,GuestReport *r,const 
 done:
     if (session) {
         engine_stop(session);
+        mixer_stop(session);
         spu_release(session);
         rsx_destroy(session->rsx);
         free(session->sfo);

@@ -50,6 +50,7 @@ typedef struct {
     int spu_interpreter;              // no translated SPU code
     unsigned spu_workers;             // host threads for SPUs; 0 runs them in turns, repeatably
     int rsx_thread;                   // the RSX draws and presents on its own thread; present then runs there
+    int audio_thread;                 // with a clock: mix on a separate thread, audio then runs there
     uint64_t watchdog_us;             // stop a guest that shows no activity for this long, zero never
     unsigned volume;                  // percent, zero means 100. 1 is silence for all practical purposes
     const char *storage;              // host directory with dev_hdd0, for tests
