@@ -15,7 +15,9 @@
 #include <string.h>
 #include <sys/stat.h>
 extern void ps3_trace(const char *,unsigned);
-enum { ARENA=64<<20, COMMANDS=4<<20, DESCRIPTORS=4096, COUNTERS=4096, DRAWS=3000 };
+// Work is recorded into one of three segments. A segment is written again only after
+// the fence of its last submission, so the CPU prepares a frame while the GPU draws another.
+enum { SEGMENTS=3, ARENA=32<<20, COMMANDS=2<<20, DESCRIPTORS=4096, COUNTERS=2048, DRAWS=3000, SWAP_MOST=3 };
 #define SHADERS "sdmc:/switch/PS3NX2/shaders"
 struct GpuImage { DkMemBlock memory; DkImage image; GpuImageInfo info; DkImageFormat format; int rendered; };
 struct GpuProgram { DkMemBlock memory; DkShader shader; void *control; };
@@ -24,7 +26,9 @@ typedef struct {
     DkDevice device; DkQueue queue; DkCmdBuf cb;
     DkMemBlock commands,arena,tables,counters;
     uint8_t *arena_cpu,*tables_cpu; DkGpuAddr arena_gpu,tables_gpu; size_t arena_at;
-    unsigned descriptors,draws,counted;
+    unsigned descriptors,draws,counted,segment;
+    struct { DkFence fence; int busy; unsigned counted; } ring[SEGMENTS];
+    DkSwapchain swapchain; GpuImage *screen[SWAP_MOST],*overlay,*frame; unsigned screens,interval;
     uint64_t samples;
     int failed,compiler;
 } Drako;
@@ -33,30 +37,54 @@ static void debug(void *u,const char *context,DkResult rc,const char *text) {
     ps3_trace(context?context:"Drako3D",(unsigned)rc);
     if (text) ps3_trace(text,(unsigned)rc);
 }
+static void collect(Drako *v,unsigned i) { // results of a finished segment
+    const uint8_t *p=(const uint8_t*)dkMemBlockGetCpuAddr(v->counters)+16*COUNTERS*i;
+    for (unsigned k=0;k<v->ring[i].counted;k++) { uint64_t n; memcpy(&n,p+16*k,8); v->samples+=n; }
+    v->ring[i].counted=0; v->ring[i].busy=0;
+}
 static void start(Drako *v) {
+    unsigned i=v->segment;
+    if (v->ring[i].busy) { if (dkFenceWait(&v->ring[i].fence,-1)!=DkResult_Success) v->failed=1; collect(v,i); }
     dkCmdBufClear(v->cb);
-    dkCmdBufAddMemory(v->cb,v->commands,0,COMMANDS);
+    dkCmdBufAddMemory(v->cb,v->commands,COMMANDS*i,COMMANDS);
+    v->arena_cpu=(uint8_t*)dkMemBlockGetCpuAddr(v->arena)+(size_t)ARENA*i; v->arena_gpu=dkMemBlockGetGpuAddr(v->arena)+(size_t)ARENA*i;
+    size_t table=DESCRIPTORS*(sizeof(DkImageDescriptor)+sizeof(DkSamplerDescriptor));
+    v->tables_cpu=(uint8_t*)dkMemBlockGetCpuAddr(v->tables)+table*i; v->tables_gpu=dkMemBlockGetGpuAddr(v->tables)+table*i;
     v->arena_at=0; v->descriptors=v->draws=v->counted=0;
     dkCmdBufBarrier(v->cb,DkBarrier_Full,DkInvalidateFlags_Image|DkInvalidateFlags_Shader|DkInvalidateFlags_Descriptors|DkInvalidateFlags_L2Cache);
     dkCmdBufBindImageDescriptorSet(v->cb,v->tables_gpu,DESCRIPTORS);
     dkCmdBufBindSamplerDescriptorSet(v->cb,v->tables_gpu+DESCRIPTORS*sizeof(DkImageDescriptor),DESCRIPTORS);
 }
-static int flush(Drako *v) { // submit, wait and start a new list
-    if (v->failed) return 0;
+static void submit(Drako *v) {
     dkCmdBufBarrier(v->cb,DkBarrier_Full,DkInvalidateFlags_L2Cache);
+    dkCmdBufSignalFence(v->cb,&v->ring[v->segment].fence,true);
     DkCmdList list=dkCmdBufFinishList(v->cb);
-    if (list) dkQueueSubmitCommands(v->queue,list);
+    if (list) { dkQueueSubmitCommands(v->queue,list); v->ring[v->segment].busy=1; }
+    v->ring[v->segment].counted=v->counted;
+}
+static int advance(Drako *v) { // submit and go on in the next segment
+    if (v->failed) return 0;
+    submit(v);
+    dkQueueFlush(v->queue);
+    if (dkQueueIsInErrorState(v->queue)) { v->failed=1; return 0; }
+    v->segment=(v->segment+1)%SEGMENTS;
+    start(v);
+    return !v->failed;
+}
+static int flush(Drako *v) { // submit and wait for everything
+    if (v->failed) return 0;
+    submit(v);
     dkQueueWaitIdle(v->queue);
     if (dkQueueIsInErrorState(v->queue)) { v->failed=1; return 0; }
-    const uint8_t *p=dkMemBlockGetCpuAddr(v->counters);
-    for (unsigned i=0;i<v->counted;i++) { uint64_t n; memcpy(&n,p+16*i,8); v->samples+=n; }
+    for (unsigned i=0;i<SEGMENTS;i++) if (v->ring[i].busy) collect(v,i);
+    v->segment=(v->segment+1)%SEGMENTS;
     start(v);
     return !v->failed;
 }
 static void *allocate(Drako *v,size_t n,DkGpuAddr *address) {
     if (n>ARENA) return NULL;
     v->arena_at=(v->arena_at+255)&~(size_t)255;
-    if (v->arena_at+n>ARENA && !flush(v)) return NULL;
+    if (v->arena_at+n>ARENA && !advance(v)) return NULL;
     void *p=v->arena_cpu+v->arena_at;
     *address=v->arena_gpu+v->arena_at;
     v->arena_at+=n;
@@ -73,12 +101,12 @@ static GpuImage *image(GpuDevice *d,const GpuImageInfo *in) {
     static const DkImageFormat formats[]={DkImageFormat_RGBA8_Unorm,DkImageFormat_RGBA16_Float,DkImageFormat_RGBA32_Float,DkImageFormat_RGBA_BC1,DkImageFormat_RGBA_BC2,DkImageFormat_RGBA_BC3,DkImageFormat_Z24S8};
     GpuImage *m=calloc(1,sizeof *m);
     if (!m) return NULL;
-    m->info=*in; m->format=formats[in->format];
+    m->info=*in; m->format=in->render==2?DkImageFormat_RGBX8_Unorm:formats[in->format]; // the screen ignores alpha
     DkImageLayoutMaker lm;
     dkImageLayoutMakerDefaults(&lm,v->device);
     lm.type=in->cube?DkImageType_Cubemap:in->depth>1?DkImageType_3D:DkImageType_2D;
     lm.format=m->format; lm.mipLevels=in->levels;
-    lm.flags=in->render?DkImageFlags_UsageRender|DkImageFlags_HwCompression:0;
+    lm.flags=in->render==2?DkImageFlags_UsageRender|DkImageFlags_UsagePresent|DkImageFlags_Usage2DEngine|DkImageFlags_HwCompression:in->render?DkImageFlags_UsageRender|DkImageFlags_Usage2DEngine|DkImageFlags_HwCompression:in->format==GPU_RGBA8?DkImageFlags_Usage2DEngine:0;
     lm.dimensions[0]=in->width; lm.dimensions[1]=in->height; lm.dimensions[2]=in->depth>1?in->depth:0;
     DkImageLayout layout;
     dkImageLayoutInitialize(&layout,&lm);
@@ -118,7 +146,7 @@ static int download(GpuDevice *d,GpuImage *m,void *data,size_t n) {
     dkCmdBufBarrier(v->cb,DkBarrier_Full,DkInvalidateFlags_Image|DkInvalidateFlags_L2Cache);
     dkCmdBufCopyImageToBuffer(v->cb,&view,&rect,&to,0);
     if (!flush(v)) return 0;
-    memcpy(data,p,n); // the arena restarts, but nothing was written to it yet
+    memcpy(data,p,n); // the next segment has its own arena
     return 1;
 }
 static void *cached(uint64_t key,size_t *size) {
@@ -202,7 +230,7 @@ bad:
 static void program_free(GpuDevice *d,GpuProgram *p) { flush((Drako*)d); dkMemBlockDestroy(p->memory); free(p->control); free(p); }
 static int clear(GpuDevice *d,GpuImage *m,const unsigned b[4],unsigned mask,const float color[4],uint32_t depth,unsigned stencil) {
     Drako *v=(Drako*)d;
-    if (++v->draws>=DRAWS && !flush(v)) return 0;
+    if (++v->draws>=DRAWS && !advance(v)) return 0;
     DkImageView view;
     dkImageViewDefaults(&view,&m->image);
     DkScissor box={b[0],b[1],b[2]-b[0],b[3]-b[1]};
@@ -235,7 +263,7 @@ static int draw(GpuDevice *g,const GpuDraw *d) {
     Drako *v=(Drako*)g;
     size_t vertices=(size_t)d->stride*d->vertex_count,indices=4*(size_t)d->index_count,all=vertices+indices+d->uniform_size[0]+d->uniform_size[1]+2048;
     // Everything a draw refers to has to come from the same list.
-    if (++v->draws>=DRAWS || v->descriptors+20>DESCRIPTORS || v->arena_at+all>ARENA || v->counted==COUNTERS) if (!flush(v)) return 0;
+    if (++v->draws>=DRAWS || v->descriptors+20>DESCRIPTORS || v->arena_at+all>ARENA || v->counted==COUNTERS) if (!advance(v)) return 0;
     DkGpuAddr va,ia,ua[2];
     void *p;
     if (!(p=allocate(v,vertices,&va))) return 0;
@@ -305,7 +333,90 @@ static int draw(GpuDevice *g,const GpuDraw *d) {
     if (d->count_samples) dkCmdBufResetCounter(v->cb,DkCounter_SamplesPassed);
     static const DkPrimitive primitives[]={DkPrimitive_Points,DkPrimitive_Lines,DkPrimitive_LineStrip,DkPrimitive_Triangles};
     dkCmdBufDrawIndexed(v->cb,primitives[d->topology],d->index_count,1,0,0,0);
-    if (d->count_samples) dkCmdBufReportCounter(v->cb,DkCounter_SamplesPassed,dkMemBlockGetGpuAddr(v->counters)+16*v->counted++);
+    if (d->count_samples) dkCmdBufReportCounter(v->cb,DkCounter_SamplesPassed,dkMemBlockGetGpuAddr(v->counters)+16*(COUNTERS*v->segment+v->counted++));
+    return !v->failed;
+}
+// ---- Screen
+static void close_screen(Drako *v) {
+    dkQueueWaitIdle(v->queue);
+    if (v->swapchain) dkSwapchainDestroy(v->swapchain);
+    v->swapchain=NULL;
+    for (unsigned i=0;i<v->screens;i++) image_free(&v->api,v->screen[i]);
+    if (v->overlay) image_free(&v->api,v->overlay);
+    if (v->frame) image_free(&v->api,v->frame);
+    v->overlay=v->frame=NULL; v->screens=0;
+}
+static int open_screen(GpuDevice *d,void *window,unsigned width,unsigned height,unsigned buffers) {
+    Drako *v=(Drako*)d;
+    const DkImage *images[SWAP_MOST];
+    if (buffers<2) buffers=2; else if (buffers>SWAP_MOST) buffers=SWAP_MOST;
+    for (unsigned i=0;i<buffers;i++) {
+        if (!(v->screen[i]=image(d,&(GpuImageInfo){GPU_RGBA8,width,height,1,1,0,2}))) { close_screen(v); return 0; }
+        images[v->screens++]=&v->screen[i]->image;
+    }
+    DkSwapchainMaker m;
+    dkSwapchainMakerDefaults(&m,v->device,window,images,buffers);
+    if (!(v->swapchain=dkSwapchainCreate(&m)) || v->failed) { close_screen(v); return 0; }
+    dkSwapchainSetSwapInterval(v->swapchain,v->interval=1);
+    return 1;
+}
+static GpuImage *staged(Drako *v,GpuImage **slot,unsigned w,unsigned h) { // an image that keeps its size between frames
+    if (*slot && (*slot)->info.width==w && (*slot)->info.height==h) return *slot;
+    if (*slot) image_free(&v->api,*slot);
+    return *slot=image(&v->api,&(GpuImageInfo){GPU_RGBA8,w,h,1,1,0,0});
+}
+static int present(GpuDevice *d,const GpuPresent *f) {
+    Drako *v=(Drako*)d;
+    if (!v->swapchain || v->failed) return 0;
+    GpuImage *from=f->image;
+    unsigned w=f->width,h=f->height;
+    if (!from) { // a frame from memory goes through the same path
+        DkGpuAddr at;
+        uint8_t *p;
+        if (!(from=staged(v,&v->frame,w,h)) || !(p=allocate(v,(size_t)w*h*4,&at))) return 0;
+        for (unsigned y=0;y<h;y++) {
+            const uint8_t *in=f->pixels+y*f->pitch;
+            if (!f->guest) memcpy(p+(size_t)y*w*4,in,(size_t)w*4);
+            else for (unsigned x=0;x<w;x++) { uint8_t *o=p+4*((size_t)y*w+x); o[0]=in[4*x+1]; o[1]=in[4*x+2]; o[2]=in[4*x+3]; o[3]=255; }
+        }
+        DkImageView view; DkImageRect rect; DkCopyBuf buffer={at,0,0};
+        extent(from,0,0,&view,&rect);
+        dkCmdBufCopyBufferToImage(v->cb,&buffer,&view,&rect,0);
+    }
+    if (f->overlay) {
+        size_t n=(size_t)f->overlay_width*f->overlay_height*4;
+        if (!staged(v,&v->overlay,f->overlay_width,f->overlay_height) || !upload(d,v->overlay,0,0,f->overlay,n)) return 0;
+    }
+    if (f->interval && f->interval!=v->interval) dkSwapchainSetSwapInterval(v->swapchain,v->interval=f->interval);
+    int slot=dkQueueAcquireImage(v->queue,v->swapchain); // the queue waits for the image, not the CPU
+    if (slot<0 || (unsigned)slot>=v->screens) return 0;
+    GpuImage *to=v->screen[slot];
+    DkImageView a,b;
+    dkImageViewDefaults(&a,&from->image); dkImageViewDefaults(&b,&to->image);
+    dkCmdBufBarrier(v->cb,DkBarrier_Full,DkInvalidateFlags_Image|DkInvalidateFlags_L2Cache);
+    if (f->left || f->top || f->right<to->info.width || f->bottom<to->info.height) {
+        static const float black[4]={0,0,0,1};
+        DkScissor all={0,0,to->info.width,to->info.height};
+        const DkImageView *target=&b;
+        dkCmdBufBindRenderTargets(v->cb,&target,1,NULL);
+        dkCmdBufSetScissors(v->cb,0,&all,1);
+        dkCmdBufClearColor(v->cb,0,DkColorMask_RGBA,black);
+        dkCmdBufBarrier(v->cb,DkBarrier_Fragments,0);
+    }
+    DkImageRect source={0,0,0,w,h,1},target={f->left,f->top,0,f->right-f->left,f->bottom-f->top,1};
+    dkCmdBufBlitImage(v->cb,&a,&source,&b,&target,f->linear?DkBlitFlag_FilterLinear:DkBlitFlag_FilterNearest,0);
+    if (f->overlay) {
+        DkImageView o; DkImageRect all={0,0,0,f->overlay_width,f->overlay_height,1},corner={f->overlay_left,f->overlay_top,0,f->overlay_width,f->overlay_height,1};
+        dkImageViewDefaults(&o,&v->overlay->image);
+        dkCmdBufBarrier(v->cb,DkBarrier_Full,DkInvalidateFlags_Image|DkInvalidateFlags_L2Cache);
+        dkCmdBufBlitImage(v->cb,&o,&all,&b,&corner,DkBlitFlag_ModeAlphaBlend,0);
+    }
+    if (from->info.render) from->rendered=1;
+    submit(v);
+    dkQueuePresentImage(v->queue,v->swapchain,slot);
+    if (dkQueueIsInErrorState(v->queue)) { v->failed=1; return 0; }
+    v->segment=(v->segment+1)%SEGMENTS;
+    start(v);
     return !v->failed;
 }
 static int finish(GpuDevice *d,uint64_t *samples) {
@@ -316,7 +427,7 @@ static int finish(GpuDevice *d,uint64_t *samples) {
 }
 static void destroy(GpuDevice *d) {
     Drako *v=(Drako*)d;
-    if (v->queue) { dkQueueWaitIdle(v->queue); dkQueueDestroy(v->queue); }
+    if (v->queue) { if (v->cb && v->arena) close_screen(v); dkQueueWaitIdle(v->queue); dkQueueDestroy(v->queue); }
     if (v->cb) dkCmdBufDestroy(v->cb);
     DkMemBlock all[]={v->commands,v->arena,v->tables,v->counters};
     for (unsigned i=0;i<4;i++) if (all[i]) dkMemBlockDestroy(all[i]);
@@ -329,7 +440,7 @@ static void destroy(GpuDevice *d) {
 GpuDevice *gpu_drako_create(void) {
     Drako *v=calloc(1,sizeof *v);
     if (!v) return NULL;
-    v->api=(GpuDevice){"Drako3D",0,image,image_free,upload,download,program,program_free,clear,draw,finish,destroy};
+    v->api=(GpuDevice){"Drako3D",0,image,image_free,upload,download,program,program_free,clear,draw,finish,open_screen,present,destroy};
     DkDeviceMaker dm;
     dkDeviceMakerDefaults(&dm);
     dm.userData=v; dm.cbDebug=debug;
@@ -339,14 +450,12 @@ GpuDevice *gpu_drako_create(void) {
     dkQueueMakerDefaults(&qm,v->device);
     qm.flags=DkQueueFlags_Graphics|DkQueueFlags_MediumPrio|DkQueueFlags_DisableZcull; // depth images are rewritten by copies
     if (!(v->queue=dkQueueCreate(&qm))) goto fail;
-    v->commands=block(v,COMMANDS,0); v->arena=block(v,ARENA,0); v->tables=block(v,DESCRIPTORS*(sizeof(DkImageDescriptor)+sizeof(DkSamplerDescriptor)),0);
-    v->counters=block(v,COUNTERS*16,DkMemBlockFlags_CpuUncached|DkMemBlockFlags_GpuUncached);
+    v->commands=block(v,SEGMENTS*COMMANDS,0); v->arena=block(v,(size_t)SEGMENTS*ARENA,0); v->tables=block(v,SEGMENTS*DESCRIPTORS*(sizeof(DkImageDescriptor)+sizeof(DkSamplerDescriptor)),0);
+    v->counters=block(v,SEGMENTS*COUNTERS*16,DkMemBlockFlags_CpuUncached|DkMemBlockFlags_GpuUncached);
     DkCmdBufMaker cm;
     dkCmdBufMakerDefaults(&cm,v->device);
     v->cb=dkCmdBufCreate(&cm);
     if (v->failed || !v->commands || !v->arena || !v->tables || !v->counters || !v->cb) goto fail;
-    v->arena_cpu=dkMemBlockGetCpuAddr(v->arena); v->arena_gpu=dkMemBlockGetGpuAddr(v->arena);
-    v->tables_cpu=dkMemBlockGetCpuAddr(v->tables); v->tables_gpu=dkMemBlockGetGpuAddr(v->tables);
     start(v);
     return &v->api;
 fail:

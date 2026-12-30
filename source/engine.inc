@@ -22,9 +22,18 @@ typedef struct Engine {
 } Engine;
 static uint32_t control_word(Engine *e,uint32_t at) { const uint32_t *p=(const uint32_t*)(const void*)ppu_at(&e->cpu,GCM_CONTROL+at,4); return p?__builtin_bswap32(__atomic_load_n(p,__ATOMIC_ACQUIRE)):0; }
 static void set_control(Engine *e,uint32_t at,uint32_t v) { uint32_t *p=(uint32_t*)(void*)ppu_at(&e->cpu,GCM_CONTROL+at,4); if (p) __atomic_store_n(p,__builtin_bswap32(v),__ATOMIC_RELEASE); }
-static int engine_present(Session *s,unsigned id) {
+// Shows display buffer id. Used by both threading modes.
+static int show_buffer(Session *s,unsigned id) {
     if (!s->io) return 1;
-    unsigned fw=0,fh=0;
+    unsigned fw=0,fh=0,w=s->buffers[id].width,h=s->buffers[id].height;
+    if (s->io->frame && s->rsx->gpu) {
+        GpuPresent how=*s->io->frame(s->io->user,w,h);
+        how.pitch=s->buffers[id].pitch;
+        int rc=rsx_gpu_present(s->rsx,RSX_LOCAL,s->buffers[id].offset,w,h,&how);
+        if (rc>0) { if (s->io->shown) s->io->shown(s->io->user); return 1; }
+        if (!rc) return 0;
+    }
+    if (s->rsx->backend->sync) s->rsx->backend->sync(s->rsx);
     const uint8_t *frame=s->io->present_rgba && s->io->gpu_scale && s->io->gpu_scale!=100?rsx_gpu_frame(s->rsx,RSX_LOCAL,s->buffers[id].offset,&fw,&fh):NULL;
     if (frame) return s->io->present_rgba(s->io->user,frame,fw,fh);
     return !s->io->present || s->io->present(s->io->user,s->rsx->vram+s->buffers[id].offset,s->buffers[id].width,s->buffers[id].height,s->buffers[id].pitch);
@@ -58,18 +67,15 @@ static void engine_work(void *user) {
                 unsigned id=x->flip_buffer&7;
                 if (!s->buffers[id].width) { __atomic_store_n(&e->wait,1,__ATOMIC_RELEASE); engine_note(e,RSX_UNSUPPORTED,id); }
                 else {
-                    if (x->backend->sync) x->backend->sync(x);
                     host_lock(&e->counters_lock,2); e->counters=x->counters; host_unlock(&e->counters_lock);
                     uint64_t t=platform_microseconds();
-                    if (!engine_present(s,id)) __atomic_store_n(&e->cancel,1,__ATOMIC_RELEASE);
+                    if (!show_buffer(s,id)) __atomic_store_n(&e->cancel,1,__ATOMIC_RELEASE);
                     e->present_us+=platform_microseconds()-t;
                     ++e->presented;
                     engine_note(e,RSX_FLIP,id);
                 }
             } else if (rc==RSX_USER) engine_note(e,rc,x->user_argument);
             else if (rc!=RSX_OK && rc!=RSX_IDLE && rc!=RSX_WAIT && rc!=RSX_STARVED) { __atomic_store_n(&e->wait,1,__ATOMIC_RELEASE); engine_note(e,rc,0); }
-            // Results are complete before GET and REF tell the title so.
-            if (rc==RSX_IDLE && ran && x->backend->sync) x->backend->sync(x);
             set_control(e,8,x->ref); set_control(e,4,x->get);
             __atomic_store_n(&e->blocked,rc==RSX_WAIT || rc==RSX_STARVED,__ATOMIC_RELEASE);
             __atomic_add_fetch(&e->passes,1,__ATOMIC_RELEASE);

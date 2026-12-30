@@ -233,7 +233,39 @@ static int draw(GpuDevice *g,const GpuDraw *d) {
     return !v->failed;
 }
 static int finish(GpuDevice *d,uint64_t *samples) { Vk *v=(Vk*)d; *samples+=v->samples; v->samples=0; return !v->failed; }
+// Screen of the tests: three images in turn, handed to a function after each frame.
+void (*gpu_vulkan_screen)(const uint8_t *rgba,unsigned w,unsigned h);
+static struct { GpuImage *image[3],*frame; unsigned count,next,width,height; uint8_t *pixels; } screen;
+static int open_screen(GpuDevice *d,void *window,unsigned w,unsigned h,unsigned buffers) {
+    (void)window;
+    screen.width=w; screen.height=h; screen.count=buffers>3?3:buffers<2?2:buffers; screen.pixels=realloc(screen.pixels,(size_t)w*h*4);
+    for (unsigned i=0;i<screen.count;i++) if (!(screen.image[i]=image(d,&(GpuImageInfo){GPU_RGBA8,w,h,1,1,0,1}))) return 0;
+    return 1;
+}
+static int present(GpuDevice *d,const GpuPresent *f) {
+    Vk *v=(Vk*)d;
+    GpuImage *from=f->image,*to=screen.image[screen.next++%screen.count];
+    if (!from) {
+        if (screen.frame && (screen.frame->info.width!=f->width || screen.frame->info.height!=f->height)) { image_free(d,screen.frame); screen.frame=NULL; }
+        if (!screen.frame) screen.frame=image(d,&(GpuImageInfo){GPU_RGBA8,f->width,f->height,1,1,0,0});
+        uint8_t *p=malloc((size_t)f->width*f->height*4);
+        for (unsigned y=0;y<f->height;y++) for (unsigned x=0;x<f->width;x++) { const uint8_t *in=f->pixels+y*f->pitch+4*x; uint8_t *o=p+4*((size_t)y*f->width+x); if (f->guest) { o[0]=in[1]; o[1]=in[2]; o[2]=in[3]; o[3]=255; } else memcpy(o,in,4); }
+        upload(d,from=screen.frame,0,0,p,(size_t)f->width*f->height*4);
+        free(p);
+    }
+    begin(v);
+    VkClearColorValue black={.float32={0,0,0,1}}; VkImageSubresourceRange all={VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,1};
+    vkCmdClearColorImage(v->cb,to->image,VK_IMAGE_LAYOUT_GENERAL,&black,1,&all);
+    vkCmdPipelineBarrier(v->cb,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,0,1,&(VkMemoryBarrier){.sType=VK_STRUCTURE_TYPE_MEMORY_BARRIER,.srcAccessMask=VK_ACCESS_MEMORY_WRITE_BIT,.dstAccessMask=VK_ACCESS_MEMORY_WRITE_BIT|VK_ACCESS_MEMORY_READ_BIT},0,0,0,0);
+    VkImageBlit b={.srcSubresource={VK_IMAGE_ASPECT_COLOR_BIT,0,0,1},.srcOffsets={{0,0,0},{(int32_t)f->width,(int32_t)f->height,1}},.dstSubresource={VK_IMAGE_ASPECT_COLOR_BIT,0,0,1},.dstOffsets={{(int32_t)f->left,(int32_t)f->top,0},{(int32_t)f->right,(int32_t)f->bottom,1}}};
+    vkCmdBlitImage(v->cb,from->image,VK_IMAGE_LAYOUT_GENERAL,to->image,VK_IMAGE_LAYOUT_GENERAL,1,&b,f->linear?VK_FILTER_LINEAR:VK_FILTER_NEAREST);
+    end(v);
+    if (gpu_vulkan_screen) { if (!download(d,to,screen.pixels,(size_t)screen.width*screen.height*4)) return 0; gpu_vulkan_screen(screen.pixels,screen.width,screen.height); }
+    return !v->failed;
+}
 static void destroy(GpuDevice *d) {
+    for (unsigned i=0;i<3;i++) if (screen.image[i]) { image_free(d,screen.image[i]); screen.image[i]=NULL; }
+    if (screen.frame) { image_free(d,screen.frame); screen.frame=NULL; }
     Vk *v=(Vk*)d;
     for (unsigned i=0;i<v->cached;i++) vkDestroyPipeline(v->device,v->cache[i].pipeline,0);
     vkDestroyDevice(v->device,0); vkDestroyInstance(v->instance,0); free(v);
@@ -268,6 +300,6 @@ GpuDevice *gpu_vulkan_create(void) {
     VkDescriptorPoolSize ps[2]={{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,2},{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,20}};
     V(vkCreateDescriptorPool(v->device,&(VkDescriptorPoolCreateInfo){.sType=VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,.maxSets=1,.poolSizeCount=2,.pPoolSizes=ps},0,&v->sets));
     V(vkCreateQueryPool(v->device,&(VkQueryPoolCreateInfo){.sType=VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO,.queryType=VK_QUERY_TYPE_OCCLUSION,.queryCount=1},0,&v->query));
-    v->api=(GpuDevice){"Vulkan (host test)",1,image,image_free,upload,download,program,program_free,clear,draw,finish,destroy};
+    v->api=(GpuDevice){"Vulkan (host test)",1,image,image_free,upload,download,program,program_free,clear,draw,finish,open_screen,present,destroy};
     return &v->api;
 }

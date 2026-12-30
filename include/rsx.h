@@ -4,6 +4,7 @@
 #pragma once
 #include "ppu.h"
 #include "rsx_shader.h"
+#include "gpu.h"
 enum { RSX_LOCAL=0, RSX_MAIN=1, RSX_IO_PAGES=512, RSX_BATCH=1<<20 };
 typedef enum {
     RSX_OK, RSX_IDLE,        // FIFO empty
@@ -39,6 +40,7 @@ typedef struct {
     RsxStatus (*clear)(Rsx *,uint32_t mask);
     RsxStatus (*draw)(Rsx *,const RsxDraw *);
     void (*sync)(Rsx *);             // results must be visible to the CPU
+    void (*order)(Rsx *,int samples); // a semaphore or report follows: a cheaper sync, NULL uses sync
     void (*stored)(Rsx *,unsigned location,uint32_t offset,size_t bytes); // memory changed outside draws
     void (*destroy)(Rsx *);
 } RsxBackend;
@@ -117,4 +119,7 @@ struct GpuDevice; struct GpuImage;
 int rsx_gpu_attach(Rsx *,struct GpuDevice *,unsigned scale);
 const void *rsx_gpu_stats(const Rsx *);      // GpuStats, or NULL
 // Pixels of a finished color surface at internal resolution, RGBA bytes. NULL when it is not on the GPU.
+// Shows a display buffer without a copy through the CPU when the GPU holds it. -1: this device cannot, 0: failed.
+int rsx_gpu_present(Rsx *,unsigned location,uint32_t offset,unsigned width,unsigned height,const GpuPresent *);
+void rsx_gpu_direct(Rsx *,int on);       // rendered surfaces return to guest memory only for transfers
 const uint8_t *rsx_gpu_frame(Rsx *,unsigned location,uint32_t offset,unsigned *width,unsigned *height);

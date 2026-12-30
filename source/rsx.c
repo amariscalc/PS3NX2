@@ -305,11 +305,12 @@ static uint8_t *dma_word(Rsx *s,uint32_t handle,uint32_t offset,size_t n,uint32_
     *address=at;
     return at?guest_map_at(s->map,at,n):NULL;
 }
+static void order(Rsx *s,int samples) { if (s->backend->order) s->backend->order(s,samples); else if (s->backend->sync) s->backend->sync(s); }
 static RsxStatus release(Rsx *s,uint32_t handle,uint32_t offset,uint32_t value) {
     uint32_t at;
     uint8_t *p=dma_word(s,handle,offset,4,&at);
     if (!p) return RSX_FAULT;
-    if (s->backend->sync) s->backend->sync(s);
+    order(s,0);
     put32(p,value);
     if (at && s->cpu) ppu_dirty(s->cpu,at,4);
     ++s->counters.semaphores;
@@ -319,7 +320,7 @@ static RsxStatus report(Rsx *s,uint32_t arg) {
     uint32_t at,type=arg>>24;
     uint8_t *p=dma_word(s,R(0x1a8)?R(0x1a8):0x66626660,arg&0xffffff,16,&at);
     if (!p) return RSX_FAULT;
-    if (s->backend->sync) s->backend->sync(s);
+    order(s,type==1);
     uint64_t t=s->timestamp?s->timestamp(s->user):s->counters.methods;
     put32(p,(uint32_t)(t>>32)); put32(p+4,(uint32_t)t); put32(p+8,type==1?s->counters.zpass:0); put32(p+12,0);
     if (at && s->cpu) ppu_dirty(s->cpu,at,16);
@@ -394,7 +395,7 @@ RsxStatus rsx_method(Rsx *s,uint32_t m,uint32_t v) {
         return RSX_OK;
     }
     case 0x6c: return release(s,R(0x60),R(0x64),v);
-    case 0x110: if (s->backend->sync) s->backend->sync(s); return RSX_OK;
+    case 0x110: order(s,0); return RSX_OK;
     case 0x1d70: return release(s,R(0x1a4),R(0x1d6c),(v&0xff00ff00)|(v&0xff)<<16|(v>>16&0xff));
     case 0x1d74: return release(s,R(0x1a4),R(0x1d6c),v);
     case 0x1d94: { ++s->counters.clears; return s->backend->clear(s,v); }

@@ -505,7 +505,28 @@ const uint8_t *rsx_gpu_frame(Rsx *s,unsigned location,uint32_t offset,unsigned *
     return NULL;
 }
 const void *rsx_gpu_stats(const Rsx *s) { return s->gpu?&((const Gpu*)s->gpu)->stats:NULL; }
-static RsxBackend backend={"gpu",clear,draw,sync_all,stored,destroy};
+static RsxBackend backend={"gpu",clear,draw,sync_all,NULL,stored,destroy};
+// Rendered surfaces stay on the GPU: only memory transfers and explicit copies read them back.
+static void order_only(Rsx *s,int samples) { if (samples) finish_samples(s); ++((Gpu*)s->gpu)->epoch; } // memory is looked at again
+int rsx_gpu_present(Rsx *s,unsigned location,uint32_t offset,unsigned width,unsigned height,const GpuPresent *how) {
+    Gpu *g=s->gpu;
+    if (!g || !g->device->present) return -1;
+    GpuPresent f=*how;
+    for (unsigned i=0;i<SURFACES;i++) {
+        Surface *k=g->surface+i;
+        if (!k->image || k->depth || k->stale || k->location!=location || k->offset!=offset || target_format(k->format)!=GPU_RGBA8 || k->width<width || k->height<height) continue;
+        f.image=k->image; f.width=width*k->real_width/k->width; f.height=height*k->real_height/k->height;
+        ++g->stats.direct_frames;
+        return g->device->present(g->device,&f);
+    }
+    // Written by the CPU, a transfer or the software fallback: the picture comes from memory.
+    sync_all(s);
+    f.image=NULL; f.pixels=rsx_at(s,location,offset,(size_t)how->pitch*(height-1)+width*4); f.width=width; f.height=height; f.guest=1;
+    if (!f.pixels) return 0;
+    ++g->stats.copied_frames;
+    return g->device->present(g->device,&f);
+}
+void rsx_gpu_direct(Rsx *s,int on) { backend.order=on && s->gpu?order_only:NULL; }
 int rsx_gpu_attach(Rsx *s,GpuDevice *d,unsigned scale) {
     if (!d) return 0;
     Gpu *g=calloc(1,sizeof *g);

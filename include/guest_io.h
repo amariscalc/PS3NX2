@@ -46,6 +46,10 @@ typedef struct {
     struct GpuDevice *(*gpu)(void);   // creates the GPU backend, NULL draws on the reference rasterizer
     unsigned gpu_scale;               // internal resolution in percent, zero means 100
     int (*present_rgba)(void *,const uint8_t *,unsigned width,unsigned height); // frames at internal resolution
+    // Direct presentation: the GPU device shows frames itself. frame returns the options for the next one and runs on
+    // the thread that presents. present and present_rgba stay as the fallback when the device has no screen.
+    const struct GpuPresent *(*frame)(void *,unsigned width,unsigned height);
+    void (*shown)(void *);            // after each of them
     int ppu_interpreter;              // predecoded blocks without native code
     int spu_interpreter;              // no translated SPU code
     unsigned spu_workers;             // host threads for SPUs; 0 runs them in turns, repeatably

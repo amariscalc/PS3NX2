@@ -29,6 +29,14 @@ typedef struct {
     GpuBlend blend[4];
     float constant[4],bias_factor,bias_units,line_width;
 } GpuDraw;
+// One frame for the screen: a rendered image, or pixels in memory, scaled into a rectangle.
+typedef struct GpuPresent {
+    GpuImage *image; unsigned width,height;             // part of the image that holds the frame
+    const uint8_t *pixels; size_t pitch; int guest;     // without image. guest: big-endian XRGB, otherwise RGBA
+    unsigned left,top,right,bottom;                     // on the screen, the rest stays black
+    int linear; unsigned interval;                      // refreshes per frame: 1 is 60 FPS, 2 is 30
+    const uint32_t *overlay; unsigned overlay_width,overlay_height,overlay_left,overlay_top; // RGBA with straight alpha, or NULL
+} GpuPresent;
 typedef struct GpuDevice GpuDevice;
 struct GpuDevice {
     const char *name;
@@ -42,7 +50,10 @@ struct GpuDevice {
     int (*clear)(GpuDevice *,GpuImage *,const unsigned box[4],unsigned mask,const float color[4],uint32_t depth,unsigned stencil); // depth images: mask 1 depth, 2 stencil
     int (*draw)(GpuDevice *,const GpuDraw *);
     int (*finish)(GpuDevice *,uint64_t *samples);     // waits, adds samples passed since the last call
+    // Optional: the device owns the screen between open and close.
+    int (*open)(GpuDevice *,void *window,unsigned width,unsigned height,unsigned buffers);
+    int (*present)(GpuDevice *,const GpuPresent *);
     void (*destroy)(GpuDevice *);
 };
 GpuDevice *gpu_drako_create(void);      // NULL when this build has no Drako3D or no shader compiler
-typedef struct { uint64_t draws,fallbacks,uploads,upload_bytes,downloads,compiled,compile_us,surface_hits; unsigned programs,textures,surfaces; char last_fallback[64]; } GpuStats;
+typedef struct { uint64_t draws,fallbacks,uploads,upload_bytes,downloads,compiled,compile_us,surface_hits,direct_frames,copied_frames,write_backs,write_back_bytes; unsigned programs,textures,surfaces; char last_fallback[64]; } GpuStats;

@@ -304,6 +304,17 @@ static int present(void *u,const uint8_t *p,unsigned w,unsigned h,unsigned pitch
     return n<110;
 }
 static GpuDevice *vulkan(void) { return gpu_vulkan_create(); }
+// The same frames shown straight from the render targets, scaled one to one with a border.
+extern void (*gpu_vulkan_screen)(const uint8_t *,unsigned,unsigned);
+static uint8_t *direct[8]; static unsigned direct_frames,screen_w,screen_h;
+static void on_screen(const uint8_t *p,unsigned w,unsigned h) {
+    unsigned n=direct_frames++;
+    if (n%30==5 && n/30<8) { direct[n/30]=malloc((size_t)w*h*4); memcpy(direct[n/30],p,(size_t)w*h*4); }
+    screen_w=w; screen_h=h;
+}
+static GpuDevice *vulkan_screen(void) { GpuDevice *d=gpu_vulkan_create(); assert(d && d->open(d,NULL,kept_w+16,kept_h+8,3)); gpu_vulkan_screen=on_screen; return d; }
+static const GpuPresent *options(void *u,unsigned w,unsigned h) { (void)u; static GpuPresent p; p=(GpuPresent){.left=8,.top=4,.right=8+w,.bottom=4+h}; return &p; }
+static int more(void *u) { (void)u; return direct_frames<110; }
 static void title(const char *path) {
     static GuestReport r[2];
     for (which=0;which<2;which++) {
@@ -313,6 +324,21 @@ static void title(const char *path) {
         if (r[which].rsx_error[0]) printf("  %s: %s\n",path,r[which].rsx_error);
         assert(shown[which]>100);
     }
+    static GuestReport straight;
+    for (int threads=0;threads<2;threads++) {
+        GuestIO io={.present=present,.frame=options,.poll=more,.unbounded=1,.budget=2000000000,.gpu=vulkan_screen,.rsx_thread=threads};
+        direct_frames=0; which=1; unsigned copies=shown[1];
+        guest_run_io(path,NULL,&straight,&io);
+        gpu_vulkan_screen=NULL;
+        assert(!straight.rsx_error[0] && direct_frames>100 && shown[1]==copies && screen_w==kept_w+16);
+        for (unsigned i=0;i<8;i++) if (direct[i] && kept[1][i]) {
+            unsigned over=0;
+            for (unsigned y=0;y<kept_h;y++) for (unsigned x=0;x<kept_w;x++) for (unsigned k=0;k<3;k++) over+=direct[i][4*((size_t)(y+4)*screen_w+x+8)+k]!=kept[1][i][4*((size_t)y*kept_w+x)+k+1];
+            if (over) printf("  %s direct frame %u: %u bytes differ from the copied one\n",path,i,over);
+            assert(!over);
+        }
+        for (unsigned i=0;i<8;i++) { free(direct[i]); direct[i]=NULL; }
+    }
     unsigned frames=0,worst=0; double most=0;
     for (unsigned i=0;i<8;i++) if (kept[0][i] && kept[1][i]) {
         unsigned over=0;
@@ -320,7 +346,7 @@ static void title(const char *path) {
         double share=100.*over/((double)kept_w*kept_h*3); if (share>most) most=share;
         ++frames; free(kept[0][i]); free(kept[1][i]); kept[0][i]=kept[1][i]=NULL;
     }
-    printf("  %s on %s: %u frames compared, at most %.2f%% of bytes differ by more than 4\n",strrchr(path,'/')?strrchr(path,'/')+1:path,r[1].graphics,frames,most);
+    printf("  %s on %s: %u frames compared, direct presentation identical, at most %.2f%% of bytes differ by more than 4\n",strrchr(path,'/')?strrchr(path,'/')+1:path,r[1].graphics,frames,most);
     assert(frames && most<1.5 && r[0].rsx.draws==r[1].rsx.draws);
 }
 int main(int argc,char **argv) {
