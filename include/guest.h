@@ -12,6 +12,7 @@ typedef struct {
     SpuStats spu,spu_last;
     const char *spu_error;
     uint32_t spu_thread,spu_registers[128][4];
+    unsigned job_chains,jobs,jobs_finished,job_commands,job_errors; uint64_t job_input; // SPURS jobs, bytes loaded for them
     unsigned spurs_dispatches,spurs_syscalls,spurs_finished; // SPURS tasks
     unsigned spu_groups,spu_threads;
     int audio_thread; double audio_rate; unsigned audio_gaps;  // output device

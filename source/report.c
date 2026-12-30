@@ -54,6 +54,8 @@ void report_write(FILE *f,const GuestReport *r,const char *error) {
         (unsigned)r->thread_state[i].pc,(unsigned)r->thread_state[i].lr,(unsigned)r->thread_state[i].blocked,r->thread_state[i].priority);
     fprintf(f,"SPU steps=%llu translated=%llu pc=%08X op=%08X GET=%u PUT=%u mailbox=%u/%u\n",(unsigned long long)r->spu.steps,(unsigned long long)r->spu.native_steps,(unsigned)r->spu.pc,
         (unsigned)r->spu.opcode,(unsigned)r->spu.get_bytes,(unsigned)r->spu.put_bytes,(unsigned)r->spu.received,(unsigned)r->spu.sent);
+    if (r->job_chains) fprintf(f,"SPURS job_chains=%u commands=%u jobs=%u finished=%u errors=%u input_bytes=%llu\n",r->job_chains,r->job_commands,r->jobs,r->jobs_finished,r->job_errors,(unsigned long long)r->job_input);
+    fprintf(f,"host spu_workers=%u rsx_thread=%d rsx_busy_us=%llu present_us=%llu audio_thread=%d audio_rate=%.5f audio_gaps=%u\n",r->spu_workers,r->rsx_thread,(unsigned long long)r->rsx_busy_us,(unsigned long long)r->present_us,r->audio_thread,r->audio_rate,r->audio_gaps);
     fprintf(f,"SPU groups=%u threads=%u running=%u dma=%u queued=%u atomics=%u stalls=%u blocks=%u error=%s\n",r->spu_groups,r->spu_threads,r->spu_groups_running,r->spu.dma_commands,r->mfc_queued,r->spu.atomics,(unsigned)r->spu.stalls,r->spu_blocks,or_none(r->spu_error));
     if (r->spurs_dispatches) fprintf(f,"SPURS dispatches=%u system_calls=%u finished=%u\n",r->spurs_dispatches,r->spurs_syscalls,r->spurs_finished);
     if (r->spu_error) for (unsigned i=0;i<128;i++) fprintf(f,"s%-3u %08X %08X %08X %08X%c",i,(unsigned)r->spu_registers[i][0],(unsigned)r->spu_registers[i][1],(unsigned)r->spu_registers[i][2],(unsigned)r->spu_registers[i][3],i%2?'\n':' ');
@@ -116,7 +118,7 @@ void report_json(FILE *f,const GuestReport *r,const char *error,const ReportCont
     fputs("\"gpr\":[",f); for (unsigned i=0;i<32;i++) fprintf(f,"%s\"%016llX\"",i?",":"",(unsigned long long)r->gpr[i]);
     fputs("]},\n\"threads\":[",f);
     for (unsigned i=0;i<r->threads_alive;i++) fprintf(f,"%s{\"id\":%u,\"state\":%d,\"pc\":%u,\"lr\":%u,\"blocked\":%u,\"priority\":%d}",i?",":"",(unsigned)r->thread_state[i].id,r->thread_state[i].state,(unsigned)r->thread_state[i].pc,(unsigned)r->thread_state[i].lr,(unsigned)r->thread_state[i].blocked,r->thread_state[i].priority);
-    fputs("],\n\"spu\":{",f); N("instructions",r->spu.steps); N("translated_instructions",r->spu.native_steps); N("blocks_translated",r->spu_blocks); N("groups_created",r->spu_groups); N("threads_created",r->spu_threads); N("groups_running",r->spu_groups_running);
+    fputs("],\n\"spu\":{",f); N("instructions",r->spu.steps); N("translated_instructions",r->spu.native_steps); N("blocks_translated",r->spu_blocks); N("groups_created",r->spu_groups); N("host_workers",r->spu_workers); N("job_chains",r->job_chains); N("jobs",r->jobs); N("jobs_finished",r->jobs_finished); N("job_errors",r->job_errors); N("job_input_bytes",r->job_input); N("threads_created",r->spu_threads); N("groups_running",r->spu_groups_running);
     N("dma_commands",r->spu.dma_commands); N("dma_queued",r->mfc_queued); N("get_bytes",r->spu.get_bytes); N("put_bytes",r->spu.put_bytes); N("atomics",r->spu.atomics); N("spurs_dispatches",r->spurs_dispatches); N("spurs_tasks_finished",r->spurs_finished);
     N("pc",r->spu.pc); N("opcode",r->spu.opcode); field(f,"error",r->spu_error);
     fputs("\"registers\":",f);

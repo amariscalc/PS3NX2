@@ -50,6 +50,9 @@ static PpuStatus spurs_schedule(Session *,struct Spurs *,unsigned *);
 static void spurs_release(Session *);
 static uint32_t flag_set(Session *s,uint32_t id,uint64_t bits);
 
+static void spu_blame(Session *s,SpuStatus rc) {
+    if (!s->report->spu_error) s->report->spu_error=rc==SPU_INVALID?"invalid SPU DMA command, address or channel value":rc==SPU_UNKNOWN?"unknown SPU instruction or channel":rc==SPU_LIMIT?"SPU step limit":NULL;
+}
 static EventQueue *find_queue(Session *s,uint32_t id) {
     for (unsigned i=0;i<QUEUES;i++) if (id && s->queues[i].id==id) return s->queues+i;
     return NULL;
@@ -385,7 +388,7 @@ static PpuStatus spu_slice(Session *s,unsigned budget,int *progress) {
             s->report->spu_thread=g->thread[i]->id;
             rc=spu_run(spu,budget);
             if (spu->state==SPU_HALT) { s->report->spu_error="SPU halt instruction"; rc=SPU_UNKNOWN; }
-            if (rc) { s->report->spu_last=*stats; memcpy(s->report->spu_registers,spu->r,sizeof spu->r); return result(rc); }
+            if (rc) { spu_blame(s,rc); s->report->spu_last=*stats; memcpy(s->report->spu_registers,spu->r,sizeof spu->r); return result(rc); }
         }
         if (stats->steps!=start) { room-=g->count<room?g->count:room; g->served=++s->spus->clock; }
     }

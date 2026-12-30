@@ -9,7 +9,7 @@ enum { TS_RUNNING=0, TS_READY=0x10, TS_PENDING=0x20, TS_ENABLED=0x30, TS_SIGNALL
 enum { WS_STATE=0x80, WS_STATUS=0x90, WS_ENABLED=0xb0, WS_INFO=0xb00 }; // workloads 0 to 15 of a CellSpurs
 enum { TASK_AGAIN=0x80410901u, TASK_INVAL, TASK_NOSYS, TASK_NOMEM, TASK_SRCH, TASK_NOEXEC=0x80410907u, TASK_PERM=0x80410909u, TASK_BUSY, TASK_STAT=0x8041090fu, TASK_ALIGN, TASK_NULL };
 typedef struct { Spu *spu; struct Spurs *owner; uint32_t taskset,wid,thread; unsigned task; int active; } SpursSpu;
-typedef struct Spurs { Session *session; uint32_t address,group; unsigned count; SpursSpu spu[8]; uint32_t port[SPU_PORTS]; uint64_t served; } Spurs;
+typedef struct Spurs { Session *session; uint32_t address,group; unsigned count; SpursSpu spu[8]; uint32_t port[SPU_PORTS]; uint64_t served; struct { uint32_t next,size,left; } job[16]; } Spurs;
 
 static unsigned ts8(Ppu *c,uint32_t a) { const uint8_t *p=ppu_at(c,a,1); return p?*p:0; }
 static void set8(Ppu *c,uint32_t a,unsigned v) { uint8_t *p=ppu_at(c,a,1); if (p) { *p=(uint8_t)v; ppu_dirty(c,a,1); } }
@@ -154,11 +154,18 @@ static uint32_t start_task(Ppu *c,SpursSpu *p,int resumed) {
     ++p->owner->session->report->spurs_dispatches;
     return 0;
 }
+#include "jobs.inc"
 static SpuStatus spurs_service(Spu *spu,uint32_t code) {
     DEFER(spu);
     SpursSpu *p=spu->user;
     Session *s=p->owner->session;
     Ppu *c=spurs_cpu(s);
+    if (code==JOB_STOP && p->active) { // a job returned
+        spu_drain(spu);
+        p->active=0; spu->state=SPU_STOPPED;
+        ++s->report->jobs_finished;
+        return SPU_OK;
+    }
     if (code!=SPURS_STOP || !p->active) { s->report->spu_error="SPURS task stopped outside a system call"; return SPU_UNKNOWN; }
     uint32_t number=spu->r[3][0],rc=0;
     int leave=0,answer;
@@ -207,11 +214,12 @@ static PpuStatus spurs_select(Ppu *c,Spurs *o,SpursSpu *p) {
         uint32_t info=o->address+WS_INFO+32*w,set=get32(c,info+12);
         unsigned priority=ts8(c,info+0x18+slot),most=ts8(c,o->address+0x50+w)&15;
         if (!priority || priority>=best || contention(o,w)>=most) continue;
-        int can=taskset_request(c,set,ASK_POLL,0,NULL,NULL);
+        int jobs=get32(c,info+4)==WORK_JOBS,can=jobs?job_ready(c,o,w,set):taskset_request(c,set,ASK_POLL,0,NULL,NULL);
         if (can<0) { s->report->spu_error="inconsistent SPURS taskset state"; return PPU_UNSUPPORTED; }
         if (can) { best=priority; found=set; wid=w; }
     }
     if (!found) return PPU_OK;
+    if (get32(c,o->address+WS_INFO+32*wid+4)==WORK_JOBS) { job_advance(c,o,p,wid,found); return PPU_OK; }
     unsigned task=128; int resumed=0;
     taskset_request(c,found,ASK_SELECT,0,&task,&resumed);
     if (task>127) return PPU_OK;
@@ -243,17 +251,21 @@ static PpuStatus spurs_slice(Session *s,unsigned budget,unsigned *room) {
             s->report->spu_thread=p->thread;
             SpuStatus rc=spu_run(p->spu,budget);
             if (p->active && p->spu->state==SPU_HALT) { s->report->spu_error="SPU halt instruction"; rc=SPU_UNKNOWN; }
-            if (rc) { s->report->spu_last=s->report->spu; memcpy(s->report->spu_registers,p->spu->r,sizeof p->spu->r); return result(rc); }
+            if (rc) { spu_blame(s,rc); s->report->spu_last=s->report->spu; memcpy(s->report->spu_registers,p->spu->r,sizeof p->spu->r); return result(rc); }
         }
         // Shutdown completes once nothing in the taskset can run any more.
         for (uint32_t w=0;w<16;w++) if (ts8(c,o->address+WS_STATE+w)==3 && !contention(o,w)) set8(c,o->address+WS_STATE+w,4);
     }
     return PPU_OK;
 }
-static int spurs_ready(Session *s) { // a task could be dispatched
+static int work_ready(Ppu *c,Spurs *o,uint32_t w) {
+    uint32_t info=o->address+WS_INFO+32*w,data=get32(c,info+12);
+    return get32(c,info+4)==WORK_JOBS?job_ready(c,o,w,data):taskset_request(c,data,ASK_POLL,0,NULL,NULL)==1;
+}
+static int spurs_ready(Session *s) { // a task or a job could be dispatched
     Ppu *c=spurs_cpu(s);
     for (unsigned i=0;i<SPURS;i++) if (s->spurs[i]) for (uint32_t w=0;w<16;w++)
-        if (get32(c,s->spurs[i]->address+WS_ENABLED)>>(31-w)&1 && ts8(c,s->spurs[i]->address+WS_STATE+w)==2 && taskset_request(c,get32(c,s->spurs[i]->address+WS_INFO+32*w+12),ASK_POLL,0,NULL,NULL)==1) return 1;
+        if (get32(c,s->spurs[i]->address+WS_ENABLED)>>(31-w)&1 && ts8(c,s->spurs[i]->address+WS_STATE+w)==2 && work_ready(c,s->spurs[i],w)) return 1;
     return 0;
 }
 static void free_spurs(Spurs *o) { for (unsigned i=0;i<o->count;i++) free_spu(o->spu[i].spu); free(o); }
@@ -413,6 +425,7 @@ static PpuStatus spurs_call(Ppu *c,Session *s) {
     uint64_t *g=c->gpr;
     uint32_t a=(uint32_t)g[3],b=(uint32_t)g[4],d=(uint32_t)g[5],id=(uint32_t)g[11];
     Spurs *o=find_spurs(s,a);
+    if (id>=H_CELLSPURSCREATEJOBCHAIN && id<=H_CELLSPURSADDURGENTCALL) return jobs_call(c,s);
     switch (id) {
     // Instance
     case H_CELLSPURSATTRIBUTEINITIALIZE:
@@ -571,6 +584,7 @@ static PpuStatus spurs_call(Ppu *c,Session *s) {
 
 // Bookkeeping of the workers: services, new schedule, statistics.
 static PpuStatus crew_error(Session *s,Spu *spu,SpuStatus rc) {
+    spu_blame(s,rc);
     s->report->spu_last=s->report->spu;
     memcpy(s->report->spu_registers,spu->r,sizeof spu->r);
     return result(rc);
