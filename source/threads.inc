@@ -16,7 +16,7 @@ static PpuStatus reply(Ppu *c,uint32_t rc) {
 // Virtual time is one microsecond per instruction plus skipped idle time.
 // Titles started from a disc use the host clock instead.
 static uint64_t guest_now(Session *s) {
-    if (s->io && s->io->clock) return s->io->clock(s->io->user);
+    if (s->clock) return s->clock(s->io->user);
     uint64_t running=s->slice?s->threads[s->current].cpu.steps-s->slice_base:0;
     return s->skipped_us+s->report->steps+running;
 }
@@ -223,7 +223,7 @@ static PpuStatus schedule(Session *s) {
             if (!waiting) return PPU_STOP;
             if (rsx_pending(s) && !s->rsx_blocked) { if (++idle<100000) continue; }
             // Periodic devices alone must not hide a deadlock in virtual time.
-            if ((!s->io || !s->io->clock) && !spu_live(s) && next_deadline(s)!=UINT64_MAX && ++idle<200000) continue;
+            if ((!s->clock) && !spu_live(s) && next_deadline(s)!=UINT64_MAX && ++idle<200000) continue;
             // Parked PPU threads can still be released by a running SPU.
             if (spu_live(s)) {
                 int moved=0;
@@ -231,18 +231,18 @@ static PpuStatus schedule(Session *s) {
                 if (rc!=PPU_OK) return rc;
                 if (s->io && s->io->poll && ++spins%256==0 && !s->io->poll(s->io->user)) { r->cancelled=1; return PPU_STOP; }
                 // Virtual time follows the SPUs while no PPU thread runs.
-                if (!s->io || !s->io->clock) s->skipped_us+=moved?16:0;
+                if (!s->clock) s->skipped_us+=moved?16:0;
                 int ready=0;
                 for (unsigned i=0;i<THREADS;i++) ready|=s->threads[i].state==READY;
                 if (moved || ready) continue;
                 uint64_t wait=spu_next_event(s),timer=next_deadline(s),now=guest_now(s);
                 if (timer!=UINT64_MAX && (timer<=now || timer-now<wait)) wait=timer<=now?0:timer-now;
                 if (wait==UINT64_MAX) return PPU_DEADLOCK;
-                if (!s->io || !s->io->clock) s->skipped_us+=wait;
+                if (!s->clock) s->skipped_us+=wait;
                 else if (s->io->idle && wait) s->io->idle(s->io->user,wait>2000?2000:(uint32_t)wait);
                 continue;
             }
-            if (s->io && s->io->clock && timed_wait(s)) {
+            if (s->clock && timed_wait(s)) {
                 if (s->io->poll && !s->io->poll(s->io->user)) { r->cancelled=1; return PPU_STOP; }
                 continue;
             }

@@ -2,6 +2,7 @@
 // Reference rasterizer. Runs the real vertex and fragment microcode, with
 // perspective interpolation, depth, stencil, blending and multiple targets.
 #include "rsx.h"
+#include "platform.h"
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -155,6 +156,9 @@ typedef struct {
     unsigned interpolants; // TEX coordinates in use
     uint32_t inputs;
     unsigned rows[2],covered;
+    unsigned full[4];      // scissor before the split into bands
+    int first;             // the band that counts primitives
+    RsxCounters count;
 } Draw;
 static int compare(unsigned fn,double a,double b) {
     switch (fn&7) { case 0: return 0; case 1: return a<b; case 2: return a==b; case 3: return a<=b; case 4: return a>b; case 5: return a!=b; case 6: return a>=b; default: return 1; }
@@ -166,7 +170,7 @@ static void sample_fragment(void *user,unsigned unit,const RsxVec c[4],unsigned 
     unsigned n=t->cube || t->dimension==3?3:2;
     float size[3]={(float)t->width,(float)t->height,(float)t->depth};
     if (t->cube) size[1]=size[2]=size[0]/2,size[0]/=2;
-    d->s->counters.texels+=(unsigned)__builtin_popcount(d->covered);
+    d->count.texels+=(unsigned)__builtin_popcount(d->covered);
     for (unsigned l=0;l<4;l++) {
         float lod=0;
         if (mode==2) lod=extra[l];
@@ -273,10 +277,18 @@ static RsxStatus triangle(Draw *d,const RsxVertex *v0,const RsxVertex *v1,const 
     if (top<(int)d->box[1]) top=(int)d->box[1];
     if (right>(int)d->box[2]) right=(int)d->box[2];
     if (bottom>(int)d->box[3]) bottom=(int)d->box[3];
-    if (left>=right || top>=bottom) return RSX_OK;
-    RsxStatus rc=work(s,(uint64_t)(right-left)*(unsigned)(bottom-top));
-    if (rc) return rc;
-    ++s->counters.triangles;
+    if (left>=right) return RSX_OK;
+    if (d->first) { // counts and limits do not depend on the number of bands
+        int t=top,b=(int)ceilf(fminf(hi[1],8192))+1,e=(int)floorf(fmaxf(lo[1],0));
+        t=e<(int)d->full[1]?(int)d->full[1]:e;
+        if (b>(int)d->full[3]) b=(int)d->full[3];
+        if (t<b) {
+            RsxStatus rc=work(s,(uint64_t)(right-left)*(unsigned)(b-t));
+            if (rc) return rc;
+            ++d->count.triangles;
+        }
+    }
+    if (top>=bottom) return RSX_OK;
     // Pixels on an edge belong to the triangle on its top or left side.
     int inclusive[3];
     double step[3][2];
@@ -390,8 +402,8 @@ static RsxStatus triangle(Draw *d,const RsxVertex *v0,const RsxVertex *v1,const 
                 if (!pass) continue;
                 if (zwrite) { if (d->surface.depth_bytes==2) put16(p,value); else { p[0]=(uint8_t)(value>>16); p[1]=(uint8_t)(value>>8); p[2]=(uint8_t)value; } }
             }
-            if (R(0x17cc)&1) ++s->counters.zpass;
-            ++s->counters.fragments;
+            if (R(0x17cc)&1) ++d->count.zpass;
+            ++d->count.fragments;
             for (unsigned k=0;k<4;k++) if (d->surface.targets>>k&1) {
                 // Targets read R0, R2, R3, R4 or H0, H4, H6, H8. Surface B alone receives output zero.
                 unsigned output=d->surface.targets==2?0:k;
@@ -442,7 +454,7 @@ static RsxStatus emit(Draw *d,const RsxVertex *a,const RsxVertex *b,const RsxVer
         }
         changed=1; n=used; from^=1;
     }
-    s->counters.clipped+=(unsigned)changed;
+    d->count.clipped+=(unsigned)changed;
     if (n<3) return RSX_OK;
     RsxVertex *p=poly[from];
     for (unsigned i=0;i<n;i++) project(d,p+i);
@@ -451,7 +463,7 @@ static RsxStatus emit(Draw *d,const RsxVertex *a,const RsxVertex *b,const RsxVer
     int ccw=area<0,front=R(0x1834)==0x900?!ccw:ccw; // window y grows downwards
     if (R(0x183c)&1) {
         unsigned cull=R(0x1830);
-        if (cull==0x408 || (cull==0x404 && front) || (cull==0x405 && !front)) { ++s->counters.culled; return RSX_OK; }
+        if (cull==0x408 || (cull==0x404 && front) || (cull==0x405 && !front)) { ++d->count.culled; return RSX_OK; }
     }
     if (R(0x368)==0x1d00) for (unsigned i=0;i<n;i++) memcpy(p[i].color,last->color,sizeof last->color);
     for (unsigned i=1;i+1<n;i++) { RsxStatus rc=triangle(d,p,p+i,p+i+1,front); if (rc) return rc; }
@@ -478,10 +490,39 @@ static RsxStatus wide(Draw *d,const RsxVertex *a,const RsxVertex *b,float size,i
     RsxStatus rc=triangle(d,q,q+1,q+2,1);
     return rc?rc:triangle(d,q+1,q+3,q+2,1);
 }
+enum { MOST_BANDS=2*(PLATFORM_WORKERS+1) };
+typedef struct { Draw *part; const RsxDraw *in; const RsxVertex *vertex; RsxStatus rc[MOST_BANDS]; } Split;
+static RsxStatus primitives(Draw *d,const RsxDraw *in,const RsxVertex *v) {
+    Rsx *s=d->s;
+    RsxStatus rc=RSX_OK;
+    unsigned start=0,cut=0;
+    float point=rsx_f(R(0x1ee0)),line=(float)(R(0x3b8)&511)/8.f;
+    if (!(line>=1)) line=1;
+    while (start<in->count && !rc) {
+        while (cut<in->restarts && in->restart[cut]<=start) ++cut;
+        unsigned end=cut<in->restarts?in->restart[cut]:in->count;
+        const RsxVertex *p=v+start;
+        unsigned n=end-start;
+        switch (in->primitive) {
+        case 1: for (unsigned i=0;i<n && !rc;i++) rc=wide(d,p+i,p+i,s->vertex->outputs>>6&1 && p[i].point>0?p[i].point:point,1); break;
+        case 2: for (unsigned i=0;i+1<n && !rc;i+=2) rc=wide(d,p+i,p+i+1,line,0); break;
+        case 3: case 4: for (unsigned i=0;i+1<n && !rc;i++) rc=wide(d,p+i,p+i+1,line,0); if (in->primitive==3 && n>2 && !rc) rc=wide(d,p+n-1,p,line,0); break;
+        case 5: for (unsigned i=0;i+2<n && !rc;i+=3) rc=emit(d,p+i,p+i+1,p+i+2); break;
+        case 6: for (unsigned i=0;i+2<n && !rc;i++) rc=i&1?emit(d,p+i+1,p+i,p+i+2):emit(d,p+i,p+i+1,p+i+2); break;
+        case 7: case 10: for (unsigned i=1;i+1<n && !rc;i++) rc=emit(d,p,p+i,p+i+1); break;
+        case 8: for (unsigned i=0;i+3<n && !rc;i+=4) { rc=emit(d,p+i,p+i+1,p+i+2); if (!rc) rc=emit(d,p+i,p+i+2,p+i+3); } break;
+        case 9: for (unsigned i=0;i+3<n && !rc;i+=2) { rc=emit(d,p+i,p+i+1,p+i+3); if (!rc) rc=emit(d,p+i,p+i+3,p+i+2); } break;
+        }
+        start=end;
+        if (cut<in->restarts && in->restart[cut]==end) ++cut;
+    }
+    return rc;
+}
+static void band(void *arg,unsigned i) { Split *j=arg; if (j->part[i].box[1]<j->part[i].box[3]) j->rc[i]=primitives(j->part+i,j->in,j->vertex); }
 static RsxStatus draw(Rsx *s,const RsxDraw *in) {
     static Draw state;
     Draw *d=&state;
-    memset(d,0,offsetof(Draw,texture));
+    memset(d,0,offsetof(Draw,texture)); memset(&d->count,0,sizeof d->count);
     d->s=s;
     RsxStatus rc=rsx_surface(s,&d->surface);
     if (rc) return rc;
@@ -509,26 +550,27 @@ static RsxStatus draw(Rsx *s,const RsxDraw *in) {
         for (unsigned k=0;k<8;k++) memcpy(v[i].tex[k],out[7+k].v,16);
         memcpy(v[i].tex[8],out[15].v,16); memcpy(v[i].tex[9],out[6].v,16);
     }
-    unsigned start=0,cut=0;
-    float point=rsx_f(R(0x1ee0)),line=(float)(R(0x3b8)&511)/8.f;
-    if (!(line>=1)) line=1;
-    while (start<in->count && !rc) {
-        while (cut<in->restarts && in->restart[cut]<=start) ++cut;
-        unsigned end=cut<in->restarts?in->restart[cut]:in->count;
-        const RsxVertex *p=v+start;
-        unsigned n=end-start;
-        switch (in->primitive) {
-        case 1: for (unsigned i=0;i<n && !rc;i++) rc=wide(d,p+i,p+i,s->vertex->outputs>>6&1 && p[i].point>0?p[i].point:point,1); break;
-        case 2: for (unsigned i=0;i+1<n && !rc;i+=2) rc=wide(d,p+i,p+i+1,line,0); break;
-        case 3: case 4: for (unsigned i=0;i+1<n && !rc;i++) rc=wide(d,p+i,p+i+1,line,0); if (in->primitive==3 && n>2 && !rc) rc=wide(d,p+n-1,p,line,0); break;
-        case 5: for (unsigned i=0;i+2<n && !rc;i+=3) rc=emit(d,p+i,p+i+1,p+i+2); break;
-        case 6: for (unsigned i=0;i+2<n && !rc;i++) rc=i&1?emit(d,p+i+1,p+i,p+i+2):emit(d,p+i,p+i+1,p+i+2); break;
-        case 7: case 10: for (unsigned i=1;i+1<n && !rc;i++) rc=emit(d,p,p+i,p+i+1); break;
-        case 8: for (unsigned i=0;i+3<n && !rc;i+=4) { rc=emit(d,p+i,p+i+1,p+i+2); if (!rc) rc=emit(d,p+i,p+i+2,p+i+3); } break;
-        case 9: for (unsigned i=0;i+3<n && !rc;i+=2) { rc=emit(d,p+i,p+i+1,p+i+3); if (!rc) rc=emit(d,p+i,p+i+3,p+i+2); } break;
-        }
-        start=end;
-        if (cut<in->restarts && in->restart[cut]==end) ++cut;
+    // Large draws are split into horizontal bands of whole quads, one per core.
+    unsigned rows=d->box[3]>d->box[1]?d->box[3]-d->box[1]:0,bands=(uint64_t)(d->box[2]>d->box[0]?d->box[2]-d->box[0]:0)*rows<40000?1:platform_parallel_width()*2;
+    if (bands>MOST_BANDS) bands=MOST_BANDS;
+    if (bands>rows/8) bands=rows/8;
+    if (!bands) bands=1;
+    static Draw part[MOST_BANDS];
+    Split job={part,in,v,{0}};
+    for (unsigned i=0;i<bands;i++) {
+        part[i]=*d;
+        memcpy(part[i].full,d->box,sizeof d->box);
+        part[i].first=!i;
+        if (i) part[i].box[1]=(d->box[1]+rows*i/bands)&~1u;
+        if (i+1<bands) part[i].box[3]=(d->box[1]+rows*(i+1)/bands)&~1u;
+    }
+    platform_parallel(band,&job,bands);
+    for (unsigned i=0;i<bands;i++) {
+        const RsxCounters *c=&part[i].count;
+        if (job.rc[i] && !rc) rc=job.rc[i];
+        s->counters.texels+=c->texels; s->counters.fragments+=c->fragments; s->counters.triangles+=c->triangles; s->counters.zpass+=c->zpass; s->counters.clipped+=c->clipped; s->counters.culled+=c->culled;
+        if (part[i].rows[0]<d->rows[0]) d->rows[0]=part[i].rows[0];
+        if (part[i].rows[1]>d->rows[1]) d->rows[1]=part[i].rows[1];
     }
     free(v);
     note(s,&d->surface,d->rows[0],d->rows[1],1);

@@ -4,6 +4,9 @@
 #include "rsx_shader.h"
 #include <math.h>
 #include <string.h>
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC optimize("O3") // the reference rasterizer spends its time here
+#endif
 
 static const char *const names[RSX_OPS]={"NOP","MOV","MUL","ADD","MAD","DP2","DP2A","DP3","DP4","DPH","DST","MIN","MAX","SLT","SGE","SLE","SGT","SNE","SEQ","SFL","STR","SSG","ARL","FRC","FLR",
     "RCP","RCC","RSQ","EXP","LOG","EX2","LG2","LIT","LIF","SIN","COS","LRP","POW","DIV","DIVSQ","NRM","REFL","DDX","DDY","TEX","TXP","TXD","TXB","TXL","BEM",
@@ -409,6 +412,29 @@ static void write_register(RsxRegisters *g,const RsxInst *n,unsigned i,float v) 
     uint32_t *w=&g->r[(n->temp/2)%48][(n->temp&1)*2+i/2],h=rsx_half(v);
     *w=i&1?(*w&0xffff)|h<<16:(*w&0xffff0000u)|h;
 }
+typedef float V4 __attribute__((vector_size(16),may_alias));
+typedef int32_t I4 __attribute__((vector_size(16),may_alias));
+static inline V4 vload(const void *p) { V4 v; memcpy(&v,p,16); return v; }
+static inline float vsum(V4 v,unsigned n) { float s=v[0]+v[1]; if (n>2) s+=v[2]; if (n>3) s+=v[3]; return s; }
+// The operations most programs consist of, four components at a time. Results match compute().
+static inline int quick(const RsxInst *n,V4 x,V4 y,V4 z,RsxVec *out) {
+    V4 o; float s;
+    switch (n->op) {
+    case RSX_MOV: o=x; break;
+    case RSX_MUL: o=x*y; break;
+    case RSX_ADD: o=x+y; break;
+    case RSX_MAD: o=x*y+z; break;
+    case RSX_DP2: s=vsum(x*y,2); o=(V4){s,s,s,s}; break;
+    case RSX_DP3: s=vsum(x*y,3); o=(V4){s,s,s,s}; break;
+    case RSX_DP4: s=vsum(x*y,4); o=(V4){s,s,s,s}; break;
+    case RSX_LRP: o=x*(y-z)+z; break;
+    case RSX_MIN: { I4 m=x<y; o=(V4)((m&(I4)x)|(~m&(I4)y)); break; }
+    case RSX_MAX: { I4 m=x>y; o=(V4)((m&(I4)x)|(~m&(I4)y)); break; }
+    default: return 0;
+    }
+    memcpy(out->v,&o,16);
+    return 1;
+}
 static int exact(unsigned op) { // results that keep full precision despite a precision field
     return op==RSX_NRM || op==RSX_MAX || op==RSX_MIN || op==RSX_COS || op==RSX_SIN || op==RSX_REFL || op==RSX_FRC || op==RSX_LIT || op==RSX_LIF || op==RSX_LG2;
 }
@@ -432,7 +458,8 @@ unsigned rsx_run_fragment(const RsxProgram *p,const RsxFragmentEnv *e,RsxRegiste
         const RsxInst *n=p->inst+pc;
         if (!active && !depth) break;
         unsigned lanes[4]={0}; // components allowed by the condition codes
-        for (unsigned l=0;l<4;l++) for (unsigned i=0;i<4;i++) if (n->test==7 || passes(n->test,cc[l][n->test_reg].v[n->test_swizzle[i]])) lanes[l]|=1u<<i;
+        if (n->test==7) lanes[0]=lanes[1]=lanes[2]=lanes[3]=15;
+        else for (unsigned l=0;l<4;l++) for (unsigned i=0;i<4;i++) if ( passes(n->test,cc[l][n->test_reg].v[n->test_swizzle[i]])) lanes[l]|=1u<<i;
         unsigned any=0;
         for (unsigned l=0;l<4;l++) if (lanes[l]) any|=1u<<l;
         ++pc;
@@ -457,6 +484,15 @@ unsigned rsx_run_fragment(const RsxProgram *p,const RsxFragmentEnv *e,RsxRegiste
             const RsxSrc *s=n->src+k;
             float v[4]={0};
             unsigned prec=s->precision;
+            if (!s->kind) { memset(a[k]+l,0,sizeof a[k][l]); continue; }
+            if ((s->kind==RSX_SRC_CONST || (s->kind==RSX_SRC_TEMP && !s->half) || (s->kind==RSX_SRC_INPUT && !s->relative && !s->perspective && (s->index<1 || s->index>2))) && !prec) {
+                V4 t=vload(s->kind==RSX_SRC_CONST?(const void*)p->literal[s->index]:s->kind==RSX_SRC_TEMP?(const void*)lane[l].r[s->index%48]:(const void*)e->input[s->index][l].v);
+                t=__builtin_shuffle(t,(I4){s->swizzle[0],s->swizzle[1],s->swizzle[2],s->swizzle[3]});
+                if (s->absolute) t=(V4)((I4)t&0x7fffffff);
+                if (s->negate) t=(V4)((I4)t^INT32_MIN);
+                memcpy(a[k][l].v,&t,16);
+                continue;
+            }
             if (s->kind==RSX_SRC_TEMP) { rsx_read_register(lane+l,s->index,s->half,v); if (s->half && prec==RSX_PREC_HALF) prec=0; }
             else if (s->kind==RSX_SRC_CONST) memcpy(v,p->literal[s->index],16);
             else if (s->kind==RSX_SRC_INPUT) {
@@ -484,9 +520,11 @@ unsigned rsx_run_fragment(const RsxProgram *p,const RsxFragmentEnv *e,RsxRegiste
         } else if (n->op==RSX_DDX || n->op==RSX_DDY) {
             for (unsigned l=0;l<4;l++) for (unsigned i=0;i<4;i++)
                 out[l].v[i]=n->op==RSX_DDX?a[0][l|1].v[i]-a[0][l&2].v[i]:a[0][l|2].v[i]-a[0][l&1].v[i];
-        } else for (unsigned l=0;l<4;l++) { RsxVec s[3]={a[0][l],a[1][l],a[2][l]}; compute(n,s,out+l); }
+        } else for (unsigned l=0;l<4;l++) if (!quick(n,vload(a[0]+l),vload(a[1]+l),vload(a[2]+l),out+l)) { RsxVec s[3]={a[0][l],a[1][l],a[2][l]}; compute(n,s,out+l); }
         unsigned prec=n->precision?n->precision:n->half?RSX_PREC_HALF:0;
-        for (unsigned l=0;l<4;l++) if (active>>l&1) for (unsigned i=0;i<4;i++) if (n->mask>>i&1 && lanes[l]>>i&1) {
+        if (n->test==7 && !n->half && !n->scale && !n->saturate && !n->set_cc && (!prec || exact(n->op)) && n->temp!=RSX_NO_REG) {
+            for (unsigned l=0;l<4;l++) if (active>>l&1) for (unsigned i=0;i<4;i++) if (n->mask>>i&1) memcpy(&lane[l].r[n->temp][i],out[l].v+i,4);
+        } else for (unsigned l=0;l<4;l++) if (active>>l&1) for (unsigned i=0;i<4;i++) if (n->mask>>i&1 && lanes[l]>>i&1) {
             float v=out[l].v[i];
             if (n->scale) v=n->scale<4?v*(float)(1<<n->scale):v/(float)(1<<(n->scale-4));
             if (n->saturate) v=clampf(v,0,1);

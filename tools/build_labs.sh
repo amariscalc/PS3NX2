@@ -12,4 +12,11 @@ python3 -B tools/spuasm.py tests/guests/spu_lab.s "$out/obj/spu_lab.bin"
 lab CELL tests/guests/cell.c spu_lab="$out/obj/spu_lab.bin"
 python3 -B tools/spuasm.py tests/guests/spurs_task.s "$out/obj/spurs_task.bin"
 lab SPURS tests/guests/spurs.c spurs_task="$out/obj/spurs_task.bin"
+lab BENCH tests/guests/bench.c
+lab MEMSTRESS tests/guests/memory.c
+lab SHADER tests/guests/shader.c
+python3 -B tools/spuasm.py tests/guests/physics.s "$out/obj/physics.bin"
+lab ARENA tests/guests/demo.c physics="$out/obj/physics.bin"
+lab AUDIOSYNC tests/guests/audio.c
+lab PADS tests/guests/pad.c
 echo "Built $(ls "$out"/*.elf | wc -l) guest laboratories"

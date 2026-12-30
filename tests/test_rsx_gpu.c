@@ -301,7 +301,7 @@ static int present(void *u,const uint8_t *p,unsigned w,unsigned h,unsigned pitch
     (void)u;
     unsigned n=shown[which]++;
     if (n%30==5 && n/30<8) { uint8_t *c=malloc((size_t)w*h*4); for (unsigned y=0;y<h;y++) memcpy(c+(size_t)y*w*4,p+(size_t)y*pitch,(size_t)w*4); kept[which][n/30]=c; kept_w=w; kept_h=h; }
-    return n<220;
+    return n<110;
 }
 static GpuDevice *vulkan(void) { return gpu_vulkan_create(); }
 static void title(const char *path) {

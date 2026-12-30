@@ -26,4 +26,4 @@ static inline u32 queue_receive(u32 queue,u64 *event,u64 timeout) {
     return (u32)r3;
 }
 // Function descriptors with the 32 bit layout LV2 expects.
-#define DESCRIPTOR(name) extern u32 name##_descriptor[2]
+static inline void descriptor(u32 *out,const void *function) { const u64 *o=(const u64*)function; out[0]=(u32)o[0]; out[1]=(u32)o[1]; }

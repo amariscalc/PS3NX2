@@ -123,6 +123,7 @@ typedef struct {
     uint32_t system_module[32],sysutil[4];
     uint8_t video_mode;
     const GuestIO *io;
+    uint64_t (*clock)(void *);        // NULL: virtual time
     uint64_t budget,slice_base;
     int slice,unbounded;
     struct { uint32_t offset,pitch,width,height; } buffers[8];
@@ -408,6 +409,7 @@ const char *guest_run_io(const char *path,const char *disc,GuestReport *r,const 
     if (!session) goto done;
     session->report=r;
     session->io=io;
+    session->clock=io?io->clock:NULL;
     session->fs.disc=disc;
     session->budget=io && io->budget?io->budget:1000000;
     session->unbounded=io && io->unbounded;
@@ -451,6 +453,7 @@ const char *guest_run_io(const char *path,const char *disc,GuestReport *r,const 
     r->entry=x->entry;
     r->toc=x->toc;
     r->sdk=x->sdk;
+    if (io && io->virtual_demos && !x->sdk) session->clock=NULL;
     session->image_used=x->committed;
     session->user_used=x->committed;
     main->state=READY;
@@ -484,10 +487,11 @@ const char *guest_run_io(const char *path,const char *disc,GuestReport *r,const 
         if (!main->tls) goto done;
         cpu->gpr[13]=main->tls+0x7030;
     }
-    uint64_t started=io && io->clock?io->clock(io->user):0;
+    uint64_t (*wall)(void *)=io?io->wall?io->wall:io->clock:NULL;
+    uint64_t started=wall?wall(io->user):0;
     r->started_us=started;
     r->status=schedule(session);
-    if (started) r->elapsed_us=io->clock(io->user)-started;
+    if (wall) r->elapsed_us=wall(io->user)-started;
     r->unresolved_variables=session->link.unresolved_variables;
     note_missing(session);
     live_report(session);

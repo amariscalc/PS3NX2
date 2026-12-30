@@ -17,6 +17,12 @@ uint64_t platform_float_enter(unsigned rounding,int flush);
 // The control value platform_float_enter would select.
 uint64_t platform_float_mode(unsigned rounding,int flush);
 void platform_float_leave(uint64_t saved);
+// Runs fn(arg, 0 .. count-1) on the calling thread and helpers on other cores, and waits.
+// Helpers stay parked between calls until platform_parallel_stop.
+enum { PLATFORM_WORKERS=6 };
+unsigned platform_parallel_width(void);  // useful count, at least 1
+void platform_parallel(void (*fn)(void *,unsigned),void *arg,unsigned count);
+void platform_parallel_stop(void);
 #ifdef __cplusplus
 }
 #endif

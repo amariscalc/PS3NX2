@@ -17,7 +17,7 @@ enum { GCM_INIT=0x7000, GCM_CONFIG, GCM_BUFFER, GCM_FLIP, GCM_MODE,
 typedef struct {
     int connected;
     uint16_t buttons;                 // as the buttons callback
-    uint32_t sticks;                  // RX, RY, LX, LY bytes
+    uint32_t sticks;                  // RX, RY, LX, LY bytes, RX on top
     uint8_t pressure[12];             // right left up down triangle circle cross square L1 R1 L2 R2, zero follows the button
     uint16_t sensor[4];               // acceleration X Y Z and gyro, zero selects the rest position
 } GuestPad;
@@ -33,6 +33,8 @@ typedef struct {
     uint64_t budget;
     int unbounded;                    // lift the per-run work limits as well
     uint64_t (*clock)(void *);        // microseconds. NULL selects virtual time
+    int virtual_demos;                // programs without an SDK version keep virtual time, their results depend on it
+    uint64_t (*wall)(void *);         // microseconds, only to measure the run
     void (*idle)(void *,uint32_t);    // sleep while every guest thread waits
     int (*poll)(void *);              // return 0 to stop a running guest
     // Optional. Up to seven controllers, instead of buttons and sticks.

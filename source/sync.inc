@@ -101,7 +101,7 @@ static void advance_idle(Session *s) {
     if (!ready && !spu_live(s)) {
         uint64_t first=next_deadline(s),now=guest_now(s);
         if (first!=UINT64_MAX && first>now) {
-            if (!s->io || !s->io->clock) s->skipped_us+=first-now;
+            if (!s->clock) s->skipped_us+=first-now;
             else if (s->io->idle) s->io->idle(s->io->user,first-now>2000?2000:(uint32_t)(first-now));
         }
     }

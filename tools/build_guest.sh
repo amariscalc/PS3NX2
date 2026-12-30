@@ -7,7 +7,7 @@ cc=${PPC_CC:-powerpc64-linux-gnu-gcc}
 mkdir -p "$out"
 flags=(-m64 -mbig -mabi=elfv1 -mcpu=cell -maltivec -O2 -ffreestanding -fno-pic -fno-pie -mcmodel=small
        -fno-stack-protector -fno-asynchronous-unwind-tables -fno-builtin -fno-tree-loop-distribute-patterns
-       -ftls-model=local-exec -mno-string -ffp-contract=off -Wall -Werror -Itests/guests -Itests/title)
+       -ftls-model=local-exec -mno-string -ffp-contract=off -Wall -Werror -Wno-unused-function -Itests/guests -Itests/title)
 objects=()
 "$cc" "${flags[@]}" -c "$source" -o "$out/$name.o"; objects+=("$out/$name.o")
 for item in "$@"; do

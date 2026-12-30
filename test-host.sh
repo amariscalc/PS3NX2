@@ -114,7 +114,11 @@ suite() {
     if [[ -f "$tmp/spu-results" ]]; then $run "$dir/test_spu_diff" check "$tmp/spu-results"; fi
     $run "$dir/test_spu_diff"
     $run "$dir/test_spu_jit"
-    if compgen -G "$tmp/labs/*.elf" >/dev/null; then $run "$dir/test_labs" "$tmp"/labs/*.elf; fi
+    if compgen -G "$tmp/labs/*.elf" >/dev/null; then
+        local labs=("$tmp"/labs/*.elf)
+        if [[ -n $run ]]; then labs=("${labs[@]/*AUDIOSYNC.elf/}"); fi # real time, too slow under QEMU
+        $run "$dir/test_labs" ${labs[@]}
+    fi
     if [[ $full == 1 ]]; then
         python3 -B tests/check_opcodes.py "$upstream"
         "$cxx" -std=gnu++23 -O2 -Iinclude "$@" tests/test_rpcs3_fields.cpp \
@@ -162,7 +166,7 @@ if [[ -f /usr/include/vulkan/vulkan.h ]]; then
     g="$tmp/portable/guest" rc=0
     if command -v spirv-val >/dev/null; then mkdir -p "$tmp/spirv"; export SPIRV_VAL="$tmp/spirv"; fi
     python3 tools/display_demo.py "$g/triangle.elf" --triangle
-    "$tmp/rsx-gpu" "$g"/{triangle,mesh}.elf "$g"/{PULSE,QUADS}.ELF || rc=$?
+    "$tmp/rsx-gpu" "$g"/{triangle,mesh}.elf "$g"/{PULSE,QUADS}.ELF $(compgen -G "$tmp/labs/[AS][RH]*.elf") || rc=$?
     [[ $rc == 0 || $rc == 77 ]] || exit "$rc"
 else echo "SKIP: GPU backend comparison (install libvulkan-dev and a Vulkan driver)"; fi
 

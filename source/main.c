@@ -227,7 +227,7 @@ static int guest_pad(void *unused,unsigned port,GuestPad *out) {
         double v[2]={x,y};
         for (unsigned j=0;j<2;j++) { int q=(int)(v[j]/256+128.5); axis[2*i+j]=(uint8_t)(q<0?0:q>255?255:q); }
     }
-    out->sticks=(uint32_t)axis[0]|(uint32_t)axis[1]<<8|(uint32_t)axis[2]<<16|(uint32_t)axis[3]<<24;
+    out->sticks=(uint32_t)axis[0]<<24|(uint32_t)axis[1]<<16|(uint32_t)axis[2]<<8|axis[3];
     return 1;
 }
 static void vibrate(unsigned port,float low,float high) {
@@ -252,7 +252,7 @@ static void open_pads(void) {
     hidInitializeTouchScreen();
 }
 
-// Titles from a disc follow the console clock. Bundled programs keep the
+// Titles follow the console clock. The small generated programs keep the
 // deterministic virtual clock their expected results depend on.
 static uint64_t guest_clock(void *unused) { (void)unused; return platform_microseconds(); }
 static void guest_idle(void *unused,uint32_t us) { (void)unused; platform_sleep(us); }
@@ -315,7 +315,7 @@ static void boot_title(void) {
     active=ui.own;
     int disc=title->disc[0]!=0;
     const GuestIO io={.present=present_guest,.present_rgba=present_rgba,.audio=play_guest,.pad=guest_pad,.rumble=guest_rumble,.dialog=guest_dialog,
-        .budget=UINT64_MAX,.unbounded=1,.clock=disc?guest_clock:NULL,.idle=guest_idle,.poll=guest_poll,
+        .budget=UINT64_MAX,.unbounded=1,.clock=guest_clock,.virtual_demos=!disc,.wall=guest_clock,.idle=guest_idle,.poll=guest_poll,
         .gpu=active.value[SET_GRAPHICS]?NULL:gpu_drako_create,.gpu_scale=settings_number(&active,SET_RESOLUTION),
         .ppu_interpreter=active.value[SET_PPU],.spu_interpreter=active.value[SET_SPU],.watchdog_us=(uint64_t)settings_number(&active,SET_WATCHDOG)*1000000,
         .volume=settings_number(&active,SET_VOLUME),.vram=settings_number(&active,SET_VRAM)<<20};

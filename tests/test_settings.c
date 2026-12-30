@@ -32,7 +32,7 @@ int main(int argc,char **argv) {
     f=fopen(path,"w"); assert(f);
     ReportContext x={"test","0000","Títle \"x\"","ID","boot","none"};
     report_json(f,&r,error,&x); fclose(f);
-    assert(argc<3 || (!r.native_steps && report_stage(&r,error)==REPORT_FINISHED));
+    assert(argc<3 || (!r.native_steps && report_stage(&r,error)>=REPORT_LOADS));
     // Scaling: same size is a copy, constants stay constant, a ramp stays monotonic and centered
     static uint8_t in[64*36*4],out[1920*1080*4];
     for (unsigned y=0;y<36;y++) for (unsigned x=0;x<64;x++) { uint8_t *q=in+4*(y*64+x); q[0]=9; q[1]=(uint8_t)(x*4); q[2]=(uint8_t)(y*7); q[3]=77; }

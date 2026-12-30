@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // FIFO, method dispatch, vertex fetch, semaphores and 2D transfers.
 #include "rsx.h"
+#include "platform.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -60,6 +61,7 @@ Rsx *rsx_create(void) {
 void rsx_destroy(Rsx *s) {
     if (!s) return;
     if (s->backend && s->backend->destroy) s->backend->destroy(s);
+    platform_parallel_stop();
     free(s->vertex); free(s->fragment); free(s->batch); free(s->restarts); free(s->inline_words); free(s);
 }
 
