@@ -24,7 +24,7 @@ build() {
     local dir=$1 cc=$2 cxx=$3 full=$4; shift 4
     mkdir -p "$dir"
     local define=(); [[ $full == 1 ]] && define=(-DPS3NX2_RPCS3)
-    for unit in "${core[@]}" catalog report platform_probe; do
+    for unit in "${core[@]}" catalog report library platform_probe; do
         "$cc" "${cflags[@]}" "${define[@]}" "$@" -c "source/$unit.c" -o "$dir/$unit.o"
     done
     if [[ $full == 1 ]]; then
@@ -40,7 +40,7 @@ program() {
     local dir=$1 cc=$2 cxx=$3 full=$4 name=$5; shift 5
     "$cc" "${cflags[@]}" "$@" -Itests -c "tests/$name.c" -o "$dir/$name.main.o"
     local objects=("$dir/$name.main.o")
-    for unit in "${core[@]}" catalog report platform_probe; do objects+=("$dir/$unit.o"); done
+    for unit in "${core[@]}" catalog report library platform_probe; do objects+=("$dir/$unit.o"); done
     if [[ $full == 1 ]]; then
         objects+=("$dir"/{rpcs3_ppu,rpcs3_platform,rpcs3_spu,rpcs3_platform_tid}.o)
         "$cxx" "${objects[@]}" "$@" -lm -o "$dir/$name"
@@ -186,7 +186,7 @@ if [[ -f third_party/uam2/include/uam2rt.h ]]; then
 else echo "SKIP: UAM2 source not initialized"; fi
 python3 -B tests/test_pack.py
 "${CC:-cc}" "${cflags[@]}" -DPS3NX2_VERSION='"preview"' -DPS3NX2_DRAKO3D -DPS3NX2_SHADERS \
-    source/aurora.c tests/preview_aurora.c $(sed "s,[^ ]*,$tmp/portable/&.o,g" source/core.list) "$tmp"/portable/{catalog,report}.o -lm -o "$tmp/preview"
+    source/aurora.c tests/preview_aurora.c $(sed "s,[^ ]*,$tmp/portable/&.o,g" source/core.list) "$tmp"/portable/{catalog,report,library}.o -lm -o "$tmp/preview"
 for frame in "1 0" "2.2 0" "2.9 0" "4 0" "4 1" "4 101" "4 72" "4 3" "4 13" "4 23" "4 33" "4 43" "4 53" "4 4" "4 5"; do
     "$tmp/preview" $frame "" "$tmp/portable/guest/MEMORY.ELF" > "$tmp/frame"
     test "$(wc -c < "$tmp/frame")" -eq 8294400
@@ -194,6 +194,6 @@ done
 echo "PASS: Aurora opening, transition, every section and touch mapping"
 "${CC:-cc}" "${cflags[@]}" tests/test_texture.c $(sed "s,[^ ]*,source/&.c,g; s,source/guest.c,," source/core.list) -lm -o "$tmp/texture"
 "$tmp/texture"
-"${CC:-cc}" -std=c11 -O2 -Wall -Wextra -Werror tests/test_audio_out.c -o "$tmp/audio-out"
+"${CC:-cc}" -std=c11 -O2 -Wall -Wextra -Werror -Iinclude tests/test_audio_out.c -lm -o "$tmp/audio-out"
 "$tmp/audio-out"
 echo "PASS: all host suites"

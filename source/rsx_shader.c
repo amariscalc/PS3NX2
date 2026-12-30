@@ -232,6 +232,13 @@ int rsx_decode_fragment(RsxProgram *p,const uint32_t *words,unsigned count) {
         if (to==0xffff) { static const uint32_t none[4]; return fail(p,"fragment else target between instructions",none,i); }
         p->inst[i].target=(uint16_t)to;
     }
+    p->registers=5; // results are read from R0..R4
+    for (unsigned i=0;i<p->count;i++) {
+        const RsxInst *n=p->inst+i;
+        unsigned most=n->temp==RSX_NO_REG?0:n->half?n->temp/2u:n->temp;
+        for (unsigned k=0;k<3;k++) if (n->src[k].kind==RSX_SRC_TEMP) { unsigned r=n->src[k].half?n->src[k].index/2u:n->src[k].index; if (r>most) most=r; }
+        if (most+1>p->registers) p->registers=most+1>48?48:most+1;
+    }
     p->bytes=4*pos;
     p->hash=hash_words(words,pos); p->code_hash^=p->code_hash>>29;
     return 1;
@@ -414,26 +421,53 @@ static void write_register(RsxRegisters *g,const RsxInst *n,unsigned i,float v) 
 }
 typedef float V4 __attribute__((vector_size(16),may_alias));
 typedef int32_t I4 __attribute__((vector_size(16),may_alias));
+typedef uint32_t U4 __attribute__((vector_size(16),may_alias));
+#define PICK(m,x,y) ((V4)(((I4)(m)&(I4)(x))|(~(I4)(m)&(I4)(y))))
+#define ALL4(x) ((V4){(x),(x),(x),(x)})
+#define INT4(x) ((I4){(int32_t)(x),(int32_t)(x),(int32_t)(x),(int32_t)(x)})
 static inline V4 vload(const void *p) { V4 v; memcpy(&v,p,16); return v; }
 static inline float vsum(V4 v,unsigned n) { float s=v[0]+v[1]; if (n>2) s+=v[2]; if (n>3) s+=v[3]; return s; }
-// The operations most programs consist of, four components at a time. Results match compute().
-static inline int quick(const RsxInst *n,V4 x,V4 y,V4 z,RsxVec *out) {
-    V4 o; float s;
+static inline V4 vclamp(V4 v,float lo,float hi) { V4 h=ALL4(hi),l=ALL4(lo),t=PICK(v<=h,v,h); return PICK(v>=l,t,l); } // NaN becomes lo
+// Four halves at a time, with the results of rsx_half and rsx_unhalf.
+static inline U4 half4(V4 v) {
+    I4 f=(I4)v,sign=f&INT32_MIN,a=f^sign;
+    I4 regular=a<INT4(143<<23),small=a<INT4(113<<23),nan=a>INT4(0x7f800000);
+    I4 magic=INT4(126<<23),low=(I4)((V4)a+(V4)magic)-magic;
+    I4 odd=(I4)((U4)a<<18)>>31,normal=(I4)((U4)(a+INT4(0xfff-(112<<23))-odd)>>13);
+    I4 special=INT4(0x7c00)|(nan&0x200),o=(small&low)|(~small&normal);
+    return (U4)((regular&o)|(~regular&special))|(U4)sign>>16;
+}
+static inline V4 unhalf4(U4 h) {
+    I4 o=(I4)((h&0x7fff)<<13),e=o&INT4(0x7c00<<13),sign=(I4)((h&0x8000)<<16),top=INT4(0x7c00<<13);
+    o+=INT4(112<<23);
+    o+=(e==top)&INT4(112<<23);
+    I4 zero=e==INT4(0);
+    V4 tiny=(V4)(o+INT4(1<<23))-(V4)INT4(113<<23);
+    return (V4)((zero&(I4)tiny)|(~zero&o)|sign);
+}
+void rsx_half4(const float in[4],uint16_t out[4]) { U4 h=half4(vload(in)); for (unsigned i=0;i<4;i++) out[i]=(uint16_t)h[i]; }
+void rsx_unhalf4(const uint16_t in[4],float out[4]) { V4 v=unhalf4((U4){in[0],in[1],in[2],in[3]}); memcpy(out,&v,16); }
+static inline V4 read_half(const RsxRegisters *g,unsigned index) { const uint32_t *w=g->r[(index/2)%48]+(index&1)*2; return unhalf4((U4){w[0]&0xffff,w[0]>>16,w[1]&0xffff,w[1]>>16}); }
+static const I4 component_mask[16]={{0,0,0,0},{-1,0,0,0},{0,-1,0,0},{-1,-1,0,0},{0,0,-1,0},{-1,0,-1,0},{0,-1,-1,0},{-1,-1,-1,0},{0,0,0,-1},{-1,0,0,-1},{0,-1,0,-1},{-1,-1,0,-1},{0,0,-1,-1},{-1,0,-1,-1},{0,-1,-1,-1},{-1,-1,-1,-1}};
+// The operations most programs consist of, on the whole quad. Results match compute().
+static inline int quick(const RsxInst *n,const V4 x[4],const V4 y[4],const V4 z[4],V4 o[4]) {
+#define QUAD(expr) for (unsigned l=0;l<4;l++) o[l]=(expr); return 1
+#define DOT(k) for (unsigned l=0;l<4;l++) { float s=vsum(x[l]*y[l],k); o[l]=ALL4(s); } return 1
     switch (n->op) {
-    case RSX_MOV: o=x; break;
-    case RSX_MUL: o=x*y; break;
-    case RSX_ADD: o=x+y; break;
-    case RSX_MAD: o=x*y+z; break;
-    case RSX_DP2: s=vsum(x*y,2); o=(V4){s,s,s,s}; break;
-    case RSX_DP3: s=vsum(x*y,3); o=(V4){s,s,s,s}; break;
-    case RSX_DP4: s=vsum(x*y,4); o=(V4){s,s,s,s}; break;
-    case RSX_LRP: o=x*(y-z)+z; break;
-    case RSX_MIN: { I4 m=x<y; o=(V4)((m&(I4)x)|(~m&(I4)y)); break; }
-    case RSX_MAX: { I4 m=x>y; o=(V4)((m&(I4)x)|(~m&(I4)y)); break; }
+    case RSX_MOV: QUAD(x[l]);
+    case RSX_MUL: QUAD(x[l]*y[l]);
+    case RSX_ADD: QUAD(x[l]+y[l]);
+    case RSX_MAD: QUAD(x[l]*y[l]+z[l]);
+    case RSX_DP2: DOT(2);
+    case RSX_DP3: DOT(3);
+    case RSX_DP4: DOT(4);
+    case RSX_LRP: QUAD(x[l]*(y[l]-z[l])+z[l]);
+    case RSX_MIN: QUAD(PICK(x[l]<y[l],x[l],y[l]));
+    case RSX_MAX: QUAD(PICK(x[l]>y[l],x[l],y[l]));
     default: return 0;
     }
-    memcpy(out->v,&o,16);
-    return 1;
+#undef QUAD
+#undef DOT
 }
 static int exact(unsigned op) { // results that keep full precision despite a precision field
     return op==RSX_NRM || op==RSX_MAX || op==RSX_MIN || op==RSX_COS || op==RSX_SIN || op==RSX_REFL || op==RSX_FRC || op==RSX_LIT || op==RSX_LIF || op==RSX_LG2;
@@ -479,20 +513,23 @@ unsigned rsx_run_fragment(const RsxProgram *p,const RsxFragmentEnv *e,RsxRegiste
         case RSX_KIL: alive&=~(active&any); active&=alive; continue;
         case RSX_NOP: if (n->end) return alive; continue;
         }
-        RsxVec a[3][4],out[4];
-        for (unsigned k=0;k<3;k++) for (unsigned l=0;l<4;l++) {
+        union { V4 q[4]; RsxVec v[4]; } a[3],out;
+        for (unsigned k=0;k<3;k++) {
             const RsxSrc *s=n->src+k;
-            float v[4]={0};
-            unsigned prec=s->precision;
-            if (!s->kind) { memset(a[k]+l,0,sizeof a[k][l]); continue; }
-            if ((s->kind==RSX_SRC_CONST || (s->kind==RSX_SRC_TEMP && !s->half) || (s->kind==RSX_SRC_INPUT && !s->relative && !s->perspective && (s->index<1 || s->index>2))) && !prec) {
-                V4 t=vload(s->kind==RSX_SRC_CONST?(const void*)p->literal[s->index]:s->kind==RSX_SRC_TEMP?(const void*)lane[l].r[s->index%48]:(const void*)e->input[s->index][l].v);
-                t=__builtin_shuffle(t,(I4){s->swizzle[0],s->swizzle[1],s->swizzle[2],s->swizzle[3]});
-                if (s->absolute) t=(V4)((I4)t&0x7fffffff);
-                if (s->negate) t=(V4)((I4)t^INT32_MIN);
-                memcpy(a[k][l].v,&t,16);
+            if (!s->kind) { memset(a+k,0,sizeof a[k]); continue; }
+            int half=s->kind==RSX_SRC_TEMP && s->half,plain=!s->precision || (half && s->precision==RSX_PREC_HALF);
+            if (plain && (s->kind!=RSX_SRC_INPUT || (!s->relative && !s->perspective && (s->index<1 || s->index>2)))) {
+                const I4 order={s->swizzle[0],s->swizzle[1],s->swizzle[2],s->swizzle[3]},keep=INT4(s->absolute?0x7fffffff:-1),flip=INT4(s->negate?INT32_MIN:0);
+                if (s->kind==RSX_SRC_CONST) { V4 t=__builtin_shuffle(vload(p->literal[s->index]),order); t=(V4)(((I4)t&keep)^flip); for (unsigned l=0;l<4;l++) a[k].q[l]=t; continue; }
+                for (unsigned l=0;l<4;l++) {
+                    V4 t=half?read_half(lane+l,s->index):vload(s->kind==RSX_SRC_TEMP?(const void*)lane[l].r[s->index%48]:(const void*)e->input[s->index][l].v);
+                    a[k].q[l]=(V4)(((I4)__builtin_shuffle(t,order)&keep)^flip);
+                }
                 continue;
             }
+            for (unsigned l=0;l<4;l++) {
+            float v[4]={0};
+            unsigned prec=s->precision;
             if (s->kind==RSX_SRC_TEMP) { rsx_read_register(lane+l,s->index,s->half,v); if (s->half && prec==RSX_PREC_HALF) prec=0; }
             else if (s->kind==RSX_SRC_CONST) memcpy(v,p->literal[s->index],16);
             else if (s->kind==RSX_SRC_INPUT) {
@@ -507,25 +544,37 @@ unsigned rsx_run_fragment(const RsxProgram *p,const RsxFragmentEnv *e,RsxRegiste
                 if (prec==RSX_PREC_SAT) f=precision(f,prec);
                 if (s->absolute) f=fabsf(f);
                 if (prec && prec!=RSX_PREC_SAT) f=precision(f,prec);
-                a[k][l].v[i]=s->negate?-f:f;
+                a[k].v[l].v[i]=s->negate?-f:f;
+            }
             }
         }
         if (n->op>=RSX_TEX && n->op<=RSX_TXL) {
             float extra[4];
-            if (n->op==RSX_TXP) for (unsigned l=0;l<4;l++) for (unsigned i=0;i<3;i++) a[0][l].v[i]/=a[0][l].v[3];
-            for (unsigned l=0;l<4;l++) extra[l]=a[1][l].v[0];
-            memset(out,0,sizeof out);
-            if (e->sample) e->sample(e->user,n->unit,a[0],n->op==RSX_TXB?1:n->op==RSX_TXL?2:n->op==RSX_TXD?3:0,extra,a[1],a[2],out);
-            if (n->expand) for (unsigned l=0;l<4;l++) for (unsigned i=0;i<4;i++) out[l].v[i]=out[l].v[i]*2-1;
+            if (n->op==RSX_TXP) for (unsigned l=0;l<4;l++) for (unsigned i=0;i<3;i++) a[0].v[l].v[i]/=a[0].v[l].v[3];
+            for (unsigned l=0;l<4;l++) extra[l]=a[1].v[l].v[0];
+            memset(&out,0,sizeof out);
+            if (e->sample) e->sample(e->user,n->unit,a[0].v,n->op==RSX_TXB?1:n->op==RSX_TXL?2:n->op==RSX_TXD?3:0,extra,a[1].v,a[2].v,out.v);
+            if (n->expand) for (unsigned l=0;l<4;l++) out.q[l]=out.q[l]*2-1;
         } else if (n->op==RSX_DDX || n->op==RSX_DDY) {
-            for (unsigned l=0;l<4;l++) for (unsigned i=0;i<4;i++)
-                out[l].v[i]=n->op==RSX_DDX?a[0][l|1].v[i]-a[0][l&2].v[i]:a[0][l|2].v[i]-a[0][l&1].v[i];
-        } else for (unsigned l=0;l<4;l++) if (!quick(n,vload(a[0]+l),vload(a[1]+l),vload(a[2]+l),out+l)) { RsxVec s[3]={a[0][l],a[1][l],a[2][l]}; compute(n,s,out+l); }
+            for (unsigned l=0;l<4;l++) out.q[l]=n->op==RSX_DDX?a[0].q[l|1]-a[0].q[l&2]:a[0].q[l|2]-a[0].q[l&1];
+        } else if (!quick(n,a[0].q,a[1].q,a[2].q,out.q)) for (unsigned l=0;l<4;l++) { RsxVec s[3]={a[0].v[l],a[1].v[l],a[2].v[l]}; compute(n,s,out.v+l); }
         unsigned prec=n->precision?n->precision:n->half?RSX_PREC_HALF:0;
-        if (n->test==7 && !n->half && !n->scale && !n->saturate && !n->set_cc && (!prec || exact(n->op)) && n->temp!=RSX_NO_REG) {
-            for (unsigned l=0;l<4;l++) if (active>>l&1) for (unsigned i=0;i<4;i++) if (n->mask>>i&1) memcpy(&lane[l].r[n->temp][i],out[l].v+i,4);
+        if (n->test==7 && !n->set_cc && (!prec || prec==RSX_PREC_HALF || n->saturate || exact(n->op))) {
+            if (n->temp!=RSX_NO_REG) for (unsigned l=0;l<4;l++) if (active>>l&1) {
+                V4 v=out.q[l];
+                if (n->scale) v=n->scale<4?v*(float)(1<<n->scale):v/(float)(1<<(n->scale-4));
+                if (n->saturate) v=vclamp(v,0,1);
+                if (!n->half) {
+                    if (prec && !n->saturate && !exact(n->op)) v=unhalf4(half4(v));
+                    I4 m=component_mask[n->mask&15]; V4 old=vload(lane[l].r[n->temp]); v=PICK(m,v,old); memcpy(lane[l].r[n->temp],&v,16);
+                } else {
+                    U4 h=half4(v),m=(U4)component_mask[n->mask&15]&0xffff; h&=m;
+                    uint32_t *w=lane[l].r[(n->temp/2)%48]+(n->temp&1)*2;
+                    w[0]=(w[0]&~(m[0]|m[1]<<16))|h[0]|h[1]<<16; w[1]=(w[1]&~(m[2]|m[3]<<16))|h[2]|h[3]<<16;
+                }
+            }
         } else for (unsigned l=0;l<4;l++) if (active>>l&1) for (unsigned i=0;i<4;i++) if (n->mask>>i&1 && lanes[l]>>i&1) {
-            float v=out[l].v[i];
+            float v=out.v[l].v[i];
             if (n->scale) v=n->scale<4?v*(float)(1<<n->scale):v/(float)(1<<(n->scale-4));
             if (n->saturate) v=clampf(v,0,1);
             else if (prec && !exact(n->op)) v=precision(v,prec);

@@ -4,13 +4,10 @@
 #include <math.h>
 #include <string.h>
 enum { B8=1,A1R5G5B5,A4R4G4B4,R5G6B5,A8R8G8B8,DXT1,DXT23,DXT45,G8B8=11,R6G5B5=15,D24=16,D24F,D16,D16F,X16,Y16X16,R5G5B5A1=23,F16X4=26,F32X4,F32X1,D1R5G5B5,D8R8G8B8,F16X2 };
+static unsigned spread(unsigned v) { v=(v|v<<8)&0xff00ff; v=(v|v<<4)&0xf0f0f0f; v=(v|v<<2)&0x33333333; return (v|v<<1)&0x55555555; }
 unsigned rsx_morton(unsigned x,unsigned y,unsigned w,unsigned h) { // low bits interleave, the longer side is appended
-    unsigned index=0,shift=0;
-    for (unsigned bit=1;bit<w || bit<h;bit<<=1) {
-        if (bit<w) index|=(x&bit?1u:0)<<shift++;
-        if (bit<h) index|=(y&bit?1u:0)<<shift++;
-    }
-    return index;
+    unsigned least=w<h?w:h,shift=least>1?32-(unsigned)__builtin_clz(least-1):0,low=(1u<<shift)-1;
+    return spread(x&low)|spread(y&low)<<1|(w>h?x>>shift:y>>shift)<<2*shift;
 }
 static unsigned morton3(unsigned x,unsigned y,unsigned z,unsigned w,unsigned h,unsigned d) {
     unsigned index=0,shift=0;
@@ -100,6 +97,8 @@ RsxStatus rsx_texture(Rsx *s,unsigned unit,int vertex,RsxTexture *t) {
     unsigned rows=block?(h+3)/4:h,columns=block?(w+3)/4:w,d=t->depth>>(t->levels-1); if (!d) d=1;
     t->size=at+(size_t)p*(rows*d-1)+(size_t)columns*t->bytes;
     t->data=rsx_at(s,t->location,t->offset,t->size);
+    t->plain=t->format==A8R8G8B8 && !t->srgb && (!t->remap || (t->remap&0xffff)==0xaae4) && t->dimension==2 && !t->cube;
+    if (t->plain) for (unsigned l=0;l<t->levels;l++) { size_t from; unsigned lw,lh,lp; rsx_level(t,l,0,&from,&lw,&lh,&lp); t->level_at[l]=(uint32_t)from; }
     return t->data?RSX_OK:RSX_FAULT;
 }
 static float unorm(unsigned v,unsigned most) { return (float)v/(float)most; }
@@ -197,6 +196,27 @@ static void fetch(const RsxTexture *t,unsigned level,int x,int y,int z,int w,int
     }
     rsx_texel(t,level,(unsigned)z,(unsigned)x,(unsigned)y,out);
 }
+typedef float V4 __attribute__((vector_size(16)));
+typedef int32_t I4 __attribute__((vector_size(16)));
+static inline V4 plain_texel(const uint8_t *p) { return __builtin_convertvector(((I4){p[1],p[2],p[3],p[0]}),V4)/255.f; }
+static inline int around(int i,int n,unsigned mode) { return i>=0 && i<n?i:wrapped(i,n,mode); }
+// Same result as the general path below.
+static int sample_plain(const RsxTexture *t,unsigned level,float u,float v,int w,int h,float out[4]) {
+    float fu=floorf(u-.5f),fv=floorf(v-.5f),a=u-.5f-fu,b=v-.5f-fv;
+    int x0=around((int)fu,w,t->wrap[0]),x1=around((int)fu+1,w,t->wrap[0]),y0=around((int)fv,h,t->wrap[1]),y1=around((int)fv+1,h,t->wrap[1]);
+    if ((x0|x1|y0|y1)<0) return 0; // border
+    const uint8_t *p=t->data+t->level_at[level],*q[4];
+    if (t->swizzled) {
+        q[0]=p+4*(size_t)rsx_morton((unsigned)x0,(unsigned)y0,(unsigned)w,(unsigned)h); q[1]=p+4*(size_t)rsx_morton((unsigned)x1,(unsigned)y0,(unsigned)w,(unsigned)h);
+        q[2]=p+4*(size_t)rsx_morton((unsigned)x0,(unsigned)y1,(unsigned)w,(unsigned)h); q[3]=p+4*(size_t)rsx_morton((unsigned)x1,(unsigned)y1,(unsigned)w,(unsigned)h);
+    } else {
+        size_t pitch=t->pitch?t->pitch:(size_t)w*4; const uint8_t *r0=p+(size_t)y0*pitch,*r1=p+(size_t)y1*pitch;
+        q[0]=r0+4*(size_t)x0; q[1]=r0+4*(size_t)x1; q[2]=r1+4*(size_t)x0; q[3]=r1+4*(size_t)x1;
+    }
+    V4 sum=plain_texel(q[0])*((1-a)*(1-b)); sum+=plain_texel(q[1])*(a*(1-b)); sum+=plain_texel(q[2])*((1-a)*b); sum+=plain_texel(q[3])*(a*b);
+    memcpy(out,&sum,16);
+    return 1;
+}
 static void sample_level(const RsxTexture *t,unsigned level,const float in[3],unsigned face,int filter,float out[4]) {
     int w=(int)(t->width>>level),h=(int)(t->height>>level),d=(int)(t->depth>>level);
     if (!w) w=1;
@@ -208,6 +228,7 @@ static void sample_level(const RsxTexture *t,unsigned level,const float in[3],un
     if (!(fabsf(v)<1e9f)) v=0;
     if (!(fabsf(r)<1e9f)) r=0;
     if (!filter) { fetch(t,level,(int)floorf(u),(int)floorf(v),volume?(int)floorf(r):(int)face,w,h,d,out); return; }
+    if (t->plain && sample_plain(t,level,u,v,w,h,out)) return;
     float fu=floorf(u-.5f),fv=floorf(v-.5f),fr=volume?floorf(r-.5f):0,a=u-.5f-fu,b=v-.5f-fv,c=volume?r-.5f-fr:0;
     for (unsigned i=0;i<4;i++) out[i]=0;
     for (int k=0;k<(volume?8:4);k++) {

@@ -163,6 +163,7 @@ typedef struct {
 static int compare(unsigned fn,double a,double b) {
     switch (fn&7) { case 0: return 0; case 1: return a<b; case 2: return a==b; case 3: return a<=b; case 4: return a>b; case 5: return a!=b; case 6: return a>=b; default: return 1; }
 }
+static inline int passes(unsigned fn,uint32_t a,uint32_t b) { unsigned bit=a<b?1:a==b?2:4; return (fn&bit)!=0; } // same encoding: less 1, equal 2, greater 4
 static void sample_vertex(void *user,unsigned unit,const RsxVec *c,float lod,RsxVec *out) { rsx_sample(((Draw*)user)->vertex_texture+unit,c->v,lod,out->v); }
 static void sample_fragment(void *user,unsigned unit,const RsxVec c[4],unsigned mode,const float extra[4],const RsxVec *dx,const RsxVec *dy,RsxVec out[4]) {
     Draw *d=user;
@@ -187,7 +188,7 @@ static void sample_fragment(void *user,unsigned unit,const RsxVec c[4],unsigned 
         rsx_sample(t,c[l].v,lod,out[l].v);
     }
 }
-static double depth_unpack(const RsxSurface *t,const uint8_t *p) { return t->depth_bytes==2?be16(p):be32(p)>>8; }
+static inline uint32_t depth_unpack(const RsxSurface *t,const uint8_t *p) { return t->depth_bytes==2?be16(p):be32(p)>>8; }
 static uint32_t stencil_op(unsigned op,uint32_t v,uint32_t ref) {
     switch (op) {
     case 0: return 0;
@@ -234,6 +235,18 @@ static int blend_supported(Rsx *s) {
     for (unsigned i=0;i<4;i++) if (!(v[i]<2 || (v[i]>=0x300 && v[i]<=0x308) || (v[i]>=0x8001 && v[i]<=0x8004))) return 0;
     for (unsigned i=0;i<2;i++) { unsigned e=R(0x320)>>(16*i)&65535; if (e!=0x8006 && e!=0x8007 && e!=0x8008 && e!=0x800a && e!=0x800b) return 0; }
     return 1;
+}
+typedef float V4 __attribute__((vector_size(16)));
+typedef int32_t I4 __attribute__((vector_size(16)));
+typedef double D4 __attribute__((vector_size(32)));
+// Opaque writes of all channels to 8 bit linear surfaces, as store_color would do.
+static inline void store_opaque(uint8_t *p,unsigned format,const float in[4]) {
+    V4 v; memcpy(&v,in,16);
+    const V4 one={1,1,1,1};
+    I4 low=v>=0,top=v<=one;
+    v=(V4)(low&((top&(I4)v)|(~top&(I4)one)));
+    I4 q=__builtin_convertvector(v*255+.5f,I4);
+    p[0]=(uint8_t)(format==8?q[3]:format==5?255:0); p[1]=(uint8_t)q[0]; p[2]=(uint8_t)q[1]; p[3]=(uint8_t)q[2];
 }
 static void store_color(Draw *d,unsigned target,unsigned x,unsigned y,const float in[4]) {
     Rsx *s=d->s;
@@ -312,35 +325,62 @@ static RsxStatus triangle(Draw *d,const RsxVertex *v0,const RsxVertex *v1,const 
     int flat=R(0x368)==0x1d00,two_side_light=R(0x142c)&1;
     if ((unsigned)top<d->rows[0]) d->rows[0]=(unsigned)top;
     if ((unsigned)bottom>d->rows[1]) d->rows[1]=(unsigned)bottom;
-    RsxFragmentEnv e={.user=d,.sample=sample_fragment};
+    const RsxSurface *t=&d->surface;
+    int opaque=t->targets==1 && !t->swizzled && (t->format==8 || t->format==5) && !(R(0x310)&1) && (R(0x324)&0x01010101)==0x01010101;
+    size_t registers=program->registers*sizeof(uint32_t[4]);
+    // Interpolants as doubles, vertex by vertex
+    D4 color[3][2],tex[3][10];
+    for (unsigned i=0;i<3;i++) {
+        for (unsigned k=0;k<2;k++) if (d->inputs>>(1+k)&1) { V4 c; memcpy(&c,v[i]->color[k+(two_side_light && !front?2:0)],16); color[i][k]=__builtin_convertvector(c,D4); }
+        for (unsigned k=0;k<10;k++) if (d->inputs>>(4+k)&1) { V4 c; memcpy(&c,v[i]->tex[k],16); tex[i][k]=__builtin_convertvector(c,D4); }
+    }
+    RsxFragmentEnv e; e.user=d; e.sample=sample_fragment; // inputs the program does not read stay unset
     RsxRegisters lane[4];
-    for (int y=top&~1;y<bottom;y+=2) for (int x=left&~1;x<right;x+=2) {
-        double w[4][3],z[4];
-        unsigned covered=0;
-        for (int l=0;l<4;l++) {
-            int px=x+(l&1),py=y+(l>>1);
-            int in=px>=left && px<right && py>=top && py<bottom;
-            for (unsigned i=0;i<3;i++) {
-                w[l][i]=edge(v[(i+1)%3]->position,v[(i+2)%3]->position,px+.5,py+.5);
-                if (w[l][i]<0 || (w[l][i]==0 && !inclusive[i])) in=0;
-            }
-            z[l]=(w[l][0]*v[0]->position[2]+w[l][1]*v[1]->position[2]+w[l][2]*v[2]->position[2])/area+bias;
-            z[l]=z[l]<=0?0:z[l]>=1?1:z[l];
-            covered|=(unsigned)in<<l;
+    for (int y=top&~1;y<bottom;y+=2) {
+        // Pixels outside of these columns fail an edge test in both rows. One pixel of margin covers the rounding.
+        double from=left,to=right;
+        for (unsigned i=0;i<3;i++) {
+            const float *a=v[(i+1)%3]->position; double dx=step[i][1],dy=-step[i][0],r0=dx*(y+.5-a[1]),r1=dx*(y+1.5-a[1]);
+            if (dy>0) { double m=a[0]+(r0>r1?r0:r1)/dy+1; if (m<to) to=m; }
+            else if (dy<0) { double m=a[0]+(r0>r1?r0:r1)/dy-2; if (m>from) from=m; }
+            else if (r0<0 && r1<0) to=from;
         }
+        if (!(from<to)) continue;
+        int first=(int)from&~1,end=(int)ceil(to);
+        if (end>right) end=right;
+      for (int x=first;x<end;x+=2) {
+        // Edge functions of the four lanes at once
+        union { D4 v; double l[4]; int64_t i[4]; } w[3],z;
+        typedef int64_t L4 __attribute__((vector_size(32)));
+        const D4 px=(D4){x,x+1,x,x+1}+.5,py=(D4){y,y,y+1,y+1}+.5,none={0},all={1,1,1,1};
+        L4 in={-1,-1,-1,-1};
+        for (unsigned i=0;i<3;i++) {
+            const float *a=v[(i+1)%3]->position;
+            w[i].v=step[i][1]*(py-(double)a[1])-(-step[i][0])*(px-(double)a[0]);
+            in&=inclusive[i]?w[i].v>=none:w[i].v>none;
+        }
+        unsigned covered=(unsigned)((in[0]&1)|(in[1]&2)|(in[2]&4)|(in[3]&8));
+        if (!covered) continue;
+        if (x<left) covered&=10;
+        if (x+1>=right) covered&=5;
+        if (y<top) covered&=12;
+        if (y+1>=bottom) covered&=3;
+        z.v=(w[0].v*(double)v[0]->position[2]+w[1].v*(double)v[1]->position[2]+w[2].v*(double)v[2]->position[2])/area+bias;
+        L4 low=z.v<=none,top1=z.v>=all;
+        z.v=(D4)(~low&((top1&(L4)all)|(~top1&(L4)z.v)));
         if (!covered) continue;
         // Early depth test when the program cannot change the outcome.
         if (zenable && !stencil && !depth_export && !program->kills && !(R(0x304)&1)) {
             for (unsigned l=0;l<4;l++) if (covered>>l&1) {
                 uint8_t *p=pixel(d->depth,&d->surface,d->surface.depth_pitch,d->surface.depth_bytes,(unsigned)(x+(int)(l&1)),(unsigned)(y+(int)(l>>1)));
-                if (!compare(fn,floor(z[l]*zmax+.5),depth_unpack(&d->surface,p))) covered&=~(1u<<l);
+                if (!passes(fn,(uint32_t)(z.l[l]*zmax+.5),depth_unpack(&d->surface,p))) covered&=~(1u<<l);
             }
             if (!covered) continue;
         }
         e.covered=d->covered=covered;
         for (unsigned l=0;l<4;l++) {
             double a[3],sum=0;
-            for (unsigned i=0;i<3;i++) { a[i]=w[l][i]*v[i]->position[3]; sum+=a[i]; }
+            for (unsigned i=0;i<3;i++) { a[i]=w[i].l[l]*v[i]->position[3]; sum+=a[i]; }
             if (sum==0) sum=1e-30;
             for (unsigned i=0;i<3;i++) a[i]/=sum;
             e.inverse_w[l]=(float)(sum/area);
@@ -349,12 +389,12 @@ static RsxStatus triangle(Draw *d,const RsxVertex *v0,const RsxVertex *v1,const 
             uint32_t need=d->inputs;
             if (need&1) {
                 in=&e.input[0][l];
-                in->v[0]=(float)(x+(int)(l&1))+.5f; in->v[1]=(float)(y+(int)(l>>1))+.5f; in->v[2]=(float)z[l]; in->v[3]=e.inverse_w[l];
+                in->v[0]=(float)(x+(int)(l&1))+.5f; in->v[1]=(float)(y+(int)(l>>1))+.5f; in->v[2]=(float)z.l[l]; in->v[3]=e.inverse_w[l];
                 if (s->touched[0x1d88>>2] && !(R(0x1d88)>>12&1)) in->v[1]=(float)(R(0x1d88)&0xfff)-in->v[1];
             }
             for (unsigned k=0;k<2;k++) if (need>>(1+k)&1) {
-                unsigned from=k+(two_side_light && !front?2:0);
-                for (unsigned i=0;i<4;i++) e.input[1+k][l].v[i]=flat?v2->color[from][i]:MIX(color[from][i]);
+                if (flat) { memcpy(e.input[1+k][l].v,v2->color[k+(two_side_light && !front?2:0)],16); continue; }
+                V4 c=__builtin_convertvector(a[0]*color[0][k]+a[1]*color[1][k]+a[2]*color[2][k],V4); memcpy(e.input[1+k][l].v,&c,16);
             }
             if (need&8) {
                 float f=MIX(fog),q=1,p0=rsx_f(R(0x8d0)),p1=rsx_f(R(0x8d4));
@@ -370,13 +410,13 @@ static RsxStatus triangle(Draw *d,const RsxVertex *v0,const RsxVertex *v1,const 
                 e.input[3][l]=(RsxVec){{f,clamp01(q),0,0}};
             }
             for (unsigned k=0;k<10;k++) if (need>>(4+k)&1) {
-                for (unsigned i=0;i<4;i++) e.input[4+k][l].v[i]=MIX(tex[k][i]);
+                V4 c=__builtin_convertvector(a[0]*tex[0][k]+a[1]*tex[1][k]+a[2]*tex[2][k],V4); memcpy(e.input[4+k][l].v,&c,16);
                 if (R(0xb40+4*k)&1) { e.input[4+k][l].v[2]=0; e.input[4+k][l].v[3]=e.inverse_w[l]; }
             }
             if (need>>14&1) for (unsigned i=0;i<4;i++) e.input[14][l].v[i]=front?1:-1;
 #undef MIX
         }
-        memset(lane,0,sizeof lane);
+        for (unsigned l=0;l<4;l++) memset(lane+l,0,registers);
         unsigned alive=rsx_run_fragment(program,&e,lane)&covered;
         for (unsigned l=0;l<4;l++) if (alive>>l&1) {
             unsigned px=(unsigned)(x+(int)(l&1)),py=(unsigned)(y+(int)(l>>1));
@@ -386,12 +426,12 @@ static RsxStatus triangle(Draw *d,const RsxVertex *v0,const RsxVertex *v1,const 
                 double ref=(R(0x30c)&255)/255.0; // compared at 8 bits
                 if (!compare(R(0x308),floor(clamp01(out[3])*255+.5)/255,ref)) continue;
             }
-            double depth=z[l];
+            double depth=z.l[l];
             if (depth_export) { float r1[4]; rsx_read_register(lane+l,1,0,r1); depth=clamp01(r1[2]); }
             if (d->depth) {
                 uint8_t *p=pixel(d->depth,&d->surface,d->surface.depth_pitch,d->surface.depth_bytes,px,py);
-                uint32_t value=(uint32_t)floor(depth*zmax+.5);
-                int pass=!zenable || compare(fn,value,depth_unpack(&d->surface,p));
+                uint32_t value=(uint32_t)(depth*zmax+.5);
+                int pass=!zenable || passes(fn,value,depth_unpack(&d->surface,p));
                 if (stencil) {
                     uint32_t old=p[3],mask=R(sbase),ref=R(sbase+8)&255,fmask=R(sbase+12)&255;
                     int ok=compare(R(sbase+4),ref&fmask,old&fmask);
@@ -404,6 +444,7 @@ static RsxStatus triangle(Draw *d,const RsxVertex *v0,const RsxVertex *v1,const 
             }
             if (R(0x17cc)&1) ++d->count.zpass;
             ++d->count.fragments;
+            if (opaque) { store_opaque(d->color[0]+(size_t)py*t->color[0].pitch+px*4,t->format,out); continue; }
             for (unsigned k=0;k<4;k++) if (d->surface.targets>>k&1) {
                 // Targets read R0, R2, R3, R4 or H0, H4, H6, H8. Surface B alone receives output zero.
                 unsigned output=d->surface.targets==2?0:k;
@@ -412,6 +453,7 @@ static RsxStatus triangle(Draw *d,const RsxVertex *v0,const RsxVertex *v1,const 
                 store_color(d,k,px,py,out);
             }
         }
+      }
     }
     return RSX_OK;
 }
@@ -519,6 +561,37 @@ static RsxStatus primitives(Draw *d,const RsxDraw *in,const RsxVertex *v) {
     return rc;
 }
 static void band(void *arg,unsigned i) { Split *j=arg; if (j->part[i].box[1]<j->part[i].box[3]) j->rc[i]=primitives(j->part+i,j->in,j->vertex); }
+typedef struct { Draw *d; const RsxDraw *in; RsxVertex *vertex; unsigned slices; int failed; } Shade;
+static void shade_slice(void *arg,unsigned slice) {
+    Shade *j=arg;
+    Rsx *s=j->d->s;
+    RsxVertexEnv env={.constant=s->constant,.booleans=R(0x1ff8),.user=j->d,.sample=sample_vertex};
+    for (unsigned i=(unsigned)((uint64_t)j->in->count*slice/j->slices),end=(unsigned)((uint64_t)j->in->count*(slice+1)/j->slices);i<end;i++) {
+        RsxVec out[16];
+        RsxVertex *v=j->vertex+i;
+        env.input=(const RsxVec*)j->in->attribute[i];
+        if (!rsx_run_vertex(s->vertex,&env,out)) { __atomic_store_n(&j->failed,1,__ATOMIC_RELAXED); return; }
+        memcpy(v->position,out[0].v,16);
+        for (unsigned k=0;k<4;k++) memcpy(v->color[k],out[1+k].v,16);
+        v->fog=out[5].v[0]; v->point=out[6].v[0];
+        for (unsigned k=0;k<8;k++) memcpy(v->tex[k],out[7+k].v,16);
+        memcpy(v->tex[8],out[15].v,16); memcpy(v->tex[9],out[6].v,16);
+    }
+}
+// Window rectangle that holds every vertex, or the whole box when some lie behind the viewer.
+static void bounds(const Draw *d,const RsxVertex *v,unsigned count,unsigned margin,unsigned b[4]) {
+    float lo[2]={INFINITY,INFINITY},hi[2]={-INFINITY,-INFINITY};
+    memcpy(b,d->box,sizeof d->box);
+    for (unsigned i=0;i<count;i++) {
+        if (!(v[i].position[3]>1e-6f)) return;
+        for (unsigned k=0;k<2;k++) { float p=v[i].position[k]/v[i].position[3]*d->scale[k]+d->offset[k]; if (p!=p) return; if (p<lo[k]) lo[k]=p; if (p>hi[k]) hi[k]=p; }
+    }
+    for (unsigned k=0;k<2;k++) {
+        float from=lo[k]-(float)margin,to=hi[k]+(float)margin;
+        if (from>(float)b[k]) b[k]=from<(float)b[k+2]?(unsigned)from:b[k+2];
+        if (to<(float)b[k+2]) b[k+2]=to>(float)b[k]?(unsigned)to:b[k];
+    }
+}
 static RsxStatus draw(Rsx *s,const RsxDraw *in) {
     static Draw state;
     Draw *d=&state;
@@ -539,19 +612,14 @@ static RsxStatus draw(Rsx *s,const RsxDraw *in) {
     d->rows[0]=~0u; d->rows[1]=0;
     RsxVertex *v=malloc((size_t)in->count*sizeof *v);
     if (!v) return RSX_LIMIT;
-    RsxVertexEnv env={.constant=s->constant,.booleans=R(0x1ff8),.user=d,.sample=sample_vertex};
-    for (unsigned i=0;i<in->count;i++) {
-        RsxVec out[16];
-        env.input=(const RsxVec*)in->attribute[i];
-        if (!rsx_run_vertex(s->vertex,&env,out)) { free(v); return rsx_unsupported(s,"vertex program does not finish",NULL); }
-        memcpy(v[i].position,out[0].v,16);
-        for (unsigned k=0;k<4;k++) memcpy(v[i].color[k],out[1+k].v,16);
-        v[i].fog=out[5].v[0]; v[i].point=out[6].v[0];
-        for (unsigned k=0;k<8;k++) memcpy(v[i].tex[k],out[7+k].v,16);
-        memcpy(v[i].tex[8],out[15].v,16); memcpy(v[i].tex[9],out[6].v,16);
-    }
+    Shade shade={d,in,v,0,0};
+    shade.slices=in->count<256?1:platform_parallel_width();
+    if (shade.slices>1) platform_parallel(shade_slice,&shade,shade.slices); else shade_slice(&shade,0);
+    if (shade.failed) { free(v); return rsx_unsupported(s,"vertex program does not finish",NULL); }
     // Large draws are split into horizontal bands of whole quads, one per core.
-    unsigned rows=d->box[3]>d->box[1]?d->box[3]-d->box[1]:0,bands=(uint64_t)(d->box[2]>d->box[0]?d->box[2]-d->box[0]:0)*rows<40000?1:platform_parallel_width()*2;
+    unsigned area[4]; memcpy(area,d->box,sizeof area);
+    if (in->primitive>=5) bounds(d,v,in->count,2,area); // points and lines have a width
+    unsigned rows=area[3]>area[1]?area[3]-area[1]:0,bands=(uint64_t)(area[2]>area[0]?area[2]-area[0]:0)*rows<24000?1:platform_parallel_width()*2;
     if (bands>MOST_BANDS) bands=MOST_BANDS;
     if (bands>rows/8) bands=rows/8;
     if (!bands) bands=1;
@@ -561,8 +629,8 @@ static RsxStatus draw(Rsx *s,const RsxDraw *in) {
         part[i]=*d;
         memcpy(part[i].full,d->box,sizeof d->box);
         part[i].first=!i;
-        if (i) part[i].box[1]=(d->box[1]+rows*i/bands)&~1u;
-        if (i+1<bands) part[i].box[3]=(d->box[1]+rows*(i+1)/bands)&~1u;
+        if (i) part[i].box[1]=(area[1]+rows*i/bands)&~1u;
+        if (i+1<bands) part[i].box[3]=(area[1]+rows*(i+1)/bands)&~1u;
     }
     platform_parallel(band,&job,bands);
     for (unsigned i=0;i<bands;i++) {

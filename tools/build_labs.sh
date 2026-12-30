@@ -22,6 +22,7 @@ lab MEMSTRESS tests/guests/memory.c
 lab SHADER tests/guests/shader.c
 python3 -B tools/spuasm.py tests/guests/physics.s "$out/obj/physics.bin"
 lab ARENA tests/guests/demo.c physics="$out/obj/physics.bin"
+lab GAMEENGINE tests/guests/engine.c job="$out/obj/job.bin"
 lab AUDIOSYNC tests/guests/audio.c
 lab PADS tests/guests/pad.c
 echo "Built $(ls "$out"/*.elf | wc -l) guest laboratories"

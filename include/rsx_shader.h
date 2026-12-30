@@ -43,6 +43,7 @@ typedef struct {
     uint32_t inputs,outputs,textures; // register and unit masks
     uint32_t bytes;                   // microcode size
     int branches,kills,relative;
+    unsigned registers;               // fragment: full registers it touches, counted from R0
     const char *error;                // reason when decoding failed
     uint32_t error_word[4];
     unsigned error_at;
@@ -78,3 +79,5 @@ unsigned rsx_run_fragment(const RsxProgram *,const RsxFragmentEnv *,RsxRegisters
 void rsx_read_register(const RsxRegisters *,unsigned index,int half,float out[4]);
 uint16_t rsx_half(float);
 float rsx_unhalf(uint16_t);
+void rsx_half4(const float in[4],uint16_t out[4]);
+void rsx_unhalf4(const uint16_t in[4],float out[4]);

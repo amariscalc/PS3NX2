@@ -18,8 +18,8 @@ int main(int argc,char **argv) {
     static GuestReport r;
     if (argc<4) return 1;
     want=(unsigned)atoi(argv[2]); path=argv[3];
-    GuestIO io={.present=present,.unbounded=1,.budget=4000000000u};
+    GuestIO io={.storage=getenv("STORAGE"),.rsx_thread=getenv("THREADS")!=NULL,.present=present,.unbounded=1,.budget=4000000000u};
     const char *error=guest_run_io(argv[1],NULL,&r,&io);
-    if (error || !r.cancelled) { fprintf(stderr,"%s %s\n",error?error:ppu_status(r.status),r.rsx_error); return 1; }
+    if (error || !r.cancelled) { fprintf(stderr,"%s %s exit %u after %u frames\n%s\n",error?error:ppu_status(r.status),r.rsx_error,r.exit_code,at,r.tty); return 1; }
     return 0;
 }

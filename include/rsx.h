@@ -27,6 +27,8 @@ typedef struct {
     float bias,min_lod,max_lod;
     const uint8_t *data;
     size_t size;
+    int plain;               // 2D ARGB8 without remapping or sRGB: the shortest path
+    uint32_t level_at[13];   // plain textures only
 } RsxTexture;
 typedef struct Rsx Rsx;
 typedef struct { // a draw after vertex fetch, before any shading

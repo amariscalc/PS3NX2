@@ -14,11 +14,11 @@ static int audoutStartAudioOut(void) { return fault==2; }
 static void audoutExit(void) { ++exits; n=0; }
 static void audoutStopAudioOut(void) {}
 static int audoutAppendAudioOutBuffer(AudioOutBuffer *b) {
-    assert(!((uintptr_t)b->buffer&4095) && b->buffer_size==4096 && b->data_size==1024);
+    assert(!((uintptr_t)b->buffer&4095) && b->buffer_size==4096 && b->data_size>=4*252 && b->data_size<=4*260);
     for (unsigned i=0;i<n;i++) assert(queue[i]!=b);
     if (fault==3) return 1;
     assert(n<8);
-    saved[n]=*(int16_t *)b->buffer;
+    saved[n]=((int16_t *)b->buffer)[400];
     queue[n++]=b;
     return 0;
 }
@@ -28,16 +28,19 @@ static int audoutWaitPlayFinish(AudioOutBuffer **b,u32 *count,uint64_t timeout) 
     if (fault==4) return 1;
     // Return pages in reverse order to detect assumptions about FIFO ownership.
     *b=queue[--n];
-    assert(saved[n]==*(int16_t *)(*b)->buffer);
+    assert(saved[n]==((int16_t *)(*b)->buffer)[400]);
     if (fault==5) *b=NULL;
     *count=1;
     return 0;
 }
+#define R_SUCCEEDED(x) ((x)==0)
+static int audoutGetReleasedAudioOutBuffer(AudioOutBuffer **b,u32 *count) { *b=NULL; *count=0; return 0; } // this device finishes nothing on its own
+#include "../source/audio_sink.c"
 #include "../source/audio_out.inc"
 int main(void) {
     int16_t pcm[512]={0};
     for (unsigned i=0;i<128;i++) {
-        pcm[0]=i;
+        for (unsigned k=0;k<512;k++) pcm[k]=(int16_t)(i*9);
         assert(play_guest(NULL,pcm));
         if (i<8) assert(!waits);
     }

@@ -126,7 +126,7 @@ int main(void) {
         world_program();
         attribute(0,FLOOR,32,4); attribute(1,FLOOR+16,32,4); fp_use(SHADERS+0x400,0x40); object(0,0,0,1,1,1,1); draw(8,0,4);
         attribute(0,ASSETS,32,4); attribute(1,ASSETS+16,32,4); fp_use(SHADERS,0x40);
-        for (u32 i=0;i<200000 && *done<=frame;i++) __asm__ volatile("or 27,27,27"); // physics result of this frame
+        for (u32 i=0;i<100000 && *done<=frame;i++) if (i<2000) __asm__ volatile("or 27,27,27"); else lv2(141,20,0,0,0,0,0); // physics result of this frame
         CHECK(*done==frame+1);
         for (u32 i=0;i<CUBES;i++) { const Body *b=bodies+i; float h=(float)(i%12)/12; object(b->p[0],b->p[1],b->p[2],.33f,.35f+.6f*h,.75f-.35f*h,.95f-.6f*(float)(i%5)/5); draw(5,0,36); }
         put1(0x183c,0);
