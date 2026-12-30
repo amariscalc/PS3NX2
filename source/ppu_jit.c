@@ -48,6 +48,7 @@ typedef struct {
     uint32_t pc;
     const PpuJitOp *ops;
     struct { int32_t low,high; uint8_t store; } window[32];
+    struct { int8_t base; int32_t at; } sum[32]; // GPR = base-1 + at since an addi; base 0: unknown
     // Regions: registers with a home keep it in every block, and values stay there across edges.
     int region,defer,lazy;       // defer: CR field that the closing branch consumes from the host flags; lazy: field plus one
     uint8_t live;                // CR fields read later
@@ -98,6 +99,7 @@ static void forget(Block *b) {
     memset(b->map.x,-1,sizeof b->map.x); memset(b->map.v,-1,sizeof b->map.v);
     b->map.xdirty=b->map.vdirty=b->map.konst=0; b->map.cr=b->map.crdirty=0;
     b->single=0; b->flags=-1;
+    memset(b->sum,0,sizeof b->sum);
 }
 static void wash(Block *b,unsigned s) { // writes a slot back and frees it
     if (b->map.xdirty>>s&1) store_x(b->e,&b->map,s);
@@ -148,7 +150,11 @@ static unsigned xuse(Block *b,unsigned r) { return general[xslot(b,r,1)]; }
 static unsigned xdef(Block *b,unsigned r) {
     unsigned s=xslot(b,r,0);
     b->map.xdirty|=1u<<s; b->xwritten|=UINT64_C(1)<<r;
-    if (r<32) for (unsigned i=0;i<GENERAL;i++) if (b->map.x[i]==(int)(R_WINDOW+r)) b->map.x[i]=-1;
+    if (r<32) {
+        for (unsigned i=0;i<GENERAL;i++) if (b->map.x[i]==(int)(R_WINDOW+r)) b->map.x[i]=-1;
+        b->sum[r].base=0;
+        for (unsigned i=0;i<32;i++) if (b->sum[i].base==(int)r+1) b->sum[i].base=0;
+    }
     return general[s];
 }
 static void xset(Block *b,unsigned r,int64_t v) {
@@ -377,7 +383,11 @@ static int integer(Block *b,uint32_t op,const PpuJitOp *ins) {
         int64_t k=m==15?si*65536:si;
         int64_t v=0;
         if (!RA || known(b,RA,&v)) { xset(b,RT,(int64_t)((uint64_t)v+(uint64_t)k)); return 1; }
-        unsigned a=xuse(b,RA); d=xdef(b,RT); add_imm(e,d,a,k); return 1;
+        int root=b->sum[RA].base; int64_t from=root?b->sum[RA].at:0;
+        if (!root) root=(int)RA+1;
+        unsigned a=xuse(b,RA); d=xdef(b,RT); add_imm(e,d,a,k);
+        if (root!=(int)RT+1 && from+k>-32768 && from+k<32768) { b->sum[RT].base=(int8_t)root; b->sum[RT].at=(int32_t)(from+k); }
+        return 1;
     }
     case 7: { unsigned a=xuse(b,RA); imm(e,2,(uint64_t)si); d=xdef(b,RT); rrr(e,A_MUL,d,a,2); return 1; }
     case 8: { unsigned a=xuse(b,RA); imm(e,2,(uint64_t)si); d=xdef(b,RT); rrr(e,0xeb000000u,d,2,a); set_ca(e); return 1; }
@@ -513,10 +523,15 @@ static void locate(Block *b,Stub *s,unsigned bytes,int store) {
 static int keeps(uint32_t op,unsigned r) {
     unsigned m=op>>26;
     if (m==10 || m==11 || m==4 || m==59 || m==63 || (m>=48 && m<=55 && !(m&1)) || (m>=36 && m<=44 && !(m&1) && (m&4))) return 1;
-    if (m>=32 && m<=55) return RT!=r && RA!=r;
+    if (m==46) return r<RT;
+    if (m==47) return 1;
+    if (m>=32 && m<=55) return RT!=r && (!(m&1) || RA!=r);
+    if (m==58) return RT!=r && ((op&3)!=1 || RA!=r);
+    if (m==62) return !(op&3) || RA!=r;
+    if (m==31) { unsigned xo=(op>>1)&1023; if (xo==103 || xo==359 || xo==231 || xo==487) return 1; }
     if (m==7 || m==8 || (m>=12 && m<=15)) return RT!=r;
     if (m>=20 && m<=30) return RA!=r;
-    if (m==58 || m==62 || m==31) return RT!=r && RA!=r;
+    if (m==31) return RT!=r && RA!=r;
     return 0;
 }
 static int displacement(uint32_t op,int32_t *at,unsigned *bytes,int *store) { // D and DS form accesses without update
@@ -528,32 +543,60 @@ static int displacement(uint32_t op,int32_t *at,unsigned *bytes,int *store) { //
     if ((m==58 || m==62) && !(op&1) && !(m==62 && op&2)) { *bytes=op&2?4:8; *store=m==62; *at&=~3; return 1; }
     return 0;
 }
+// An access as base register plus constant. Quadword forms ignore the low address bits, so
+// they reach up to 15 bytes below. "steady" says which GPRs still hold what they hold now.
+typedef struct { unsigned base; int32_t at,low,high; int store; } Reach;
+static int reach(const Block *b,uint32_t op,uint32_t steady,Reach *t) {
+    unsigned bytes,xo=(op>>1)&1023; int64_t c;
+    if (displacement(op,&t->at,&bytes,&t->store)) { t->base=RA; t->low=t->at; }
+    else if (op>>26==31 && (xo==103 || xo==359 || xo==231 || xo==487)) {
+        t->store=xo==231 || xo==487; bytes=16; t->at=0;
+        if (!RA) t->base=RB;
+        else if (steady>>RA&1 && known(b,RA,&c)) t->base=RB;
+        else if (steady>>RB&1 && known(b,RB,&c)) t->base=RA;
+        else return 0;
+        if (RA) { if (c<-32768 || c>32767) return 0; t->at=(int32_t)c; }
+        t->low=t->at-15;
+    } else return 0;
+    if (!(steady>>t->base&1) || (!t->base && op>>26!=31)) return 0;
+    int32_t shift=0;
+    if (b->sum[t->base].base) { shift=b->sum[t->base].at; t->base=(unsigned)b->sum[t->base].base-1; if (!(steady>>t->base&1)) return 0; }
+    t->high=t->at+(int32_t)bytes+shift; t->at+=shift; t->low+=shift;
+    return 1;
+}
 // Several accesses off one base register are checked together. The slot holds the
 // host address of base+low, or zero when some part needs the slow path.
-static int windowed(Block *b,uint32_t op) {
+static int windowed(Block *b,uint32_t op,unsigned *offset) {
     Emit *e=b->e;
-    int32_t at,low,high; unsigned bytes,base=RA,uses=1; int store,stores;
-    if (!base || !displacement(op,&at,&bytes,&store)) return -1;
+    Reach own;
+    if (!reach(b,op,~0u,&own)) return -1;
+    unsigned base=own.base,uses=1; int stores=own.store;
+    int32_t low=own.low,high=own.high;
     for (unsigned i=0;i<GENERAL;i++) if (b->map.x[i]==(int)(R_WINDOW+base)) {
-        if (at>=b->window[base].low && at+(int32_t)bytes<=b->window[base].high && (!store || b->window[base].store)) { b->used_x[i]=++b->clock; b->pin_x|=1u<<i; return general[i]; }
+        if (low>=b->window[base].low && high<=b->window[base].high && (!own.store || b->window[base].store)) {
+            b->used_x[i]=++b->clock; b->pin_x|=1u<<i; *offset=(unsigned)(own.at-b->window[base].low); return general[i];
+        }
         break;
     }
-    low=at; high=at+(int32_t)bytes; stores=store;
     int64_t constant;
     if (known(b,base,&constant)) return -1;
-    if (op>>26<48 && (op>>26==58 || !store) && RT==base) return -1; // the load replaces its own base
-    for (unsigned i=b->index+1;i<b->body;i++) {
+    if (op>>26<48 && op>>26!=31 && (op>>26==58 || !own.store) && RT==base) return -1; // the load replaces its own base
+    uint32_t steady=0;
+    for (unsigned r=0;r<32;r++) if (r==base || b->sum[r].base==(int)base+1 || known(b,r,&constant)) steady|=1u<<r;
+    for (unsigned i=b->index;i<b->body;i++) {
         uint32_t next=b->ops[i].word;
-        int32_t a; unsigned n; int st;
-        if ((next>>16&31)==base && displacement(next,&a,&n,&st)) {
-            int32_t l=a<low?a:low,h=a+(int32_t)n>high?a+(int32_t)n:high;
-            if (h-l<=4096) { low=l; high=h; stores|=st; ++uses; }
+        Reach t;
+        if (i>b->index && reach(b,next,steady,&t) && t.base==base) {
+            int32_t l=t.low<low?t.low:low,h=t.high>high?t.high:high;
+            if (h-l<=4096) { low=l; high=h; stores|=t.store; ++uses; }
         }
-        if (!keeps(next,base)) break;
+        for (uint32_t left=steady;left;left&=left-1) { unsigned r=(unsigned)__builtin_ctz(left); if (!keeps(next,r)) steady&=~(1u<<r); }
+        if (!(steady>>base&1)) break;
     }
     if (uses<2) return -1;
     unsigned r=xuse(b,base),h=general[xslot(b,R_WINDOW+base,0)],span=(unsigned)(high-low);
     b->window[base].low=low; b->window[base].high=high; b->window[base].store=(uint8_t)stores;
+    *offset=(unsigned)(own.at-low);
     add_imm(e,1,r,low);
     w(e,0x53107c23u); w(e,0xf8637a84u);         // lsr w3,w1,#16; ldr x4,[x20,x3,lsl #3]
     w(e,0x12003c25u); rrr(e,A_ADD,h,4,5);
@@ -604,9 +647,10 @@ static int transfer(Block *b,uint32_t op,const PpuJitOp *ins) {
     } else return 0;
     if (update && (!RA || (!store && !fp && RA==RT))) return 0;
     if (fp) float_mode(b,0);
-    int near=indexed || update?-1:windowed(b,op);
+    unsigned off=0;
+    int near=indexed || update?-1:windowed(b,op,&off);
     if (near<0) effective(b,op,indexed,disp);
-    unsigned size=bytes==8?3:bytes==4?2:bytes==2?1:0,value=0,off=near<0?0:(unsigned)((int32_t)disp-b->window[RA].low);
+    unsigned size=bytes==8?3:bytes==4?2:bytes==2?1:0,value=0;
     Map before=b->map; uint32_t vdirty=b->map.vdirty;
     if (store) value=fp?fuse(b,RT):xuse(b,RT);
     if (update) xdef(b,RA);
@@ -655,11 +699,21 @@ static int vector_transfer(Block *b,uint32_t op,const PpuJitOp *ins) {
     unsigned xo=(op>>1)&1023;
     int store=xo==231 || xo==487,left=xo==519 || xo==775,right=xo==551 || xo==807;
     if (!(xo==103 || xo==359 || xo==7 || xo==39 || xo==71 || store || left || right)) return 0;
-    effective(b,op,1,0);
+    unsigned off=0;
+    int near=left || right || xo==7 || xo==39 || xo==71?-1:windowed(b,op,&off);
+    if (near<0) effective(b,op,1,0);
     uint32_t dirty=b->map.vdirty;
     unsigned v=store?vuse(b,RT):vdef(b,RT);
     Stub *s=stub(b,ins,STUB_SLOW);
     if (!store) clean_v(s,b,VR+(int)RT,dirty);
+    if (near>=0) { // host pages are aligned to 16 bytes
+        leaves(s,e->p); w(e,0xb4000000u|(unsigned)near);
+        add_imm(e,5,(unsigned)near,off); w(e,0x927ceca5u); // and x5,x5,#~15
+        if (store) { rev32b(e,0,v); w(e,0x3d8000a0u); }
+        else { w(e,0x3dc000a0u|v); rev32b(e,v,v); }
+        s->back=e->p; b->flags=-1;
+        return 1;
+    }
     locate(b,s,16,store);
     w(e,0x121c6ca5u);                         // and w5,w5,#0xfffffff0
     if (store) { rev32b(e,0,v); w(e,0x3ca56880u); } // str q0,[x4,x5]
@@ -698,23 +752,26 @@ static int scalar(Block *b,uint32_t op,const PpuJitOp *ins) {
         unsigned d=fdef(b,RT);
         b->single=known;
         Stub *s=stub(b,ins,STUB_SLOW); clean_v(s,b,(int)RT,before);
+        // Straight into the target when it holds no operand: the slow path reads those from memory
+        unsigned to=kind<30 && d!=a && d!=n && d!=c?d:0;
+        if (kind==22 || kind==25) to=kind==22?(d!=n?d:0):(d!=a && d!=c?d:0); else if (kind<25) to=d!=a && d!=n?d:0;
         switch (kind) {
-        case 18: rrr(e,0x1e601800u,0,a,n); break;
-        case 20: rrr(e,0x1e603800u,0,a,n); break;
-        case 21: rrr(e,0x1e602800u,0,a,n); break;
-        case 25: rrr(e,0x1e600800u,0,a,c); break;
-        case 22: rr(e,0x1e61c000u,0,n); break;
+        case 18: rrr(e,0x1e601800u,to,a,n); break;
+        case 20: rrr(e,0x1e603800u,to,a,n); break;
+        case 21: rrr(e,0x1e602800u,to,a,n); break;
+        case 25: rrr(e,0x1e600800u,to,a,c); break;
+        case 22: rr(e,0x1e61c000u,to,n); break;
         default: { // fmadd, or fnmsub for a*c-b
             int minus=kind==28 || kind==30;
-            if (!single) { w(e,(minus?0x1f608000u:0x1f400000u)|c<<16|n<<10|a<<5); break; }
+            if (!single) { w(e,(minus?0x1f608000u:0x1f400000u)|c<<16|n<<10|a<<5|to); break; }
             as_single(b,s,a,RA); as_single(b,s,n,RB); as_single(b,s,c,RC);
             w(e,0x1e624000u|a<<5|0); w(e,0x1e624000u|c<<5|1); w(e,0x1e624000u|n<<5|2);
             w(e,(minus?0x1f208000u:0x1f000000u)|1<<16|2<<10|0<<5|0);
-            w(e,0x1e22c000u);                   // fcvt d0,s0
+            w(e,0x1e22c000u|to);                // fcvt d,s0
         } }
-        if (single && kind<28) { w(e,0x1e624000u); w(e,0x1e22c000u); }
-        w(e,0x1e602000u); leaves(s,bcond(e,C_VS)); // fcmp d0,d0
-        w(e,(kind>=30?0x1e614000u:0x1e604000u)|0<<5|d); // fneg or fmov
+        if (single && kind<28) { w(e,0x1e624000u|to<<5); w(e,0x1e22c000u|to); }
+        w(e,0x1e602000u|to<<16|to<<5); leaves(s,bcond(e,C_VS)); // fcmp d0,d0
+        if (kind>=30) w(e,0x1e614000u|0<<5|d); else if (!to) w(e,0x1e604000u|d); // fneg or fmov
         s->back=e->p;
         if (single) b->single|=1u<<RT; else b->single&=~(1u<<RT);
         b->flags=-1;
@@ -749,14 +806,13 @@ static int scalar(Block *b,uint32_t op,const PpuJitOp *ins) {
     case 0: case 32: {
         unsigned a=fuse(b,RA),n=fuse(b,RB),lsb=28-4*(RT>>2);
         w(e,0x1e602000u|n<<16|a<<5);
-        w(e,0x52800023u);                       // w3=1
-        w(e,0x52800044u); w(e,0x1a800000u|3<<16|C_EQ<<12|4<<5|3);
+        w(e,0x52800023u); w(e,0x1a800463u|C_NE<<12|3<<16); // w3=1; cinc w3,w3,eq
         w(e,0x52800084u); w(e,0x1a800000u|3<<16|C_GT<<12|4<<5|3);
         w(e,0x52800104u); w(e,0x1a800000u|3<<16|C_MI<<12|4<<5|3);
         use_cr(b,1);
-        w(e,0x33000000u|((32-lsb)&31)<<16|3<<10|3<<5|27);
+        if (b->live>>(RT>>2)&1) w(e,0x33000000u|((32-lsb)&31)<<16|3<<10|3<<5|27);
         ldw(e,5,FIELD(fpscr)); w(e,0x33140c65u); stw(e,5,FIELD(fpscr)); // bfi w5,w3,#12,#4
-        b->flags=-1; return 1;
+        b->flags=(int)(RT>>2); b->flags_signed=2; return 1;
     }
     default: return 0;
     }
@@ -961,7 +1017,7 @@ static int branch(Block *b,const PpuJitOp *ins,uint32_t pc) {
         unsigned bit=bi&3;
         if (b->flags==(int)(bi>>2) && bit<3 && !ctr) {
             fused=1;
-            cond=bit==0?(b->flags_signed?C_LT:C_LO):bit==1?(b->flags_signed?C_GT:C_HI):C_EQ;
+            cond=bit==0?(b->flags_signed==2?C_MI:b->flags_signed?C_LT:C_LO):bit==1?(b->flags_signed?C_GT:C_HI):C_EQ; // 2: fcmp, where unordered is none of the three
             if (!(bo&8)) cond^=1;
         } else use_cr(b,0);
     }

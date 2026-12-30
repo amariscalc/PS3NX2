@@ -67,12 +67,29 @@ int main(int argc,char **argv) {
         unsigned len=0,want=6+rnd()%70;
         while (len<want) {
             if (rnd()%12==0 && len+3<want) { // compare and a forward branch
-                code[len++]=(10+rnd()%2)<<26|(rnd()&29)<<21|(3+rnd()%10)<<16|(rnd()&0xffff);
-                code[len++]=16u<<26|(rnd()&1?12u:4u)<<21|(rnd()&31)<<16|8;
+                uint32_t field=rnd()&28;
+                code[len++]=rnd()%3?(10+rnd()%2)<<26|(rnd()&29)<<21|(3+rnd()%10)<<16|(rnd()&0xffff):63u<<26|field<<21|(3+rnd()%10)<<16|(3+rnd()%10)<<11;
+                code[len++]=16u<<26|(rnd()&1?12u:4u)<<21|(rnd()&1?field|(rnd()&3):rnd()&31)<<16|8;
             }
             else if (rnd()%16==0 && len+5<want) { // a local call
                 code[len++]=18u<<26|9; code[len++]=18u<<26|12;
                 code[len++]=pick(round); code[len++]=0x4e800020;
+            } else if (rnd()%8==0 && len+20<want) { // accesses around one address through several registers
+                static const uint16_t near[]={103,359,231,487,103,231,87,23,151,535};
+                static const uint8_t plain[]={32,36,40,48,50,52,54,34,58,62};
+                unsigned root=20+rnd()%2,k=3+rnd()%14;
+                code[len++]=14u<<26|15u<<21|root<<16|(rnd()&0x7f);
+                code[len++]=14u<<26|16u<<21|(uint32_t)((uint16_t[]){16,32,0xfff0,5,0x100,0x8000})[rnd()%6];
+                code[len++]=14u<<26|17u<<21|(rnd()&1?15u:root)<<16|(0xfff0+rnd()%64)%65536;
+                while (k--) {
+                    unsigned base=((uint8_t[]){15,17,(uint8_t)root})[rnd()%3],v=3+rnd()%10,m=plain[rnd()%10];
+                    switch (rnd()%8) {
+                    case 0: code[len++]=14u<<26|(rnd()&1?15u:17u)<<21|(rnd()&1?15u:17u)<<16|(rnd()&0x3f); break;
+                    case 1: code[len++]=pick(round); break;
+                    case 2: case 3: case 4: { uint32_t xo=near[rnd()%10]; code[len++]=31u<<26|v<<21|(xo>99 && rnd()&1?0:16u)<<16|base<<11|xo<<1; if (rnd()&1 && xo>99) code[len-1]=31u<<26|v<<21|base<<16|16u<<11|xo<<1; break; }
+                    default: code[len++]=m<<26|(rnd()%6?v:15u)<<21|base<<16|(rnd()&0x7c)|(m>=58?0:rnd()&3);
+                    }
+                }
             } else if (rnd()%16==0 && len+8<want) { // an inner loop
                 unsigned top=len+1,body=1+rnd()%5;
                 code[len++]=14u<<26|14u<<21|(1+rnd()%4);

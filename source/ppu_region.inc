@@ -117,7 +117,8 @@ static void cr_effect(uint32_t op,int called,uint8_t *use,uint8_t *def) {
     if (m==13 || m==28 || m==29 || ((m==20 || m==21 || m==23 || m==30) && op&1)) { *def=1; return; }
     if (m==31 && xo==19) { *use=255; return; }
     if (m==31 && xo==144) { for (unsigned i=0;i<8;i++) if (op&(0x80000u>>i)) *def|=(uint8_t)(1u<<i); return; }
-    if (m==31 && op&1) { *def=1; return; }
+    // Rows 8-11, 24 and 26-28 hold the arithmetic with a record form. The bit is reserved elsewhere.
+    if (m==31 && op&1 && ((0x1d000f00u>>(xo&31)&1) || xo==150 || xo==214)) { *def=1; return; }
     if (m==4 && (op&63)==6 && op&1024) { *def=64; return; }
     if (m==19 && xo==0) { *use=(uint8_t)(1u<<((op>>18)&7)); *def=(uint8_t)(1u<<((op>>23)&7)); return; }
     if (m==19 && xo!=150) *use=(uint8_t)(1u<<((op>>23)&7)|1u<<((op>>18)&7)|1u<<((op>>13)&7));
@@ -190,7 +191,7 @@ static int region_branch(Region *g,Block *b,unsigned index,uint32_t pc) {
     if (test && b->flags==(int)(bi>>2) && (bi&3)<3 && !ctr) {
         unsigned bit=bi&3;
         fused=1;
-        cond=bit==0?(b->flags_signed?C_LT:C_LO):bit==1?(b->flags_signed?C_GT:C_HI):C_EQ;
+        cond=bit==0?(b->flags_signed==2?C_MI:b->flags_signed?C_LT:C_LO):bit==1?(b->flags_signed?C_GT:C_HI):C_EQ; // 2: fcmp, where unordered is none of the three
         if (!(bo&8)) cond^=1;
     }
     if (test && !fused) use_cr(b,0);
