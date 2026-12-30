@@ -234,6 +234,7 @@ static PpuStatus jobs_call(Ppu *c,Session *s) {
         if (id==H_CELLSPURSJOBGUARDRESET) { ppu_write32(c,a,get32(c,a+4)); return reply(c,0); }
         uint32_t *lock=line_lock(a),old=get32(c,a),chain=get32(c,a+8);
         if (old) ppu_write32(c,a,old-1);
+        line_updated(lock);
         line_unlock(lock);
         if (!old) return reply(c,0x8041070fu);
         if (old==1 && ts8(c,chain+JC_VERSION)<2) set8(c,chain+JC_READY,1);

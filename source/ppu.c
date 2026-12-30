@@ -445,6 +445,7 @@ static PpuStatus conditional(Ppu *c,uint32_t op,unsigned n) {
     uint32_t *line=line_lock((uint32_t)a);
     if (n==4) { uint32_t old=swap32((uint32_t)c->reserved_value); ok=__atomic_compare_exchange_n((uint32_t*)(void*)p,&old,swap32((uint32_t)G(RT)),0,__ATOMIC_ACQ_REL,__ATOMIC_RELAXED); }
     else { uint64_t old=swap64(c->reserved_value); ok=__atomic_compare_exchange_n((uint64_t*)(void*)p,&old,swap64(G(RT)),0,__ATOMIC_ACQ_REL,__ATOMIC_RELAXED); }
+    if (ok) line_updated(line);
     line_unlock(line);
     if (!ok) { c->cr&=~0x20000000u; return PPU_OK; }
     return stored(c,a,n);

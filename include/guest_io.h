@@ -42,6 +42,9 @@ typedef struct {
     void (*rumble)(void *,unsigned port,int small,uint8_t large);
     // Optional. Shows a message and returns 1 for OK or yes, 2 for no, 3 for back, -1 while it stays open.
     int (*dialog)(void *,uint32_t type,const char *text);
+    // Optional. Edits UTF-16 text of at most `longest` characters. Returns 0 when the user cancels.
+    int (*keyboard)(void *,const uint16_t *message,uint16_t *text,unsigned longest);
+    int network;                      // sockets may leave this machine. Otherwise loopback only
     uint32_t vram;                    // local memory in bytes, 64 MiB when zero
     unsigned ppu_lanes;               // host threads besides the first that run guest PPU threads. Needs a clock
     int firmware;                     // prefer decrypted modules in the user's dev_flash to the host's own

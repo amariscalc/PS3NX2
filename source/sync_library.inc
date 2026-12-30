@@ -17,8 +17,8 @@ static PpuStatus sync_library(Ppu *c,Session *s) {
     if (a&(align-1) || !ppu_at(c,a,align)) return reply(c,SYNC_ALIGN);
     uint32_t *lock=NULL;
     PpuStatus rc=PPU_OK;
-    #define DONE(v) do { line_unlock(lock); return reply(c,(v)); } while (0)
-    #define RETRY() do { line_unlock(lock); return again(c,s); } while (0)
+    #define DONE(v) do { line_updated(lock); line_unlock(lock); return reply(c,(v)); } while (0)
+    #define RETRY() do { line_updated(lock); line_unlock(lock); return again(c,s); } while (0)
     lock=line_lock(a);
     word=get32(c,a);
     switch (id) {
@@ -54,16 +54,16 @@ static PpuStatus sync_library(Ppu *c,Session *s) {
     case H_CELLSYNCRWMREAD: case H_CELLSYNCRWMTRYREAD: // copies are atomic here: one emulation thread, and SPUs respect the counters
         if (!b) DONE(SYNC_NULL);
         if (word&0xffff) { if (id==H_CELLSYNCRWMREAD) RETRY(); DONE(SYNC_BUSY); }
-        ppu_write32(c,a,word+0x10000); line_unlock(lock);
+        ppu_write32(c,a,word+0x10000); line_updated(lock); line_unlock(lock);
         if (!guest_move(c,b,get32(c,a+12),get32(c,a+4))) rc=PPU_BAD_ADDRESS;
-        lock=line_lock(a); ppu_write32(c,a,get32(c,a)-0x10000); line_unlock(lock);
+        lock=line_lock(a); ppu_write32(c,a,get32(c,a)-0x10000); line_updated(lock); line_unlock(lock);
         return rc?rc:reply(c,0);
     case H_CELLSYNCRWMWRITE: case H_CELLSYNCRWMTRYWRITE:
         if (!b) DONE(SYNC_NULL);
         if (word) { if (id==H_CELLSYNCRWMWRITE) RETRY(); DONE(SYNC_BUSY); }
-        ppu_write32(c,a,1); line_unlock(lock);
+        ppu_write32(c,a,1); line_updated(lock); line_unlock(lock);
         if (!guest_move(c,get32(c,a+12),b,get32(c,a+4))) rc=PPU_BAD_ADDRESS;
-        lock=line_lock(a); ppu_write32(c,a,0); line_unlock(lock);
+        lock=line_lock(a); ppu_write32(c,a,0); line_updated(lock); line_unlock(lock);
         return rc?rc:reply(c,0);
     case H_CELLSYNCQUEUEINITIALIZE: {
         uint32_t n=(uint32_t)g[5],depth=(uint32_t)g[6];
@@ -75,14 +75,14 @@ static PpuStatus sync_library(Ppu *c,Session *s) {
     }
     // Queues: next in the low 24 bits of the first word under the pop flag, count in the second under the push flag
     uint32_t w2=get32(c,a+4),next=word&0xffffff,count=w2&0xffffff,pop=word>>24,push=w2>>24,size=get32(c,a+8),depth=get32(c,a+12),data=get32(c,a+20);
-    if (next>depth || count>depth || !depth) { line_unlock(lock); return PPU_BAD_ADDRESS; }
+    if (next>depth || count>depth || !depth) { line_updated(lock); line_unlock(lock); return PPU_BAD_ADDRESS; }
     switch (id) {
     case H_CELLSYNCQUEUEPUSH: case H_CELLSYNCQUEUETRYPUSH:
         if (!b) DONE(SYNC_NULL);
         if (push || count+pop>=depth) { if (id==H_CELLSYNCQUEUEPUSH) RETRY(); DONE(SYNC_BUSY); }
-        ppu_write32(c,a,pop<<24|(next+1==depth?0:next+1)); ppu_write32(c,a+4,1u<<24|(count+1)); line_unlock(lock);
+        ppu_write32(c,a,pop<<24|(next+1==depth?0:next+1)); ppu_write32(c,a+4,1u<<24|(count+1)); line_updated(lock); line_unlock(lock);
         if (size && !guest_move(c,data+next*size,b,size)) rc=PPU_BAD_ADDRESS;
-        lock=line_lock(a); ppu_write32(c,a+4,get32(c,a+4)&0xffffff); line_unlock(lock);
+        lock=line_lock(a); ppu_write32(c,a+4,get32(c,a+4)&0xffffff); line_updated(lock); line_unlock(lock);
         return rc?rc:reply(c,0);
     case H_CELLSYNCQUEUEPOP: case H_CELLSYNCQUEUETRYPOP: case H_CELLSYNCQUEUEPEEK: case H_CELLSYNCQUEUETRYPEEK: {
         if (!b) DONE(SYNC_NULL);
@@ -90,15 +90,15 @@ static PpuStatus sync_library(Ppu *c,Session *s) {
         uint32_t at=(next+depth-count)%depth;
         ppu_write32(c,a,1u<<24|next);
         if (id==H_CELLSYNCQUEUEPOP || id==H_CELLSYNCQUEUETRYPOP) ppu_write32(c,a+4,push<<24|(count-1));
-        line_unlock(lock);
+        line_updated(lock); line_unlock(lock);
         if (size && !guest_move(c,b,data+at*size,size)) rc=PPU_BAD_ADDRESS;
-        lock=line_lock(a); ppu_write32(c,a,get32(c,a)&0xffffff); line_unlock(lock);
+        lock=line_lock(a); ppu_write32(c,a,get32(c,a)&0xffffff); line_updated(lock); line_unlock(lock);
         return rc?rc:reply(c,0);
     }
     case H_CELLSYNCQUEUESIZE: DONE(count);
     case H_CELLSYNCQUEUECLEAR: if (pop || push) RETRY(); put64(c,a,0); DONE(0);
     }
-    line_unlock(lock);
+    line_updated(lock); line_unlock(lock);
     return PPU_UNSUPPORTED;
     #undef DONE
     #undef RETRY

@@ -90,18 +90,21 @@ static PpuStatus sysutil_deliver(Ppu *c,Session *s) {
 static PpuStatus dialog_call(Ppu *c,Session *s) {
     uint64_t *g=c->gpr;
     switch (g[11]) {
-    case H_CELLMSGDIALOGOPEN2: { // type, text, callback, user data
-        const uint8_t *p=ppu_at(c,g[4],1);
-        if (!g[4] || !p) return reply(c,0x8002b301u);
+    case H_CELLMSGDIALOGOPEN: case H_CELLMSGDIALOGOPENERRORCODE: case H_CELLMSGDIALOGOPEN2: { // type or code, text, callback, user data
+        int code=g[11]==H_CELLMSGDIALOGOPENERRORCODE;
+        uint32_t call=(uint32_t)(code?g[4]:g[5]),data=(uint32_t)(code?g[5]:g[6]),type=code?0x10:(uint32_t)g[3]; // an error with an OK button
+        const uint8_t *p=code?NULL:ppu_at(c,g[4],1);
+        if (!code && (!g[4] || !p)) return reply(c,0x8002b301u);
         if (!s->io || !s->io->dialog) return PPU_UNSUPPORTED; // nobody can answer
         if (s->dialog) return reply(c,0x8002b102u);
         char text[513]; unsigned n=0;
-        while (n<512 && (p=ppu_at(c,g[4]+n,1)) && *p) text[n++]=(char)*p;
+        if (code) n=(unsigned)snprintf(text,sizeof text,"An error has occurred.\n(%08x)",(unsigned)g[3]);
+        else while (n<512 && (p=ppu_at(c,g[4]+n,1)) && *p) text[n++]=(char)*p;
         text[n]=0;
-        s->dialog=1; s->dialog_callback=(uint32_t)g[5]; s->dialog_argument=(uint32_t)g[6];
+        s->dialog=1; s->dialog_callback=call; s->dialog_argument=data;
         // The answer arrives synchronously, its callback through cellSysutilCheckCallback.
-        int answer=s->io->dialog(s->io->user,(uint32_t)g[3],text);
-        if (answer>=0 && !((uint32_t)g[3]&0x3000)) { s->dialog=0; sysutil_post(s,s->dialog_callback,(uint32_t)answer,s->dialog_argument,0); }
+        int answer=s->io->dialog(s->io->user,type,text);
+        if (answer>=0 && !(type&0x3000)) { s->dialog=0; sysutil_post(s,s->dialog_callback,(uint32_t)answer,s->dialog_argument,0); }
         ++s->report->dialogs;
         return reply(c,0);
     }

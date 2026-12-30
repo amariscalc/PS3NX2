@@ -335,12 +335,12 @@ static PpuStatus module_call(Ppu *c,Session *s) {
 // cellSysmodule identifiers. PS3NX2 provides the ones marked host itself. The others are real PRX files, and
 // the user's own decrypted copy under dev_flash may also replace a host one. Nothing pretends to be loaded.
 static const struct { uint8_t id,host; const char *file; } system_modules[]={
-    {0x0e,1,NULL},{0x10,1,NULL},{0x11,1,NULL},{0x14,1,NULL},{0x15,1,NULL},{0x17,1,NULL},{0x32,1,NULL},{0x33,1,NULL},{0x3e,1,NULL},
+    {0x0e,1,NULL},{0x10,1,NULL},{0x11,1,NULL},{0x14,1,NULL},{0x15,1,NULL},{0x17,1,NULL},{0x32,1,NULL},{0x33,1,NULL},{0x3e,1,NULL},{0x31,1,NULL},
     {0x09,1,"librtc"},{0x0a,1,"libsre"},{0x0d,1,"libsync"},{0x0f,1,"libjpgdec"},{0x18,1,"libpngdec"},{0x1e,1,"libl10n"},
-    {0x00,0,"libnet"},{0x01,0,"libhttp"},{0x03,0,"libssl"},{0x05,0,"libvdec"},{0x06,0,"libadec"},{0x07,0,"libdmux"},{0x08,0,"libvpost"},{0x0b,0,"libovis"},{0x0c,0,"libsheap"},
+    {0x00,1,"libnet"},{0x01,0,"libhttp"},{0x03,0,"libssl"},{0x05,0,"libvdec"},{0x06,0,"libadec"},{0x07,0,"libdmux"},{0x08,0,"libvpost"},{0x0b,0,"libovis"},{0x0c,0,"libsheap"},
     {0x12,0,"libpamf"},{0x13,0,"libatrac3plus"},{0x16,0,"libsysutil_np"},{0x19,0,"libfont"},{0x1a,0,"libfontFT"},{0x1b,0,"libfreetype"},{0x1c,0,"libusbd"},{0x1d,0,"libsail"},{0x1f,0,"libresc"},
-    {0x20,0,"libdaisy"},{0x21,0,"libkey2char"},{0x22,0,"libmic"},{0x23,0,"libcamera"},{0x3d,0,"libjpgenc"},{0x43,0,"libfiber"},{0x46,0,"libvoice"},{0x50,0,"libspurs_jq"},{0x52,0,"libpngenc"},
-    {0x55,0,"libsync2"},{0x57,0,"librudp"},{0x5a,0,"libgem"}};
+    {0x20,0,"libdaisy"},{0x21,0,"libkey2char"},{0x22,0,"libmic"},{0x23,1,"libcamera"},{0x3d,0,"libjpgenc"},{0x43,0,"libfiber"},{0x46,0,"libvoice"},{0x50,0,"libspurs_jq"},{0x52,0,"libpngenc"},
+    {0x55,0,"libsync2"},{0x57,0,"librudp"},{0x5a,1,"libgem"}};
 _Static_assert(sizeof system_modules/sizeof *system_modules<=SYSTEM_MODULES,"room for the state of every module");
 static void module_note(GuestReport *r,const char *name,const char *from) {
     size_t n=strlen(r->system_modules);
@@ -389,7 +389,7 @@ static PpuStatus sysutil_call(Ppu *c,Session *s) {
     switch (g[11]) {
     case H_CELLSYSUTILREGISTERCALLBACK:
         if (a>=4) return reply(c,SYSUTIL_VALUE);
-        s->sysutil[a]=(uint32_t)b;
+        s->sysutil[a]=(uint32_t)b; s->sysutil_data[a]=(uint32_t)g[5];
         return reply(c,0);
     case H_CELLSYSUTILUNREGISTERCALLBACK:
         if (a>=4) return reply(c,SYSUTIL_VALUE);

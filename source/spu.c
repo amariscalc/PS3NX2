@@ -30,13 +30,16 @@ uint64_t spu_wake_time(Spu *s) {
     if (!s->dec_armed || !(s->event_mask&EV_TM)) return UINT64_MAX;
     return s->dec_start+s->dec_value+1;
 }
+// A reservation is lost when another agent writes the line, also when it writes the same bytes back.
+static void check_reservation(Spu *s) {
+    if (!s->reserved) return;
+    const uint8_t *p=ppu_at(&s->memory,s->reservation,128);
+    if (!p || line_version(s->reservation)!=s->line_version || memcmp(p,s->line,128)) { s->reserved=0; s->event_ack_lr=EV_LR; }
+}
 uint32_t spu_events(Spu *s) {
     uint32_t e=0;
     if (s->dec_armed && now(s)-s->dec_start>s->dec_value) { s->dec_armed=0; s->event_tm=EV_TM; }
-    if (s->reserved && s->event_mask&EV_LR) {
-        const uint8_t *p=ppu_at(&s->memory,s->reservation,128);
-        if (!p || memcmp(p,s->line,128)) { s->reserved=0; s->event_ack_lr=EV_LR; }
-    }
+    if (s->event_mask&EV_LR) check_reservation(s);
     e|=s->event_tm|s->event_ack_lr;
     if (s->signal_full[0]) e|=EV_S1;
     if (s->signal_full[1]) e|=EV_S2;
@@ -70,6 +73,11 @@ static SpuStatus transfer(Spu *s,uint64_t ea,uint32_t lsa,uint32_t n,int put) {
     if (!p) {
         int done=s->hooks && s->hooks->remote?s->hooks->remote(s,ea,n,lsa,put):0;
         if (done<0) return SPU_STALL; // the other SPU is busy: the command stays queued
+        uint32_t first=65536-((uint32_t)ea&65535);
+        if (!done && first<n && ppu_at(&s->memory,ea,1)) { // two regions that are neighbours only for the guest
+            SpuStatus rc=transfer(s,ea,lsa,first,put);
+            return rc?rc:transfer(s,ea+first,lsa+first,n-first,put);
+        }
         if (!done) return SPU_INVALID;
     }
     if (put) s->stats->put_bytes+=n; else s->stats->get_bytes+=n;
@@ -151,11 +159,13 @@ static SpuStatus command(Spu *s,uint32_t cmd) {
         uint8_t *p=ppu_at(&s->memory,line,128);
         if (!p) return SPU_INVALID;
         ++s->stats->atomics;
+        if (cmd==0xd0 || (cmd==0xb4 && s->reservation==line)) check_reservation(s); // what this command replaces may already be lost
         uint32_t *lock=line_lock((uint32_t)line);
         uint64_t *word=(uint64_t*)(void*)p;
         if (cmd==0xd0) {
             uint64_t copy[16];
             for (unsigned i=0;i<16;i++) copy[i]=__atomic_load_n(word+i,__ATOMIC_ACQUIRE);
+            s->line_version=line_version((uint32_t)line);
             line_unlock(lock);
             memcpy(s->line,copy,128);
             s->reservation=line;
@@ -177,6 +187,7 @@ static SpuStatus command(Spu *s,uint32_t cmd) {
             uint64_t old[16];
             memcpy(old,s->line,128);
             ok=s->reserved && s->reservation==line;
+            if (ok && line_version((uint32_t)line)!=s->line_version) { ok=0; s->event_ack_lr=EV_LR; }
             for (unsigned i=0;i<16 && ok;i++) ok=__atomic_load_n(word+i,__ATOMIC_ACQUIRE)==old[i];
             unsigned done=0;
             for (;done<16 && ok;done++) if (next[done]!=old[done]) {
@@ -194,6 +205,7 @@ static SpuStatus command(Spu *s,uint32_t cmd) {
             if (s->reserved && s->reservation==line) s->reserved=0;
             if (cmd==0xb0) { s->atomic=2; s->atomic_full=1; }
         }
+        if (ok) line_updated(lock);
         line_unlock(lock);
         if (ok) { ppu_dirty(&s->memory,line,128); s->stats->put_bytes+=128; }
         return SPU_OK;

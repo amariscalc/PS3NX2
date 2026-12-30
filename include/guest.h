@@ -28,7 +28,7 @@ typedef struct {
     uint32_t rsx_words[4];
     const char *graphics;          // backend that drew the frames
     int gpu;
-    unsigned rumbles,dialogs,lost_interrupts,audio_underruns,audio_clipped;
+    unsigned net_calls,rumbles,dialogs,lost_interrupts,audio_underruns,audio_clipped;
     unsigned methods, clears, last_method;
     unsigned triangles,fragments,audio_blocks;
     unsigned vertices,indices,texels,clipped,jit_blocks;
@@ -62,6 +62,7 @@ typedef struct {
     unsigned threads_alive;
     struct { uint32_t id,pc,lr,blocked; int state,priority; } thread_state[64];
     unsigned spu_groups_running,mfc_queued;
+    struct { uint32_t id,pc,op,state,events,mask,reservation,stall,mail,queued; } spu_state[16]; unsigned spus_alive;
     uint32_t lr,ctr,cr;
     uint64_t gpr[32];
     uint64_t calls;

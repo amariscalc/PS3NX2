@@ -34,7 +34,10 @@ typedef struct { uint32_t base,size,container; } Allocation;
 typedef struct { uint32_t id,size,used; } Container;
 enum { POOLS=32, SYSTEM_MODULES=64 };
 typedef struct { uint32_t id,chunk,size,block,count,available; uint32_t *list; } MemoryPool;
-typedef struct { uint32_t id,size,align,views; uint8_t *host; } SharedBlock;
+typedef struct { uint32_t id,size,align,views; uint8_t *host; int window; } SharedBlock; // window: area whose host memory it sits in, plus one
+// Titles map many small blocks next to each other and treat them as one buffer, so the start of every reserved
+// area has one span of host memory behind it. state: 1 taken, 2 written before.
+typedef struct { uint8_t *host; uint8_t state[4096]; int failed; } Window;
 typedef struct { int state,ring; uint32_t channels,blocks,position; float level; uint64_t tag,stamp; } AudioPort; // 1 ready, 2 running
 typedef struct { uint32_t opd,argument; } Interrupt;
 typedef struct { uint32_t opd,argument[3]; } Posted;
@@ -73,6 +76,7 @@ enum { CONTEXT=0x40000000, VRAM=64*1024*1024 };
 #define VIDEO_NO_DEVICE 0x8002b224u
 #define VIDEO_NO_OUTPUT 0x8002b225u
 #define VIDEO_NO_MODE 0x8002b226u
+enum { OSK_TEXT=512 };
 struct SaveJob { int step,store; uint32_t area,buffer,fixed,stat,file,user,done; char dir[33]; unsigned thread; }; // see savedata.inc
 typedef struct {
     Ppu cpu;
@@ -85,6 +89,7 @@ typedef struct {
     uint64_t bits;
     unsigned mode;
     unsigned blocked,ticket;
+    unsigned repeat; uint64_t net_since; // a blocking socket call that is made again, when it began
     unsigned lane,yield; uint64_t turn_at; // host thread that runs it, its last call asked for a switch, when it ran
     uint32_t sync_at,turn;        // cellSync mutex ticket
     unsigned rejoin,rejoin_count; // mutex to reacquire after a condition wait
@@ -102,6 +107,7 @@ typedef struct {
     MemoryPool pools[POOLS];
     int music_allowed;
     uint8_t area[16];
+    Window *window[16];
     HeapBlock *heap;
     unsigned heap_count,heap_capacity;
     Allocation *allocations;
@@ -131,7 +137,10 @@ typedef struct {
     size_t sfo_size;
     uint32_t return_veneer,exit_veneer;
     uint32_t tls_address,tls_file,tls_size;
-    uint32_t system_module[SYSTEM_MODULES],sysutil[4];
+    uint32_t system_module[SYSTEM_MODULES],sysutil[4],sysutil_data[4];
+    struct Net *net;
+    unsigned camera,gem,gem_busy; float gamma;
+    struct { int open; uint32_t result; unsigned length; uint16_t text[OSK_TEXT+1]; } osk;
     uint8_t video_mode;
     const GuestIO *io;
     uint64_t (*clock)(void *);        // NULL: virtual time
@@ -164,6 +173,7 @@ typedef struct {
 static int spu_live(Session *);
 static PpuStatus spu_slice(Session *,unsigned,int *);
 static uint64_t spu_next_event(Session *);
+static int crew_probe(Session *);
 static uint64_t rsx_time(void *);
 static uint32_t service_veneer(Ppu *,Linker *,unsigned);
 static void audio_events(Session *);
@@ -221,6 +231,8 @@ static void live_report(Session *);
 #include "pad.inc"
 #include "audio.inc"
 #include "modules.inc"
+#include "devices.inc"
+#include "net.inc"
 #include "savedata.inc"
 #include "sync_library.inc"
 #include "images.inc"
@@ -295,6 +307,12 @@ static PpuStatus libc_call(Ppu *c,Session *s) {
 static PpuStatus library_call(Ppu *c,Session *s,unsigned id) {
 #define IN(module) (id>=H_FIRST_##module && id<=H_LAST_##module)
     if ((id>=AUDIO_INIT && id<=AUDIO_ADD6) || IN(CELLAUDIO)) { mixer_lock(s); Mixer *m=s->mixer; PpuStatus rc=audio_call(c,s); if (m) host_unlock(&m->lock); return rc; }
+    if (IN(PORTS)) return input_port_call(c,s);
+    if (IN(CELLOSKDIALOG)) return osk_call(c,s);
+    if (IN(CELLSYSUTILAVCONFEXT)) return avconf_call(c,s);
+    if (IN(CELLCAMERA)) return camera_call(c,s);
+    if (IN(LIBGEM)) return gem_call(c,s);
+    if (IN(SYS_NET)) return net_library(c,s);
     if (id>=H_CELLKBINIT && id<=H_CELLMOUSEEND) return input_call(c,s);
     if (IN(SYS_IO)) return pad_call(c,s);
     if (id<=GCM_CALLBACK || IN(CELLGCMSYS)) {
@@ -317,7 +335,7 @@ static PpuStatus library_call(Ppu *c,Session *s,unsigned id) {
     if (IN(CELLPNGDEC) || IN(CELLJPGDEC)) return picture_call(c,s);
     if (IN(CELLNETCTL)) return network_call(c,s);
     if (id>=H_CELLVIDEOOUTGETCONFIGURATION && id<=H_CELLAUDIOOUTCONFIGURE) return output_call(c,s);
-    if (id>=H_CELLMSGDIALOGOPEN2 && id<=H_CELLMSGDIALOGPROGRESSBARRESET) return dialog_call(c,s);
+    if (id>=H_CELLMSGDIALOGOPEN2 && id<=H_CELLMSGDIALOGOPENERRORCODE) return dialog_call(c,s);
     if (IN(SYS_FS)) return vfs_space(c,&s->fs,id==H_CELLFSGETBLOCKSIZE);
     if (id==H_CELLSYSUTILCHECKCALLBACK) return sysutil_deliver(c,s);
     return runtime_call(c,s);
@@ -340,6 +358,7 @@ static PpuStatus dispatch(Ppu *cpu,Session *session) {
     if (g[11]>=128 && g[11]<=138) return queue_call(cpu,session);
     if ((g[11]>=70 && g[11]<=76) || (g[11]>=90 && g[11]<=94) || (g[11]>=100 && g[11]<=110) || g[11]==114 ||
         (g[11]>=120 && g[11]<=127) || g[11]==141 || g[11]==142 || g[11]==147 || g[11]==148) return sync_call(cpu,session);
+    if (g[11]>=700 && g[11]<=726) return net_call(cpu,session);
     if (g[11]>=324 && g[11]<=352) return memory_call(cpu,session);
     switch (g[11]) {
     case 150: case 151: case 152: case 153: case 154: case 155: case 156: case 157: case 158: case 159: case 160: case 161: case 163:
@@ -445,7 +464,15 @@ static void live_report(Session *s) {
     r->spu_groups_running=0;
     for (unsigned i=0;s->spus && i<GROUPS;i++) if (s->spus->group[i] && s->spus->group[i]->state==G_RUNNING) {
         ++r->spu_groups_running;
-        for (unsigned k=0;k<s->spus->group[i]->count;k++) r->mfc_queued+=s->spus->group[i]->thread[k]->spu->queued;
+        for (unsigned k=0;k<s->spus->group[i]->count;k++) {
+            Spu *u=s->spus->group[i]->thread[k]->spu;
+            r->mfc_queued+=u->queued;
+            if (r->spus_alive==16) continue;
+            unsigned n=r->spus_alive++;
+            r->spu_state[n].id=s->spus->group[i]->thread[k]->id; r->spu_state[n].pc=u->pc; r->spu_state[n].op=u->ls[(u->pc&0x3ffff)/4]; r->spu_state[n].state=u->state; r->spu_state[n].stall=(uint32_t)u->stalled;
+            r->spu_state[n].events=u->event_ack_lr|u->event_tm; r->spu_state[n].mask=u->event_mask; r->spu_state[n].reservation=u->reserved?(uint32_t)u->reservation:0;
+            r->spu_state[n].mail=u->in_count|u->out_full<<8|u->intr_full<<9; r->spu_state[n].queued=u->queued;
+        }
     }
 }
 static void thread_report(Session *s) {
@@ -606,12 +633,14 @@ done:
         spu_release(session);
         images_release(session);
         rsx_destroy(session->rsx);
+        net_free(session);
         free(session->sfo);
         for (unsigned i=0;i<QUEUES;i++) free(session->queues[i].items);
         vfs_close(&session->fs);
         loader_release(&session->link);
         ppu_cache_destroy(session->cache);
-        for (unsigned i=0;i<SHARED;i++) free(session->shared[i].host);
+        for (unsigned i=0;i<SHARED;i++) if (!session->shared[i].window) free(session->shared[i].host);
+        for (unsigned i=0;i<16;i++) if (session->window[i]) { free(session->window[i]->host); free(session->window[i]); }
         for (unsigned i=0;i<POOLS;i++) free(session->pools[i].list);
         guest_map_destroy(session->map);
         free(session->threads);

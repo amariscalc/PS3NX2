@@ -396,6 +396,25 @@ static PpuStatus spu_slice(Session *s,unsigned budget,int *progress) {
     *progress=stats->steps!=before;
     return PPU_OK;
 }
+// The workers may just not have had a turn on the host. Before a deadlock is reported every SPU gets one here.
+static int crew_probe(Session *s) {
+    if (!s->crew) return 0;
+    crew_hold(s);
+    int moved=0;
+    for (unsigned i=0;i<s->crew->count;i++) {
+        Spu *spu=s->crew->run[i];
+        uint64_t before=spu->own.steps;
+        if (spu->deferred) continue; // its service was just tried
+        if (spu->state!=SPU_RUNNING) continue;
+        SpuStatus rc=spu_run(spu,64);
+        if (rc) spu->fault=(uint32_t)rc;
+        if (rc || spu->own.steps!=before) moved=1;
+        if (rc) spu->deferred=1;
+    }
+    if (moved) { s->crew->calm=0; crew_alert(s->crew); }
+    crew_release(s);
+    return moved;
+}
 static uint64_t spu_next_event(Session *s) { // microseconds until a decrementer event, or UINT64_MAX
     uint64_t first=UINT64_MAX,now=0;
     for (unsigned i=0;s->spus && i<GROUPS;i++) if (s->spus->group[i] && s->spus->group[i]->state==G_RUNNING)
@@ -769,5 +788,7 @@ static PpuStatus spu_library(Ppu *c,Session *s) {
         rc=image_create(s,data,size,&kernel);
         if (!rc) { image=*kernel; ppu_write32(c,r[5],image.entry); }
     }
-    return reply(c,rc?rc:deploy(c,s->raw[r[3]],&image,kernel));
+    if (!rc) rc=deploy(c,s->raw[r[3]],&image,kernel);
+    if (!rc && id==H_SYS_RAW_SPU_IMAGE_LOAD) s->raw[r[3]]->pc=image.entry&~3u; // it also sets the program counter
+    return reply(c,rc);
 }

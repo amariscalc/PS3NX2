@@ -105,6 +105,30 @@ static PpuStatus allocate(Ppu *c,Session *s,uint64_t size,Container *box,uint64_
     ppu_write32(c,out,base);
     return reply(c,0);
 }
+static void block_drop(Session *s,SharedBlock *m) {
+    if (m->window) memset(s->window[m->window-1]->state+(((uint32_t)(m->host-s->window[m->window-1]->host))>>16),2,m->size>>16);
+    else free(m->host);
+    m->host=NULL; m->window=0;
+}
+// Host memory for a block that appears at base. A block seen nowhere else can still move next to its neighbours.
+static int block_place(Session *s,SharedBlock *m,uint32_t base) {
+    if (m->host && m->views) return 1;
+    unsigned area=base>>28,first=(base&0xfffffff)>>16,n=m->size>>16;
+    Window *w=s->window[area];
+    if (!w && (w=calloc(1,sizeof *w))) { s->window[area]=w; if (!(w->host=calloc(1,0x10000000))) w->failed=1; }
+    if (w && !w->failed && first+n<=4096) {
+        uint8_t *at=w->host+((size_t)first<<16); int free_here=1,used=0;
+        if (at==m->host) return 1;
+        for (unsigned i=0;i<n;i++) { free_here&=!(w->state[first+i]&1); used|=w->state[first+i]; }
+        if (free_here) {
+            if (m->host) memcpy(at,m->host,m->size); else if (used) memset(at,0,m->size);
+            block_drop(s,m);
+            memset(w->state+first,1,n); m->host=at; m->window=(int)area+1;
+            return 1;
+        }
+    }
+    return m->host || (m->host=calloc(1,m->size));
+}
 static PpuStatus memory_call(Ppu *c,Session *s) {
     uint64_t *g=c->gpr,a=g[3],b=g[4];
     switch (g[11]) {
@@ -195,9 +219,7 @@ static PpuStatus memory_call(Ppu *c,Session *s) {
         if (!pointer(c,out,4,4)) return PPU_BAD_ADDRESS;
         if (size>USER_MEMORY-s->user_used) return reply(c,E_NOMEM);
         for (unsigned i=0;i<SHARED;i++) if (!s->shared[i].id) {
-            uint8_t *host=calloc(1,size);
-            if (!host) return reply(c,E_NOMEM);
-            s->shared[i]=(SharedBlock){0x08000000u+(++s->serial),(uint32_t)size,page,0,host};
+            s->shared[i]=(SharedBlock){.id=0x08000000u+(++s->serial),.size=(uint32_t)size,.align=page}; // placed when it is mapped
             s->map->committed+=size;
             if (s->map->committed>s->map->peak) s->map->peak=s->map->committed;
             s->user_used+=(uint32_t)size;
@@ -212,7 +234,7 @@ static PpuStatus memory_call(Ppu *c,Session *s) {
         if (m->views) return reply(c,E_BUSY);
         s->user_used-=m->size;
         s->map->committed-=m->size;
-        free(m->host);
+        block_drop(s,m);
         *m=(SharedBlock){0};
         return reply(c,0);
     }
@@ -227,6 +249,7 @@ static PpuStatus memory_call(Ppu *c,Session *s) {
             if (!base) return reply(c,E_NOMEM);
         }
         if (base%m->align) return reply(c,E_ALIGN);
+        if (!block_place(s,m,base)) return reply(c,E_NOMEM);
         if (!guest_map_view(s->map,base,m->size,m->host,m->id)) return reply(c,ppu_at(c,base,1)?E_BUSY:E_NOMEM);
         ++m->views;
         if (g[11]==337) ppu_write32(c,g[6],base);

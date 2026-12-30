@@ -48,7 +48,7 @@ TABLE = {
 "cellSysutil": [(n,"H_"+n.upper()) for n in """cellSysutilRegisterCallback cellSysutilUnregisterCallback cellSysutilCheckCallback
     cellSysutilGetSystemParamInt cellVideoOutGetState cellVideoOutGetResolution cellVideoOutConfigure cellVideoOutGetResolutionAvailability
     cellVideoOutGetConfiguration cellVideoOutGetNumberOfDevice cellAudioOutGetNumberOfDevice cellAudioOutGetSoundAvailability cellAudioOutGetSoundAvailability2 cellAudioOutGetState cellAudioOutGetConfiguration cellAudioOutConfigure
-    cellMsgDialogOpen2 cellMsgDialogClose cellMsgDialogAbort cellMsgDialogProgressBarSetMsg cellMsgDialogProgressBarInc cellMsgDialogProgressBarReset""".split()],
+    cellMsgDialogOpen2 cellMsgDialogClose cellMsgDialogAbort cellMsgDialogProgressBarSetMsg cellMsgDialogProgressBarInc cellMsgDialogProgressBarReset cellMsgDialogOpen cellMsgDialogOpenErrorCode""".split()],
 "cellGame": auto("cellGameBootCheck cellGamePatchCheck cellGameDataCheck cellGameContentPermit cellGameGetParamInt cellGameGetParamString cellGameGetSizeKB"),
 "cellSync": auto("""cellSyncMutexInitialize cellSyncMutexLock cellSyncMutexTryLock cellSyncMutexUnlock cellSyncBarrierInitialize cellSyncBarrierNotify cellSyncBarrierTryNotify cellSyncBarrierWait cellSyncBarrierTryWait
     cellSyncRwmInitialize cellSyncRwmRead cellSyncRwmTryRead cellSyncRwmWrite cellSyncRwmTryWrite
@@ -75,6 +75,19 @@ TABLE = {
 "bgm@cellSysutil": auto("""cellSysutilGetSystemParamString cellSysutilEnableBgmPlayback cellSysutilEnableBgmPlaybackEx cellSysutilDisableBgmPlayback cellSysutilDisableBgmPlaybackEx
     cellSysutilGetBgmPlaybackStatus cellSysutilGetBgmPlaybackStatus2 cellSysutilSetBgmPlaybackExtraParam"""),
 "cellNetCtl": auto("cellNetCtlInit cellNetCtlTerm cellNetCtlGetState cellNetCtlGetInfo cellNetCtlAddHandler cellNetCtlDelHandler"),
+"sys_net": auto("""accept bind connect getpeername getsockname getsockopt listen recv recvfrom send sendto setsockopt shutdown socket socketclose socketpoll socketselect
+    inet_addr inet_aton inet_pton inet_ntop gethostbyname _sys_net_errno_loc _sys_net_h_errno_loc sys_net_initialize_network_ex sys_net_finalize_network sys_net_free_thread_context"""),
+"cellCamera": auto("""cellCameraInit cellCameraEnd cellCameraIsAttached cellCameraIsAvailable cellCameraIsOpen cellCameraIsStarted cellCameraSetNotifyEventQueue cellCameraRemoveNotifyEventQueue
+    cellCameraSetNotifyEventQueue2 cellCameraRemoveNotifyEventQueue2 cellCameraGetType cellCameraOpenEx cellCameraGetBufferSize cellCameraGetDeviceGUID cellCameraClose cellCameraReset cellCameraStart cellCameraStop
+    cellCameraRead cellCameraReadEx cellCameraReadComplete cellCameraGetAttribute cellCameraSetAttribute cellCameraGetBufferInfoEx"""),
+"libgem": auto("""cellGemGetMemorySize cellGemInit cellGemEnd cellGemGetInfo cellGemUpdateStart cellGemUpdateFinish cellGemPrepareCamera cellGemEnableCameraPitchAngleCorrection cellGemTrackHues
+    cellGemGetState cellGemReset cellGemCalibrate cellGemInvalidateCalibration cellGemGetInertialState cellGemGetImageState cellGemSetRumble cellGemGetRumble cellGemGetStatusFlags cellGemClearStatusFlags
+    cellGemEnableMagnetometer cellGemFilterState cellGemForceRGB cellGemGetRGB cellGemGetTrackerHue cellGemGetAccelerometerPositionInDevice"""),
+"ports@sys_io": auto("cellKbRead cellKbClearBuf cellKbSetCodeType cellKbSetReadMode cellKbSetLEDStatus cellKbGetConfiguration cellMouseClearBuf cellMouseGetData cellMouseGetDataList cellMouseGetRawData"),
+"cellOskDialog@cellSysutil": auto("""cellOskDialogLoadAsync cellOskDialogUnloadAsync cellOskDialogGetInputText cellOskDialogAbort cellOskDialogAddSupportLanguage cellOskDialogDisableDimmer
+    cellOskDialogSetDeviceMask cellOskDialogSetInitialInputDevice cellOskDialogSetInitialKeyLayout cellOskDialogSetKeyLayoutOption cellOskDialogSetLayoutMode"""),
+"cellSysutilAvconfExt": auto("""cellVideoOutGetGamma cellVideoOutSetGamma cellVideoOutGetScreenSize cellAudioInGetAvailableDeviceInfo cellAudioOutGetAvailableDeviceInfo
+    cellAudioInGetDeviceInfo cellAudioInRegisterDevice cellAudioInUnregisterDevice cellAudioInSetDeviceMode"""),
 }
 # Entries that existed before the generator. They pin the algorithm and the names.
 KNOWN = {0x21ac3697,0x2a6fba9c,0x93806525,0x15bae46b,0xe315a0b2,0xa53d12ae,0xdc09357e,0x4ae8d215,0x72a577ce,0xb2e761d4,0x983fb9aa,
@@ -93,6 +106,10 @@ PARTIAL = {
 **{n:"one user, named PS3NX2" for n in ("cellUserInfoGetStat","cellUserInfoGetList","cellSysutilGetSystemParamString")},
 **{n:"no music player runs behind the title" for n in "cellSysutilEnableBgmPlayback cellSysutilEnableBgmPlaybackEx cellSysutilDisableBgmPlayback cellSysutilDisableBgmPlaybackEx cellSysutilGetBgmPlaybackStatus cellSysutilGetBgmPlaybackStatus2 cellSysutilSetBgmPlaybackExtraParam".split()},
 **{n:"devices are reported as absent" for n in ("cellKbGetInfo","cellMouseGetInfo")},
+**{n:"answers as an empty port" for n in "cellCameraInit cellCameraGetType cellCameraOpenEx cellCameraGetBufferSize cellCameraGetDeviceGUID cellCameraClose cellCameraReset cellCameraStart cellCameraStop cellCameraRead cellCameraReadEx cellCameraReadComplete cellCameraGetAttribute cellCameraSetAttribute cellCameraGetBufferInfoEx cellCameraIsAttached cellCameraIsAvailable cellCameraIsOpen cellCameraIsStarted cellCameraSetNotifyEventQueue cellCameraRemoveNotifyEventQueue cellCameraSetNotifyEventQueue2 cellCameraRemoveNotifyEventQueue2 cellGemInit cellGemGetInfo cellGemUpdateStart cellGemUpdateFinish cellGemPrepareCamera cellGemEnableCameraPitchAngleCorrection cellGemTrackHues cellGemGetState cellGemReset cellGemCalibrate cellGemInvalidateCalibration cellGemGetInertialState cellGemGetImageState cellGemSetRumble cellGemGetRumble cellGemGetStatusFlags cellGemClearStatusFlags cellGemEnableMagnetometer cellGemFilterState cellGemForceRGB cellGemGetRGB cellGemGetTrackerHue cellGemGetAccelerometerPositionInDevice cellKbRead cellKbClearBuf cellKbSetCodeType cellKbSetReadMode cellKbSetLEDStatus cellKbGetConfiguration cellMouseClearBuf cellMouseGetData cellMouseGetDataList cellMouseGetRawData cellAudioInGetDeviceInfo cellAudioInRegisterDevice cellAudioInUnregisterDevice cellAudioInSetDeviceMode cellAudioInGetAvailableDeviceInfo cellAudioOutGetAvailableDeviceInfo".split()},
+**{n:"keyboard of the host, its look is not configurable" for n in "cellOskDialogLoadAsync cellOskDialogAddSupportLanguage cellOskDialogDisableDimmer cellOskDialogSetDeviceMask cellOskDialogSetInitialInputDevice cellOskDialogSetInitialKeyLayout cellOskDialogSetKeyLayoutOption cellOskDialogSetLayoutMode".split()},
+"cellVideoOutSetGamma":"kept, not applied to the picture","gethostbyname":"names are looked up synchronously","cellMsgDialogOpen":"text and buttons, answered by the host","cellMsgDialogOpenErrorCode":"the code without the console's explanation",
+"socket":"no P2P sockets","sys_net_initialize_network_ex":"memory parameters are not used",
 "cellPngDecOpen":"allocation callbacks are not called","cellJpgDecOpen":"allocation callbacks are not called","cellPngDecSetParameter":"8 bits per channel","cellJpgDecSetParameter":"no reduced decoding",
 "cellSpursJobGuardInitialize":"requestSpuCount is recorded only","cellSpursJobSetMaxGrab":"jobs are taken one at a time","cellSpursCreateJobChain":"host job manager with its own local store layout, no label commands","cellSpursCreateJobChainWithAttribute":"host job manager with its own local store layout, no label commands",
 **{n:"files are stored without the console's encryption, no error dialogs" for n in "cellSaveDataAutoSave cellSaveDataAutoSave2 cellSaveDataAutoLoad cellSaveDataAutoLoad2 cellSaveDataListAutoSave cellSaveDataListAutoLoad cellSaveDataFixedSave cellSaveDataFixedSave2 cellSaveDataFixedLoad cellSaveDataFixedLoad2".split()},

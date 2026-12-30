@@ -75,6 +75,7 @@ static void expire_waits(Session *s) {
     for (unsigned i=0;i<THREADS;i++) {
         GuestThread *t=s->threads+i;
         if (t->state!=WAITING || !t->deadline || t->deadline>now) continue;
+        if (t->repeat) { t->repeat=0; t->cpu.pc-=4; wake(t); continue; } // back to the system call
         if (t->rejoin) { leave_condition(s,t,E_TIMEDOUT); continue; }
         // A timed-out event wait observes the pattern at expiry.
         if (t->blocked && t->output) for (unsigned j=0;j<FLAGS;j++)

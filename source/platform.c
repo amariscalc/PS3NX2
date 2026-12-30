@@ -69,7 +69,7 @@ void platform_float_leave(uint64_t old) { __builtin_ia32_ldmxcsr((uint32_t)old);
 #endif
 
 
-uint32_t host_lines[1024];
+uint32_t host_lines[1024],host_updates[1024];
 #ifdef __SWITCH__
 struct PlatformThread { Thread thread; void (*fn)(void *); void *arg; };
 static void run_thread(void *user) { PlatformThread *t=user; t->fn(t->arg); }

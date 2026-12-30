@@ -47,6 +47,7 @@ struct Spu {
     uint64_t reservation;
     int reserved;
     uint8_t line[128];
+    uint32_t line_version;                 // of the reserved line, see host_lock.h
     // Events and decrementer
     uint32_t event_mask,event_ack_lr,event_tm,dec_value,dec_armed;
     uint64_t dec_start;

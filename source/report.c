@@ -57,6 +57,8 @@ void report_write(FILE *f,const GuestReport *r,const char *error) {
         (unsigned)r->spu.opcode,(unsigned)r->spu.get_bytes,(unsigned)r->spu.put_bytes,(unsigned)r->spu.received,(unsigned)r->spu.sent);
     if (r->job_chains) fprintf(f,"SPURS job_chains=%u commands=%u jobs=%u finished=%u errors=%u input_bytes=%llu\n",r->job_chains,r->job_commands,r->jobs,r->jobs_finished,r->job_errors,(unsigned long long)r->job_input);
     fprintf(f,"host spu_workers=%u rsx_thread=%d rsx_busy_us=%llu present_us=%llu audio_thread=%d audio_rate=%.5f audio_gaps=%u\n",r->spu_workers,r->rsx_thread,(unsigned long long)r->rsx_busy_us,(unsigned long long)r->present_us,r->audio_thread,r->audio_rate,r->audio_gaps);
+    for (unsigned i=0;i<r->spus_alive;i++) fprintf(f,"  SPU %08X state=%u pc=%05X op=%08X events=%03X/%03X line=%08X stall=%u in=%u out=%u intr=%u queued=%u\n",(unsigned)r->spu_state[i].id,(unsigned)r->spu_state[i].state,(unsigned)r->spu_state[i].pc,(unsigned)r->spu_state[i].op,
+        (unsigned)r->spu_state[i].events,(unsigned)r->spu_state[i].mask,(unsigned)r->spu_state[i].reservation,(unsigned)r->spu_state[i].stall,(unsigned)r->spu_state[i].mail&255,(unsigned)r->spu_state[i].mail>>8&1,(unsigned)r->spu_state[i].mail>>9&1,(unsigned)r->spu_state[i].queued);
     fprintf(f,"SPU groups=%u threads=%u running=%u dma=%u queued=%u atomics=%u stalls=%u blocks=%u error=%s\n",r->spu_groups,r->spu_threads,r->spu_groups_running,r->spu.dma_commands,r->mfc_queued,r->spu.atomics,(unsigned)r->spu.stalls,r->spu_blocks,or_none(r->spu_error));
     if (r->spurs_dispatches) fprintf(f,"SPURS dispatches=%u system_calls=%u finished=%u\n",r->spurs_dispatches,r->spurs_syscalls,r->spurs_finished);
     if (r->spu_error) for (unsigned i=0;i<128;i++) fprintf(f,"s%-3u %08X %08X %08X %08X%c",i,(unsigned)r->spu_registers[i][0],(unsigned)r->spu_registers[i][1],(unsigned)r->spu_registers[i][2],(unsigned)r->spu_registers[i][3],i%2?'\n':' ');
@@ -71,7 +73,7 @@ void report_write(FILE *f,const GuestReport *r,const char *error) {
     }
     fprintf(f,"frames=%u size=%ux%u pad_reads=%u audio_blocks=%u files=%u file_bytes=%u\n",
         r->frames,r->width,r->height,r->polls,r->audio_blocks,r->opens,r->bytes);
-    fprintf(f,"audio_dropped_blocks=%u audio_clipped=%u rumbles=%u dialogs=%u\n",r->audio_underruns,r->audio_clipped,r->rumbles,r->dialogs);
+    fprintf(f,"audio_dropped_blocks=%u audio_clipped=%u rumbles=%u dialogs=%u socket_calls=%u\n",r->audio_underruns,r->audio_clipped,r->rumbles,r->dialogs,r->net_calls);
     fprintf(f,"lr=%08X ctr=%08X cr=%08X\n",(unsigned)r->lr,(unsigned)r->ctr,(unsigned)r->cr);
     for (unsigned i=0;i<32;i++) fprintf(f,"r%u=%016llX%c",i,(unsigned long long)r->gpr[i],i%4==3?'\n':' ');
     uint64_t first=r->calls>TRACE?r->calls-TRACE:0;

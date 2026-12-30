@@ -33,4 +33,8 @@ static inline uint32_t *line_lock(uint64_t ea) {
     for (unsigned n=0;__atomic_exchange_n(l,1,__ATOMIC_ACQUIRE);n++) if (n<100) host_relax(); else platform_sleep(0);
     return l;
 }
+// Counts successful atomic updates, so that a value that changes and changes back still loses a reservation.
+extern uint32_t host_updates[1024];
+static inline uint32_t line_version(uint64_t ea) { return __atomic_load_n(host_updates+(host_line(ea)-host_lines),__ATOMIC_ACQUIRE); }
+static inline void line_updated(const uint32_t *l) { __atomic_add_fetch(host_updates+(l-host_lines),1,__ATOMIC_ACQ_REL); }
 static inline void line_unlock(uint32_t *l) { __atomic_store_n(l,0,__ATOMIC_RELEASE); }

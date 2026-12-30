@@ -269,7 +269,7 @@ static PpuStatus schedule(Session *s) {
                 if (moved || ready) continue;
                 uint64_t wait=spu_next_event(s),timer=next_deadline(s),now=guest_now(s);
                 if (timer!=UINT64_MAX && (timer<=now || timer-now<wait)) wait=timer<=now?0:timer-now;
-                if (wait==UINT64_MAX) return PPU_DEADLOCK;
+                if (wait==UINT64_MAX) { if (crew_probe(s)) continue; return PPU_DEADLOCK; }
                 if (!s->clock) s->skipped_us+=wait;
                 else if (s->io->idle && wait) kernel_sleep(s,wait>2000?2000:(uint32_t)wait,1);
                 continue;
