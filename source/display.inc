@@ -73,7 +73,9 @@ static PpuStatus rsx_advance(Session *s,unsigned budget,RsxStatus *last) {
     RsxStatus rc;
     x->put=get32(c,GCM_CONTROL);
     for (;;) {
+        if (s->io && s->io->gpu_fps) s->draw_begin=platform_microseconds();
         rc=rsx_run(x,budget);
+        if (s->io && s->io->gpu_fps && rc!=RSX_FLIP) s->draw_us+=platform_microseconds()-s->draw_begin;
         ppu_write32(c,GCM_CONTROL+4,x->get);
         ppu_write32(c,GCM_CONTROL+8,x->ref);
         if (rc==RSX_FLIP) { PpuStatus f=flip(s,x->flip_buffer&7); if (f) return f; continue; }

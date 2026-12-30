@@ -3,13 +3,17 @@
 #include <stdint.h>
 #include "catalog.h"
 #include "guest.h"
+#include "library.h"
 #include "settings.h"
 enum { AURORA_W=1920, AURORA_H=1080 };
 enum { TAB_GAMES, TAB_DEMOS, TAB_SETTINGS, TAB_REPORT, TAB_TESTS, TAB_CREDITS, TABS };
-enum { REPORT_PAGES=6, TESTS=6 };
+enum { REPORT_PAGES=7, REPORT_PERFORMANCE=1, TESTS=6 };
 typedef struct {
     Title titles[CATALOG_MAX];
-    uint8_t stage[CATALOG_MAX];     // ReportStage + 1 of the last run, zero when never run
+    Record record[CATALOG_MAX];
+    LibrarySort sort; int favorites; char search[32]; // what the library shows
+    unsigned long long save_bytes; unsigned save_folders;     // of the selected title
+    PerfLog perf;                   // the running or last title
     unsigned count,tab,item[TABS];
     int list;                       // rows instead of covers
     int editing;                    // title whose own settings are open, plus one
@@ -30,4 +34,6 @@ unsigned aurora_items(const Aurora *ui); // things the cursor walks over
 int aurora_touch(Aurora *ui,int x,int y);
 // Text over a running title. pixels is AURORA_W by AURORA_H.
 void aurora_overlay(uint32_t *pixels,const char *const *lines,unsigned count);
+// The same with a graph of frame times. Returns the size of the panel, which starts at 12, 10.
+void aurora_performance(uint32_t *pixels,const char *const *lines,unsigned count,const PerfLog *,int size[2]);
 extern const char *const aurora_tests[TESTS];

@@ -121,5 +121,6 @@ const void *rsx_gpu_stats(const Rsx *);      // GpuStats, or NULL
 // Pixels of a finished color surface at internal resolution, RGBA bytes. NULL when it is not on the GPU.
 // Shows a display buffer without a copy through the CPU when the GPU holds it. -1: this device cannot, 0: failed.
 int rsx_gpu_present(Rsx *,unsigned location,uint32_t offset,unsigned width,unsigned height,const GpuPresent *);
+void rsx_gpu_rescale(Rsx *,unsigned percent); // new internal resolution, keeps the contents
 void rsx_gpu_direct(Rsx *,int on);       // rendered surfaces return to guest memory only for transfers
 const uint8_t *rsx_gpu_frame(Rsx *,unsigned location,uint32_t offset,unsigned *width,unsigned *height);

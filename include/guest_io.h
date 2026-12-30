@@ -44,6 +44,7 @@ typedef struct {
     int (*dialog)(void *,uint32_t type,const char *text);
     uint32_t vram;                    // local memory in bytes, 64 MiB when zero
     struct GpuDevice *(*gpu)(void);   // creates the GPU backend, NULL draws on the reference rasterizer
+    unsigned gpu_fps,gpu_scale_least; // dynamic resolution: frames per second to reach, zero never changes it; lowest percentage
     unsigned gpu_scale;               // internal resolution in percent, zero means 100
     int (*present_rgba)(void *,const uint8_t *,unsigned width,unsigned height); // frames at internal resolution
     // Direct presentation: the GPU device shows frames itself. frame returns the options for the next one and runs on

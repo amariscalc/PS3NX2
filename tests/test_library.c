@@ -1,0 +1,36 @@
+// SPDX-License-Identifier: MIT
+#include "library.h"
+#include <assert.h>
+#include <stdlib.h>
+#include <string.h>
+int main(int argc,char **argv) {
+    char root[256],path[600],out[256];
+    snprintf(root,sizeof root,"%s/library-XXXXXX",argc>1?argv[1]:"/tmp"); assert(mkdtemp(root)); strcat(root,"/");
+    static Title t[4]; Record r[4]; unsigned at[CATALOG_MAX],n;
+    strcpy(t[0].title,"Zeta"); strcpy(t[0].id,"BLUS30099"); strcpy(t[1].title,"alfa"); strcpy(t[1].id,"BLES00001"); strcpy(t[2].title,"Beta"); strcpy(t[2].path,"x/BETA DEMO.ELF"); strcpy(t[3].title,"Gamma"); strcpy(t[3].id,"BCJS30001");
+    for (unsigned i=0;i<4;i++) assert(!record_load(r+i,root,t+i) && !strcmp(record_state(r+i),"Detectado"));
+    assert(!strcmp(title_region(t),"América") && !strcmp(title_region(t+1),"Europa") && !*title_region(t+2) && !strcmp(title_region(t+3),"Japón"));
+    n=library_order(t,r,4,SORT_NAME,0,"",at); assert(n==4 && at[0]==1 && at[1]==2 && at[2]==3 && at[3]==0);
+    record_run(r,REPORT_DRAWS,"stopped",1000,60); r[0].mark=1; r[0].favorite=1; record_run(r+3,REPORT_LOADS,"missing import",2000,5);
+    for (unsigned i=0;i<4;i++) assert(record_save(r+i,root,t+i));
+    Record b; assert(record_load(&b,root,t) && b.mark==1 && b.favorite && b.runs==1 && b.last_run==1000 && b.seconds==60 && b.stage==REPORT_DRAWS+1 && !strcmp(b.outcome,"stopped"));
+    assert(!strcmp(record_state(&b),"Menú (marcado)"));
+    record_run(&b,REPORT_BOOTS,"crash",3000,1); assert(!b.mark && b.runs==2 && b.seconds==61); // the mark does not survive a regression
+    n=library_order(t,r,4,SORT_RECENT,0,NULL,at); assert(n==4 && at[0]==0 && at[1]==3); // favorite first, then the newest
+    n=library_order(t,r,4,SORT_NAME,1,"",at); assert(n==1 && !at[0]);
+    n=library_order(t,r,4,SORT_NAME,0,"TA",at); assert(n==2);
+    n=library_order(t,r,4,SORT_NAME,0,"bles",at); assert(n==1 && at[0]==1);
+    // A file of alpha.16
+    snprintf(path,sizeof path,"%sstatus/BLES00001.txt",root); FILE *f=fopen(path,"w"); fputs("4\nguest exited\nPS3NX2 0.5.0-alpha.16\n",f); fclose(f);
+    assert(record_load(&b,root,t+1) && b.stage==4 && !b.runs && !strcmp(b.outcome,"guest exited"));
+    // History wraps around and the export carries the files
+    static GuestReport g; ReportContext x={"test","0000","Título","BLUS30099","boot","none"}; unsigned number=0;
+    for (unsigned i=0;i<HISTORY_KEEP+3;i++) { g.steps=i; assert(history_add(root,&g,NULL,&x,&number) && number==i); }
+    char line[64]; snprintf(path,sizeof path,"%shistory/run-02.txt",root); f=fopen(path,"r"); assert(f && fgets(line,64,f) && atoi(line+4)==HISTORY_KEEP+2); fclose(f);
+    const char *files[]={"history/run-02.txt","history/run-02.json","missing.log"};
+    assert(history_export(root,"BLUS30099-test",files,3,out)); f=fopen(out,"r"); assert(f); fseek(f,0,SEEK_END); assert(ftell(f)>2000); fclose(f);
+    static PerfLog p; for (unsigned i=0;i<PERF_SAMPLES+10;i++) { PerfSample s={.fps=(float)i}; perf_add(&p,&s); }
+    assert(perf_size(&p)==PERF_SAMPLES && perf_at(&p,0)->fps==10 && perf_at(&p,PERF_SAMPLES-1)->fps==PERF_SAMPLES+9);
+    snprintf(path,sizeof path,"rm -rf %s",root); assert(!system(path));
+    puts("PASS: library records, order, search, saves, history and performance log");
+}

@@ -526,6 +526,13 @@ int rsx_gpu_present(Rsx *s,unsigned location,uint32_t offset,unsigned width,unsi
     ++g->stats.copied_frames;
     return g->device->present(g->device,&f);
 }
+void rsx_gpu_rescale(Rsx *s,unsigned scale) { // between frames
+    Gpu *g=s->gpu;
+    if (!g || g->scale==scale) return;
+    sync_all(s);
+    for (unsigned i=0;i<SURFACES;i++) if (g->surface[i].image) { g->device->image_free(g->device,g->surface[i].image); memset(g->surface+i,0,sizeof *g->surface); --g->stats.surfaces; }
+    g->scale=scale;
+}
 void rsx_gpu_direct(Rsx *s,int on) { backend.order=on && s->gpu?order_only:NULL; }
 int rsx_gpu_attach(Rsx *s,GpuDevice *d,unsigned scale) {
     if (!d) return 0;

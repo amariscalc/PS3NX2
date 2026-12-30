@@ -339,6 +339,11 @@ static void title(const char *path) {
         }
         for (unsigned i=0;i<8;i++) { free(direct[i]); direct[i]=NULL; }
     }
+    // Dynamic resolution under an impossible target: it has to go down and keep presenting
+    GuestIO io={.frame=options,.poll=more,.unbounded=1,.budget=2000000000,.gpu=vulkan_screen,.rsx_thread=1,.gpu_scale=100,.gpu_fps=20000};
+    direct_frames=0; guest_run_io(path,NULL,&straight,&io); gpu_vulkan_screen=NULL;
+    for (unsigned i=0;i<8;i++) { free(direct[i]); direct[i]=NULL; }
+    assert(!straight.rsx_error[0] && direct_frames>100 && straight.scale_now<100 && straight.scale_changes>=2);
     unsigned frames=0,worst=0; double most=0;
     for (unsigned i=0;i<8;i++) if (kept[0][i] && kept[1][i]) {
         unsigned over=0;

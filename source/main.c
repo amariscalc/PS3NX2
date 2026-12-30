@@ -83,6 +83,8 @@ static int run_copy(void) {
 #include "aurora.h"
 #include "gpu.h"
 #include "scale.h"
+#include "platform.h"
+#include "host_lock.h"
 #include <sys/stat.h>
 #include <time.h>
 static Aurora ui;
@@ -92,12 +94,6 @@ static void activity(const char *msg) {
 }
 
 // ---- Files that belong to a title: own settings and how far its last run got
-static void title_key(const Title *t,char out[64]) {
-    const char *name=t->id[0]?t->id:strrchr(t->path,'/')?strrchr(t->path,'/')+1:t->path;
-    unsigned n=0;
-    for (;*name && n<63;name++) out[n++]=(*name>='0' && *name<='9') || (*name>='A' && *name<='Z') || (*name>='a' && *name<='z') || *name=='-' || *name=='.'?*name:'_';
-    out[n]=0;
-}
 static void title_file(const Title *t,const char *folder,const char *end,char out[192]) {
     char key[64];
     title_key(t,key);
@@ -112,26 +108,22 @@ static void save_settings(void) {
     if (!memcmp(&ui.own,&ui.global,sizeof ui.own)) { remove(path); return; }
     if (!settings_save(&ui.own,&ui.global,path)) activity("No se pudieron guardar los ajustes");
 }
+static void inspect(void) { // saves of the selected title
+    int i=aurora_selected(&ui);
+    ui.save_folders=0; ui.save_bytes=0;
+    if (i>=0) ui.save_bytes=title_saves(ROOT,ui.titles+i,&ui.save_folders);
+}
 static void scan_files(void) {
     ui.count=catalog_scan(ui.titles,ROOT);
     memset(ui.item,0,2*sizeof *ui.item);
-    for (unsigned i=0;i<ui.count;i++) {
-        char path[192]; unsigned stage=0;
-        title_file(ui.titles+i,"status",".txt",path);
-        FILE *f=fopen(path,"r");
-        ui.stage[i]=0;
-        if (f) { if (fscanf(f,"%u",&stage)==1 && stage<=6) ui.stage[i]=(uint8_t)stage; fclose(f); }
-    }
+    for (unsigned i=0;i<ui.count;i++) record_load(ui.record+i,ROOT,ui.titles+i);
     unsigned at[CATALOG_MAX];
     if (ui.tab==TAB_GAMES && !aurora_titles(&ui,TAB_GAMES,at)) ui.tab=TAB_DEMOS;
+    inspect();
 }
-static void save_stage(unsigned index,ReportStage stage,const char *why) {
-    char path[192];
-    mkdir(ROOT "status",0777);
-    title_file(ui.titles+index,"status",".txt",path);
-    ui.stage[index]=(uint8_t)(stage+1);
-    FILE *f=fopen(path,"w");
-    if (f) { fprintf(f,"%u\n%s\nPS3NX2 %s\n",(unsigned)stage+1,why,PS3NX2_VERSION); fclose(f); }
+static void save_stage(unsigned index,ReportStage stage,const char *why,uint64_t seconds) {
+    record_run(ui.record+index,stage,why,platform_wall_time().seconds,seconds);
+    if (!record_save(ui.record+index,ROOT,ui.titles+index)) activity("No se pudo guardar el estado del título");
 }
 
 // ---- Output while a title runs
@@ -142,14 +134,26 @@ static GuestReport report;
 static Framebuffer fb;
 static int width=AURORA_W,height=AURORA_H,application_ended;
 static double seconds(void) { struct timespec t={0}; clock_gettime(CLOCK_MONOTONIC,&t); return (double)t.tv_sec+(double)t.tv_nsec/1e9; }
-static struct { double at,frame; uint64_t ppu,native,spu,spu_native,draws; unsigned frames; char text[7][96]; unsigned lines; double worst; } live;
+static struct { double at,frame; uint64_t ppu,native,spu,spu_native,draws; unsigned frames; char text[8][96]; unsigned lines,serial; double worst; } live;
+static void sample(double fps,double ms,double worst,double span) { // twice a second for the graphs
+    static uint64_t steps,spu,busy;
+    const GuestReport *r=&report;
+    if (!ui.perf.count) steps=spu=busy=0;
+    uint64_t rsx=r->rsx_busy_us;
+    PerfSample p={.fps=(float)fps,.ms=(float)ms,.worst=(float)worst,.busy=(float)r->frame_busy_ms,.ppu=(float)((double)(r->steps-steps)/1e6/span),.spu=(float)((double)(r->spu.steps-spu)/1e6/span),
+        .rsx=(float)((double)(rsx-busy)/1e4/span),.memory=(float)r->arena_size/1048576.f,.scale=(float)r->scale_now};
+    steps=r->steps; spu=r->spu.steps; busy=rsx;
+    perf_add(&ui.perf,&p);
+}
 static void measure(void) { // rates over the last second
     double now=seconds(),gap=now-live.frame;
     live.frame=now;
     if (gap>live.worst) live.worst=gap;
     ++live.frames;
     double span=now-live.at;
-    if (span<1) return;
+    if (span<.5) return;
+    sample(live.frames/span,1000*span/live.frames,1000*live.worst,span);
+    ++live.serial;
     const GuestReport *r=&report;
     double steps=(double)(r->steps-live.ppu),spu=(double)(r->spu.steps-live.spu);
     unsigned n=0;
@@ -157,10 +161,11 @@ static void measure(void) { // rates over the last second
     if (active.value[SET_OVERLAY]>1) {
         snprintf(live.text[n++],96,"PPU %.1f MIPS   %.0f %% ARM64   %u bloques",steps/1e6/span,steps>0?100*(double)(r->native_steps-live.native)/steps:0,r->jit_blocks);
         snprintf(live.text[n++],96,"SPU %.1f MIPS   %.0f %% ARM64   %u grupos",spu/1e6/span,spu>0?100*(double)(r->spu.native_steps-live.spu_native)/spu:0,r->spu_groups_running);
-        snprintf(live.text[n++],96,"%s   %.1f dibujos por fotograma",r->graphics?r->graphics:"",(double)(r->rsx.draws-live.draws)/live.frames);
-        if (r->gpu_stats) { const GpuStats *g=r->gpu_stats; snprintf(live.text[n++],96,"Shaders %u   por software %llu",(unsigned)g->compiled,(unsigned long long)g->fallbacks); }
+        snprintf(live.text[n++],96,"%s   %.1f dibujos por fotograma   RSX %.1f ms",r->graphics?r->graphics:"",(double)(r->rsx.draws-live.draws)/live.frames,r->frame_busy_ms);
+        if (r->gpu_stats) { const GpuStats *g=r->gpu_stats; snprintf(live.text[n++],96,"Shaders %u   por software %llu   directos %llu   resolución %u %%",(unsigned)g->compiled,(unsigned long long)g->fallbacks,(unsigned long long)g->direct_frames,r->scale_now); }
         snprintf(live.text[n++],96,"%u MiB   máximo %llu MiB",r->arena_size>>20,(unsigned long long)(r->peak_bytes>>20));
-        snprintf(live.text[n++],96,"Audio %u bloques en cola   %u perdidos",(unsigned)__builtin_popcount(pending),r->audio_underruns);
+        snprintf(live.text[n++],96,"Audio %u bloques en cola   %u perdidos   ritmo %.4f",(unsigned)__builtin_popcount(pending),r->audio_underruns,sink.rate);
+        if (n<8) snprintf(live.text[n++],96,"Hilos: %u SPU%s%s   regiones PPU %u",r->spu_workers,r->rsx_thread?", RSX":"",r->audio_thread?", audio":"",r->jit_regions);
     }
     live.lines=n;
     live.at=now; live.ppu=r->steps; live.native=r->native_steps; live.spu=r->spu.steps; live.spu_native=r->spu.native_steps; live.draws=r->rsx.draws; live.frames=0; live.worst=0;
@@ -177,21 +182,72 @@ static int keep_running(void) { // minus and plus held together return to Aurora
     if (leaving==0) leaving=seconds();
     return seconds()-leaving<.8;
 }
+static HostLock screen_lock;             // the framebuffer: dialogs and frames come from different threads
+static char question[2][256];            // text of an open dialog, drawn over direct frames
+static unsigned presenter(void) { return active.value[SET_THREADS]?2:1; }
 static int show_pixels(const uint8_t *pixels,unsigned w,unsigned h,unsigned pitch,int guest) {
-    if (!keep_running()) return 0;
+    if (!active.value[SET_THREADS] && !keep_running()) return 0; // with threads the emulation thread polls
     measure();
     u32 stride=0;
+    host_lock(&screen_lock,presenter());
     uint8_t *dst=framebufferBegin(&fb,&stride);
-    if (!dst) return 0;
-    if (stride<(u32)width*4) { framebufferEnd(&fb); return 0; }
-    scale_image(dst,stride,(unsigned)width,(unsigned)height,pixels,pitch,w,h,guest,active.value[SET_FILTER]);
+    if (!dst || stride<(u32)width*4) { if (dst) framebufferEnd(&fb); host_unlock(&screen_lock); return 0; }
+    unsigned filter=active.value[SET_FILTER];
+    if (filter<2 || !upscale_image(dst,stride,(unsigned)width,(unsigned)height,pixels,pitch,w,h,guest,settings_number(&active,SET_SHARPNESS)))
+        scale_image(dst,stride,(unsigned)width,(unsigned)height,pixels,pitch,w,h,guest,filter>0);
     if (active.value[SET_OVERLAY] && live.lines && width==AURORA_W && stride==AURORA_W*4) {
-        const char *lines[7];
+        const char *lines[8]; int size[2];
         for (unsigned i=0;i<live.lines;i++) lines[i]=live.text[i];
-        aurora_overlay((uint32_t*)(void*)dst,lines,live.lines);
+        aurora_performance((uint32_t*)(void*)dst,lines,live.lines,active.value[SET_OVERLAY]>1?&ui.perf:NULL,size);
     }
     framebufferEnd(&fb);
+    host_unlock(&screen_lock);
     return 1;
+}
+// Direct presentation: the GPU device shows its own image. Only the panel is prepared here.
+static const GpuPresent *next_frame(void *unused,unsigned w,unsigned h) {
+    (void)unused;
+    static uint32_t *canvas,*panel; static unsigned drawn; static int size[2],asked;
+    static GpuPresent p;
+    measure();
+    unsigned across=(unsigned)height*w/h,down=(unsigned)height;
+    if (across>(unsigned)width) { across=(unsigned)width; down=(unsigned)width*h/w; }
+    p=(GpuPresent){.left=((unsigned)width-across)/2,.top=((unsigned)height-down)/2,.linear=active.value[SET_FILTER]>0,.interval=active.value[SET_DYNAMIC]==1?2:1};
+    p.right=p.left+across; p.bottom=p.top+down;
+    int open=question[0][0]!=0;
+    if ((!active.value[SET_OVERLAY] || !live.lines) && !open) { drawn=0; return &p; }
+    enum { PANEL_W=1100,PANEL_H=640 };
+    if (!canvas) { canvas=malloc((size_t)AURORA_W*AURORA_H*4); panel=malloc((size_t)PANEL_W*PANEL_H*4); }
+    if (!canvas || !panel) return &p;
+    if (drawn!=live.serial+1 || asked!=open) {
+        const char *lines[8]; unsigned n=0;
+        if (open) { lines[n++]=question[0]; lines[n++]=question[1]; } else for (;n<live.lines;n++) lines[n]=live.text[n];
+        memset(canvas,0,(size_t)AURORA_W*PANEL_H*4);
+        aurora_performance(canvas,lines,n,active.value[SET_OVERLAY]>1 && !open?&ui.perf:NULL,size);
+        drawn=live.serial+1; asked=open;
+        // Panel coordinates are for 1280 x 720, the canvas has 1.5 times as many pixels. Its corners stay transparent.
+        size[0]=size[0]*3/2; size[1]=size[1]*3/2;
+        if (size[0]>PANEL_W) size[0]=PANEL_W;
+        if (size[1]>PANEL_H) size[1]=PANEL_H;
+        for (int y=0;y<size[1];y++) memcpy(panel+(size_t)y*(unsigned)size[0],canvas+(size_t)(y+21)*AURORA_W+24,(size_t)size[0]*4);
+    }
+    p.overlay=panel; p.overlay_width=(unsigned)size[0]; p.overlay_height=(unsigned)size[1]; p.overlay_left=24; p.overlay_top=21;
+    if (24+p.overlay_width>(unsigned)width || 21+p.overlay_height>(unsigned)height) p.overlay=NULL;
+    return &p;
+}
+static int screen_taken; // the GPU device owns the window
+static int open_fb(void);
+static GpuDevice *make_gpu(void) {
+    GpuDevice *d=gpu_drako_create();
+    if (!d || active.value[SET_PRESENT] || active.value[SET_FILTER]==2) { if (d) d->present=NULL; return d; }
+    framebufferClose(&fb);
+    screen_taken=1;
+    if (d->open(d,nwindowGetDefault(),(unsigned)width,(unsigned)height,settings_number(&active,SET_BUFFERS))) return d;
+    d->present=NULL; // copy through the framebuffer instead
+    screen_taken=0;
+    ps3_trace("Direct presentation is not available",0);
+    if (!open_fb()) application_ended=1;
+    return d;
 }
 static int present_guest(void *u,const uint8_t *p,unsigned w,unsigned h,unsigned pitch) { (void)u; return show_pixels(p,w,h,pitch,1); }
 static int present_rgba(void *u,const uint8_t *p,unsigned w,unsigned h) { (void)u; return show_pixels(p,w,h,4*w,0); }
@@ -263,22 +319,25 @@ static int guest_dialog(void *unused,uint32_t type,const char *message) {
     static uint32_t *frame; static char drawn[256];
     if (!keep_running()) return 3;
     u64 down=padGetButtonsDown(pads);
-    int question=(type>>4&3)==1;
-    if (strncmp(drawn,message,sizeof drawn-1) && width==AURORA_W) {
+    int yes_no=(type>>4&3)==1;
+    if (screen_taken) { snprintf(question[0],sizeof question[0],"%s",message); snprintf(question[1],sizeof question[1],"%s",yes_no?"A  Sí      B  No":"A  Aceptar      B  Volver"); }
+    else if (strncmp(drawn,message,sizeof drawn-1) && width==AURORA_W) {
         snprintf(drawn,sizeof drawn,"%s",message);
         if (!frame) frame=malloc((size_t)AURORA_W*AURORA_H*4);
         u32 stride=0;
+        host_lock(&screen_lock,1);
         uint8_t *dst=frame?framebufferBegin(&fb,&stride):NULL;
         if (dst) {
             memset(frame,0,(size_t)AURORA_W*AURORA_H*4);
-            const char *lines[]={ui.titles[aurora_selected(&ui)>=0?aurora_selected(&ui):0].title,drawn,question?"A  Sí      B  No":"A  Aceptar      B  Volver"};
+            const char *lines[]={ui.titles[aurora_selected(&ui)>=0?aurora_selected(&ui):0].title,drawn,yes_no?"A  Sí      B  No":"A  Aceptar      B  Volver"};
             aurora_overlay(frame,lines,3);
             for (int y=0;y<height;y++) memcpy(dst+(size_t)y*stride,frame+(size_t)y*AURORA_W,AURORA_W*4);
             framebufferEnd(&fb);
         }
+        host_unlock(&screen_lock);
     }
-    int answer=down&HidNpadButton_A?1:down&HidNpadButton_B?question?2:3:-1;
-    if (answer>0) drawn[0]=0;
+    int answer=down&HidNpadButton_A?1:down&HidNpadButton_B?yes_no?2:3:-1;
+    if (answer>0) drawn[0]=question[0][0]=0;
     return answer;
 }
 static int show(double);
@@ -292,8 +351,10 @@ static void write_reports(const Title *t,const char *error,const Settings *used)
         report_write(log,&report,error);
         fclose(log);
     }
-    if (!used->value[SET_LOG]) return;
     ReportContext x={PS3NX2_VERSION,PS3NX2_COMMIT,t->title,t->id,t->path,config};
+    unsigned number;
+    if (!history_add(ROOT,&report,error,&x,&number)) ps3_trace("Run history could not be written",0);
+    if (!used->value[SET_LOG]) return;
     if ((log=fopen(ROOT "last-run.json","w"))) { report_json(log,&report,error,&x); fclose(log); }
 }
 static void boot_title(void) {
@@ -309,7 +370,7 @@ static void boot_title(void) {
             fputs(title->boot_report,log);
             fclose(log);
         }
-        save_stage((unsigned)index,REPORT_REJECTED,title->diagnostic);
+        save_stage((unsigned)index,REPORT_REJECTED,title->diagnostic,0);
         return;
     }
     load_own(title);
@@ -317,7 +378,8 @@ static void boot_title(void) {
     int disc=title->disc[0]!=0;
     const GuestIO io={.present=present_guest,.present_rgba=present_rgba,.audio=play_guest,.pad=guest_pad,.rumble=guest_rumble,.dialog=guest_dialog,
         .budget=UINT64_MAX,.unbounded=1,.clock=guest_clock,.virtual_demos=!disc,.wall=guest_clock,.idle=guest_idle,.poll=guest_poll,
-        .gpu=active.value[SET_GRAPHICS]?NULL:gpu_drako_create,.gpu_scale=settings_number(&active,SET_RESOLUTION),
+        .gpu=active.value[SET_GRAPHICS]?NULL:make_gpu,.frame=active.value[SET_GRAPHICS] || active.value[SET_PRESENT] || active.value[SET_FILTER]==2?NULL:next_frame,
+        .spu_workers=settings_workers(&active,platform_cores()),.rsx_thread=active.value[SET_THREADS]!=0,.audio_thread=active.value[SET_THREADS]!=0,.gpu_fps=settings_number(&active,SET_DYNAMIC),.gpu_scale=settings_number(&active,SET_RESOLUTION),
         .ppu_interpreter=active.value[SET_PPU],.spu_interpreter=active.value[SET_SPU],.watchdog_us=(uint64_t)settings_number(&active,SET_WATCHDOG)*1000000,
         .volume=settings_number(&active,SET_VOLUME),.vram=settings_number(&active,SET_VRAM)<<20};
     audio_pages=settings_number(&active,SET_LATENCY);
@@ -326,14 +388,18 @@ static void boot_title(void) {
     memset(&live,0,sizeof live);
     live.at=live.frame=seconds();
     leaving=0;
+    ui.perf.count=0; question[0][0]=0;
     const char *err=guest_run_io(title->path,title->disc,&report,&io);
     report.audio_rate=audio_started?sink.rate:0; report.audio_gaps=(unsigned)sink.gaps;
     finish_audio(!err && report.exited);
+    platform_parallel_stop();
+    if (screen_taken) { screen_taken=0; if (!open_fb()) application_ended=1; }
     stop_rumble();
     write_reports(title,err,&active);
     ui.last=&report; ui.last_error=err; ui.last_title=title->title;
     report.tty[strcspn(report.tty,"\r\n")]=0;
-    save_stage((unsigned)index,report_stage(&report,err),report_outcome(&report,err));
+    save_stage((unsigned)index,report_stage(&report,err),report_outcome(&report,err),report.elapsed_us/1000000);
+    inspect();
     if (err) snprintf(ui.result[0],192,"%.180s",err);
     else if (report.exited) snprintf(ui.result[0],192,"Terminó con exit %u.  %.140s",(unsigned)report.exit_code,report.tty);
     else if (report.cancelled) snprintf(ui.result[0],192,"Detenido tras %u fotogramas.",report.frames);
@@ -387,6 +453,41 @@ static void diagnose(unsigned id) {
 }
 
 // ---- Navigation
+static void export_report(void) {
+    if (!ui.last) { activity("Todavía no hay ningún informe"); return; }
+    char name[96],out[256],key[64]="titulo"; time_t now=(time_t)platform_wall_time().seconds; struct tm *d=gmtime(&now);
+    for (unsigned i=0;i<ui.count;i++) if (ui.last_title==ui.titles[i].title) title_key(ui.titles+i,key);
+    strftime(name,24,"%Y%m%d-%H%M%S",d);
+    char full[128]; snprintf(full,sizeof full,"%s-%s",key,name);
+    static const char *const files[]={"last-run.txt","last-run.json","config.ini","PS3NX2-gpu.log","intro.txt"};
+    if (history_export(ROOT,full,files,5,out)) { activity("Informe exportado"); snprintf(ui.result[1],sizeof ui.result[1],"%.180s",out); } else activity("No se pudo exportar el informe");
+    ui.tab=TAB_TESTS; // its panel shows the message
+}
+static void search(void) {
+    SwkbdConfig k; char text[32]="";
+    if (ui.search[0]) { ui.search[0]=0; ui.item[ui.tab]=0; activity("Búsqueda borrada"); return; }
+    if (R_FAILED(swkbdCreate(&k,0))) { activity("El teclado no está disponible"); return; }
+    swkbdConfigMakePresetDefault(&k); swkbdConfigSetHeaderText(&k,"Buscar un título o identificador"); swkbdConfigSetStringLenMax(&k,sizeof text-1);
+    if (R_SUCCEEDED(swkbdShow(&k,text,sizeof text))) { snprintf(ui.search,sizeof ui.search,"%s",text); ui.item[ui.tab]=0; }
+    swkbdClose(&k);
+}
+static void mark_title(void) { // only the user can say that a title reached a menu or can be played
+    int i=aurora_selected(&ui);
+    if (i<0) return;
+    Record *r=ui.record+i;
+    if (r->stage<REPORT_DRAWS+1) { activity("Solo se puede marcar un título cuya última ejecución haya dibujado"); return; }
+    r->mark=(uint8_t)((r->mark+1)%4);
+    record_save(r,ROOT,ui.titles+i);
+    activity(r->mark?"Estado marcado a mano. Púlsalo otra vez para cambiarlo.":"Marca retirada");
+}
+static void favorite(void) {
+    int i=aurora_selected(&ui);
+    if (i<0) return;
+    ui.record[i].favorite=!ui.record[i].favorite;
+    record_save(ui.record+i,ROOT,ui.titles+i);
+    unsigned at[CATALOG_MAX],n=aurora_titles(&ui,ui.tab,at);
+    for (unsigned k=0;k<n;k++) if (at[k]==(unsigned)i) ui.item[ui.tab]=k; // follow it to its new place
+}
 static void change(int by) {
     unsigned i=ui.item[TAB_SETTINGS];
     Settings *s=ui.editing?&ui.own:&ui.global;
@@ -416,7 +517,12 @@ static void input(u64 k) {
         int by=k&HidNpadButton_AnyRight?1:-1;
         if (ui.tab==TAB_SETTINGS) change(by);
         else if (n) *at=(unsigned)(((int)*at+by+(int)n)%(int)n);
-    } else if (k&HidNpadButton_A) activate();
+    } else if (library && k&HidNpadButton_ZL) favorite();
+    else if (library && k&HidNpadButton_ZR) { if (++ui.sort==SORTS) { ui.sort=SORT_NAME; ui.favorites=!ui.favorites; } *at=0; }
+    else if (library && k&HidNpadButton_StickL) search();
+    else if (library && k&HidNpadButton_StickR) mark_title();
+    else if (ui.tab==TAB_REPORT && k&HidNpadButton_X) export_report();
+    else if (k&HidNpadButton_A) activate();
     else if (k&HidNpadButton_B) { if (ui.editing) { ui.tab=demo_tab(ui.editing-1); ui.editing=0; } }
     else if (k&HidNpadButton_X) {
         if (library) ui.list=!ui.list;
@@ -425,6 +531,7 @@ static void input(u64 k) {
         int index=aurora_selected(&ui);
         if (library && index>=0) { load_own(ui.titles+index); ui.editing=index+1; ui.tab=TAB_SETTINGS; ui.item[TAB_SETTINGS]=0; }
     } else if (k&HidNpadButton_Minus && library) { scan_files(); activity("Biblioteca actualizada"); }
+    if (ui.tab<=TAB_DEMOS) inspect();
 }
 static int touch(void) { // 1 when something changed
     static int held;

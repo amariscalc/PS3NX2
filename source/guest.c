@@ -6,6 +6,7 @@
 #include "platform.h"
 #include "gpu.h"
 #include "host_lock.h"
+#include "pace.h"
 #include "image_decode.h"
 #include "ppu_jit.h"
 #include "raw_spu.h"
@@ -146,6 +147,7 @@ typedef struct {
     struct Crew *crew;
     struct Engine *engine;
     struct Mixer *mixer;
+    Pace pace; uint64_t draw_us,draw_begin; // dynamic resolution: drawing time of this frame, start of the current stretch
     uint64_t shared_time; // guest_now for the other threads in virtual time
     struct SpuSystem *spus;
     struct Spurs *spurs[4];
@@ -169,6 +171,7 @@ static void engine_hold(Session *);
 static void engine_release(Session *);
 static void engine_stop(Session *);
 static void engine_drain(Session *);
+static void engine_report(Session *);
 static uint64_t engine_passes(Session *);
 static uint64_t engine_methods(Session *);
 static PpuStatus rsx_advance(Session *,unsigned,RsxStatus *);
@@ -408,6 +411,7 @@ static void live_report(Session *s) {
         r->spu_blocks=sj->blocks; r->spu_inlined=sj->inlined; r->spu_called=sj->called;
     }
     if (s->rsx) { r->vram_bytes=s->rsx->vram_size; if (rsx_gpu_stats(s->rsx)) { static GpuStats kept; kept=*(const GpuStats*)rsx_gpu_stats(s->rsx); r->gpu_stats=&kept; } }
+    engine_report(s);
     r->spu_groups_running=0;
     for (unsigned i=0;s->spus && i<GROUPS;i++) if (s->spus->group[i] && s->spus->group[i]->state==G_RUNNING) {
         ++r->spu_groups_running;
