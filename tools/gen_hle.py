@@ -67,6 +67,10 @@ KNOWN = {0x21ac3697,0x2a6fba9c,0x93806525,0x15bae46b,0xe315a0b2,0xa53d12ae,0xdc0
     0x5909e3c4,0x831d70a5,0x5b162b7f,0xc3e14cbe,0x718bf5f8,0x4d5ff8e2,0x2cb51f0d,0x7de6dced,0xef3efa34,0xa397d042}
 # Functions whose behaviour covers only part of the original. Everything else in TABLE is complete.
 PARTIAL = {
+    "cellSpursInitialize":"tasksets only: no kernel image, handler threads or trace","cellSpursInitializeWithAttribute":"tasksets only: no kernel image, handler threads or trace","cellSpursInitializeWithAttribute2":"16 workloads instead of 32",
+    "cellSpursWakeUp":"instances never sleep","cellSpursGetSpuThreadId":"identifiers are not LV2 threads","cellSpursGetSpuThreadGroupId":"identifier is not an LV2 group","cellSpursAttributeSetSpuThreadGroupType":"recorded only",
+    "cellSpursAttributeSetNamePrefix":"recorded only","cellSpursTasksetAttributeSetName":"recorded only","cellSpursAttachLv2EventQueue":"no priority over other ports",
+
 **{n:"blocks go straight to the output, one port at a time" for n in ("cellAudioAddData","cellAudioAdd2chData","cellAudioAdd6chData")},
 **{n:"disc titles only, no installed data or patches" for n in ("cellGameBootCheck","cellGamePatchCheck","cellGameDataCheck","cellGameContentPermit","cellGameGetSizeKB")},
 **{n:"the console always reports offline" for n in ("cellNetCtlGetState","cellNetCtlGetInfo","cellNetCtlAddHandler","cellNetCtlDelHandler")},

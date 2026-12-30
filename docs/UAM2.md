@@ -5,7 +5,7 @@ PS3NX2 uses the pinned [UAM2](https://github.com/ouncebrew/uam2) revision
 fixed original SPIR-V compute module to DKSH through the official
 `uam2rt_compile_spirv` API. It releases the compiler output and log using
 `free`, balances init/exit, and checks container layout. This is not
-RSX shader translation or GPU shader execution.
+RSX shader translation, which docs/RSX.md describes.
 
 ## Building the dependency
 

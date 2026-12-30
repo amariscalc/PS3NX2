@@ -128,6 +128,11 @@ static void block_texel(unsigned format,const uint8_t *b,unsigned x,unsigned y,f
 }
 static float linear(float c) { return c<=.04045f?c/12.92f:powf((c+.055f)/1.055f,2.4f); }
 void rsx_texel(const RsxTexture *t,unsigned level,unsigned slice,unsigned x,unsigned y,float out[4]) {
+    if (t->format==A8R8G8B8 && !level && !slice && !t->srgb && (!t->remap || (t->remap&0xffff)==0xaae4) && t->dimension==2) { // most texels read are these
+        const uint8_t *p=t->data+(t->swizzled?(size_t)rsx_morton(x,y,t->width,t->height)*4:(size_t)y*(t->pitch?t->pitch:t->width*4)+4*(size_t)x);
+        out[0]=unorm(p[1],255); out[1]=unorm(p[2],255); out[2]=unorm(p[3],255); out[3]=unorm(p[0],255);
+        return;
+    }
     size_t at; unsigned w=1,h=1,pitch=0;
     rsx_level(t,level,t->dimension==3?0:slice,&at,&w,&h,&pitch);
     float c[4]={0,0,0,1}; // red green blue alpha

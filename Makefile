@@ -6,8 +6,10 @@ endif
 TOPDIR ?= $(CURDIR)
 include $(DEVKITPRO)/libounce/switch2_rules
 TARGET := PS3NX2
-APP_VERSION := 0.5.0-alpha.15
-DEFINES += -DPS3NX2_VERSION=\"$(APP_VERSION)\"
+APP_VERSION := 0.5.0-alpha.16
+# Shown in the reports of every run. Packaging in a container without git passes it in.
+COMMIT ?= $(shell git -c safe.directory='*' rev-parse --short=12 HEAD 2>/dev/null || echo unknown)
+DEFINES += -DPS3NX2_VERSION=\"$(APP_VERSION)\" -DPS3NX2_COMMIT=\"$(COMMIT)\"
 BUILD := build
 SOURCES := source
 DATA :=
@@ -21,7 +23,7 @@ KAIHEN_LIB := $(DEVKITPRO)/portlibs/switch2/lib/libkaihen.a
 WITH_KAIHEN ?= $(if $(wildcard $(KAIHEN_LIB)),1,0)
 UAM2_LOCAL_ARCHIVE := $(TOPDIR)/third_party/uam2/build-switch2/source/libuam2rt.a
 UAM2_ARCHIVE ?= $(if $(wildcard $(UAM2_LOCAL_ARCHIVE)),$(UAM2_LOCAL_ARCHIVE),$(DEVKITPRO)/portlibs/switch2/lib/libuam2rt.a)
-BUILD_CONFIG := version=$(APP_VERSION);rpcs3=$(WITH_RPCS3);drako3d=$(WITH_DRAKO3D);uam2=$(WITH_UAM2);kaihen=$(WITH_KAIHEN);archive=$(if $(filter 1,$(WITH_UAM2)),$(UAM2_ARCHIVE))
+BUILD_CONFIG := version=$(APP_VERSION);commit=$(COMMIT);rpcs3=$(WITH_RPCS3);drako3d=$(WITH_DRAKO3D);uam2=$(WITH_UAM2);kaihen=$(WITH_KAIHEN);archive=$(if $(filter 1,$(WITH_UAM2)),$(UAM2_ARCHIVE))
 ifeq ($(WITH_RPCS3),1)
 INCLUDES += third_party/rpcs3 third_party/rpcs3/rpcs3
 DEFINES += -DPS3NX2_RPCS3
@@ -104,6 +106,7 @@ endif
 ifneq ($(WITH_KAIHEN),1)
 	@echo "libkaihen not found: building without native JIT (sudo dkp-pacman -S libkaihen)"
 endif
+	@rm -f $(TARGET).nro $(TARGET).nacp # a failed build must not leave an old NRO behind
 	@mkdir -p $@
 	@if ! test -f $@/.ps3nx2-config || [ "$$(cat $@/.ps3nx2-config)" != "$(BUILD_CONFIG)" ]; then \
 		rm -f $@/*.o $@/*.d $(TARGET).nro $(TARGET).elf $(TARGET).nacp; \

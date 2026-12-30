@@ -6,6 +6,7 @@
 #include <stdlib.h>
 #include <string.h>
 int main(int argc,char **argv) {
+    setvbuf(stdout,NULL,_IOLBF,0);
     const char *dir=argc>1?argv[1]:"/tmp";
     char path[256],text[512];
     Settings a,b;
@@ -32,6 +33,7 @@ int main(int argc,char **argv) {
     f=fopen(path,"w"); assert(f);
     ReportContext x={"test","0000","Títle \"x\"","ID","boot","none"};
     report_json(f,&r,error,&x); fclose(f);
+    if (argc>2) printf("  %s: %s, stage %d, %llu translated\n",argv[2],report_outcome(&r,error),report_stage(&r,error),(unsigned long long)r.native_steps);
     assert(argc<3 || (!r.native_steps && report_stage(&r,error)>=REPORT_LOADS));
     // Scaling: same size is a copy, constants stay constant, a ramp stays monotonic and centered
     static uint8_t in[64*36*4],out[1920*1080*4];

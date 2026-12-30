@@ -17,7 +17,7 @@ if [[ ${USE_SHADERS:-1} == 1 ]]; then
 else
     echo "Presentation test only: scissored clears"
 fi
-make -j4 WITH_DRAKO3D=1 WITH_RPCS3=1
+make -j4 WITH_DRAKO3D=1 WITH_RPCS3=1 ${COMMIT:+COMMIT="$COMMIT"} "$@"
 if [[ ${USE_SHADERS:-1} == 1 ]]; then
     python3 - <<'PY'
 from pathlib import Path

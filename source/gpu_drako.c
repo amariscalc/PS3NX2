@@ -1,12 +1,15 @@
 // SPDX-License-Identifier: MIT
-// GPU device on Drako3D. Shaders are SPIR-V compiled by libuam2rt, kept on the
-// SD card afterwards. Needs WITH_DRAKO3D=1 and WITH_UAM2=1.
+// GPU device on Drako3D, built with WITH_DRAKO3D=1. Compiled shaders come from the
+// SD card. New ones are compiled by libuam2rt when WITH_UAM2=1; without it their
+// SPIR-V is written to shaders/pending for tools/compile_shaders.sh on a computer.
 #include "gpu.h"
-#if defined(PS3NX2_DRAKO3D) && defined(PS3NX2_UAM2)
+#ifdef PS3NX2_DRAKO3D
 #include "rsx_spirv.h"
 #include <switch.h>
 #include <drako3d.h>
+#ifdef PS3NX2_UAM2
 #include <uam2rt.h>
+#endif
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -118,7 +121,6 @@ static int download(GpuDevice *d,GpuImage *m,void *data,size_t n) {
     memcpy(data,p,n); // the arena restarts, but nothing was written to it yet
     return 1;
 }
-static uint64_t hash(const uint32_t *w,size_t n) { uint64_t h=UINT64_C(14695981039346656037)^n; for (size_t i=0;i<n;i++) h=(h^w[i])*UINT64_C(1099511628211); return h^h>>31; }
 static void *cached(uint64_t key,size_t *size) {
     char path[96];
     snprintf(path,sizeof path,SHADERS "/%016llx.dksh",(unsigned long long)key);
@@ -131,16 +133,18 @@ static void *cached(uint64_t key,size_t *size) {
     *size=p?(size_t)n:0;
     return p;
 }
-static void keep(uint64_t key,const void *p,size_t n) {
+static void keep(uint64_t key,const char *end,const void *p,size_t n) {
     char path[96],part[96];
-    mkdir(SHADERS,0777);
-    snprintf(path,sizeof path,SHADERS "/%016llx.dksh",(unsigned long long)key); snprintf(part,sizeof part,SHADERS "/%016llx.tmp",(unsigned long long)key);
+    mkdir(SHADERS,0777); mkdir(SHADERS "/pending",0777);
+    snprintf(path,sizeof path,SHADERS "/%016llx%s",(unsigned long long)key,end); snprintf(part,sizeof part,SHADERS "/%016llx.tmp",(unsigned long long)key);
+    if (*end=='-') snprintf(path,sizeof path,SHADERS "/pending/%016llx%s",(unsigned long long)key,end+1);
     FILE *f=fopen(part,"wb");
     if (!f) return;
     int ok=fwrite(p,1,n,f)==n;
     ok=!fclose(f) && ok;
     if (!ok || rename(part,path)) remove(part);
 }
+#ifdef PS3NX2_UAM2
 // The compiler recurses deeply, so it gets a stack of its own.
 typedef struct { Drako *device; const uint32_t *words; size_t count,size; int fragment; void *data; char *log; } Compile;
 static void compile_thread(void *user) {
@@ -148,12 +152,14 @@ static void compile_thread(void *user) {
     if (!c->device->compiler) c->device->compiler=uam2rt_init();
     if (c->device->compiler) c->data=uam2rt_compile_spirv(c->words,c->count,c->fragment?Uam2rtStage_Fragment:Uam2rtStage_Vertex,"main",NULL,0,&c->size,&c->log);
 }
+#endif
 static GpuProgram *program(GpuDevice *d,int fragment,const uint32_t *w,size_t words,const char **error) {
     Drako *v=(Drako*)d;
-    uint64_t key=hash(w,words)^(unsigned)fragment;
+    uint64_t key=rsx_spirv_key(w,words,fragment);
     size_t size=0;
     uint8_t *data=cached(key,&size);
     if (!data) {
+#ifdef PS3NX2_UAM2
         Compile c={v,w,words,0,fragment,NULL,NULL};
         Thread t;
         if (R_FAILED(threadCreate(&t,compile_thread,&c,NULL,8<<20,0x2c,-2))) { *error="shader compiler thread"; return NULL; }
@@ -162,7 +168,12 @@ static GpuProgram *program(GpuDevice *d,int fragment,const uint32_t *w,size_t wo
         data=c.data; size=c.size;
         if (c.log) ps3_trace(c.log,0);
         free(c.log);
-        if (data) keep(key,data,size);
+        if (data) keep(key,".dksh",data,size);
+#else
+        keep(key,fragment?"-.frag.spv":"-.vert.spv",w,words*4);
+        *error="shader not compiled yet";
+        return NULL;
+#endif
     }
     *error="shader compiler";
     if (!data) return NULL;
@@ -310,7 +321,9 @@ static void destroy(GpuDevice *d) {
     DkMemBlock all[]={v->commands,v->arena,v->tables,v->counters};
     for (unsigned i=0;i<4;i++) if (all[i]) dkMemBlockDestroy(all[i]);
     if (v->device) dkDeviceDestroy(v->device);
+#ifdef PS3NX2_UAM2
     if (v->compiler) uam2rt_exit();
+#endif
     free(v);
 }
 GpuDevice *gpu_drako_create(void) {

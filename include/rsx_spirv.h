@@ -14,5 +14,7 @@ typedef struct { float alpha_ref,height,window[2],fog[4],scale[16][4],literal[RS
 // Both return a malloc'ed module, or NULL with a reason.
 uint32_t *rsx_spirv_vertex(const RsxProgram *,const RsxShaderKey *,size_t *words,const char **error);
 uint32_t *rsx_spirv_fragment(const RsxProgram *,const RsxShaderKey *,size_t *words,const char **error);
+// Name of a compiled module on disk, shared by the console and the packaging tools.
+static inline uint64_t rsx_spirv_key(const uint32_t *w,size_t n,int fragment) { uint64_t h=UINT64_C(14695981039346656037)^n; for (size_t i=0;i<n;i++) h=(h^w[i])*UINT64_C(1099511628211); return (h^h>>31)^(unsigned)fragment; }
 // Bindings. Vulkan: set 0 with fragment resources first; UAM2: one namespace per stage and kind.
 enum { RSX_VK_FRAGMENT_UBO=0, RSX_VK_VERTEX_UBO=1, RSX_VK_FRAGMENT_TEXTURE=2, RSX_VK_VERTEX_TEXTURE=18 };

@@ -101,7 +101,7 @@ suite() {
     $run "$dir/test_mesh" "$g"/{mesh,wide,array,point,badtex,badindex}.elf "$g"/{STRIP,FAN,QUADS}.ELF
     if [[ -x "$tmp/ppc/title.elf" || -f "$tmp/ppc/title.elf" ]]; then $run "$dir/test_runtime" "$tmp/ppc"; fi
     program "${b[@]}" test_settings "$@"
-    $run "$dir/test_settings" "$g" "$g/demo.elf"
+    $run "$dir/test_settings" "$g" "$g/MEMORY.ELF"
     python3 -m json.tool "$g/report.json" >/dev/null
     program "${b[@]}" test_dma "$@"
     python3 tools/spu_demo.py "$g/SPUDMA.ELF"
@@ -188,7 +188,7 @@ python3 -B tests/test_pack.py
 "${CC:-cc}" "${cflags[@]}" -DPS3NX2_VERSION='"preview"' -DPS3NX2_DRAKO3D -DPS3NX2_SHADERS \
     source/aurora.c tests/preview_aurora.c $(sed "s,[^ ]*,$tmp/portable/&.o,g" source/core.list) "$tmp"/portable/{catalog,report}.o -lm -o "$tmp/preview"
 for frame in "1 0" "2.2 0" "2.9 0" "4 0" "4 1" "4 101" "4 72" "4 3" "4 13" "4 23" "4 33" "4 43" "4 53" "4 4" "4 5"; do
-    "$tmp/preview" $frame "" "$tmp/portable/guest/demo.elf" > "$tmp/frame"
+    "$tmp/preview" $frame "" "$tmp/portable/guest/MEMORY.ELF" > "$tmp/frame"
     test "$(wc -c < "$tmp/frame")" -eq 8294400
 done
 echo "PASS: Aurora opening, transition, every section and touch mapping"
