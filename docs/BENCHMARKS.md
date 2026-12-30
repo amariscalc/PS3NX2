@@ -2,37 +2,53 @@
 
 Measured on one virtual machine with two x86-64 cores, the same day, the same guest programs and the same compiler flags for both versions. ARM64 figures come from QEMU user emulation: only the ratio between versions means something, and floating point is dominated by QEMU's software arithmetic. **None of these numbers was taken on a console.**
 
-## PPU recompiler, ARM64 under QEMU, MIPS, best of three
+## PPU recompiler, ARM64 under QEMU, MIPS, best of five
 
-| Program | alpha.16 | alpha.17 | Ratio |
+| Program | alpha.17 | alpha.18 | Ratio |
 | --- | ---: | ---: | ---: |
-| BENCH.ELF (59.1 M instructions, mixed) | 171.7 | 218.4 | 1.27 |
-| Checksum loop | 341.2 | 760.5 | 2.23 |
-| Sieve | 237.7 | 562.3 | 2.37 |
-| Mandelbrot, double precision | 143.3 | 185.0 | 1.29 |
-| AltiVec | 81.6 | 130.4 | 1.60 |
-| Recursive calls | 244.8 | 474.5 | 1.94 |
+| BENCH.ELF (59.1 M instructions, mixed) | 216.2 | 216.7 | 1.00 |
+| Checksum loop | 747.3 | 783.7 | 1.05 |
+| Sieve | 562.1 | 555.5 | 0.99 |
+| Mandelbrot, double precision | 184.4 | 188.8 | 1.02 |
+| AltiVec | 130.2 | 129.7 | 1.00 |
+| Recursive calls | 467.4 | 504.6 | 1.08 |
 
-## Software RSX, x86-64, serial emulation, frames per second
+**The target of a clearly faster PPU recompiler was not reached.** The mixed program is dominated by the software floating point of QEMU, which the shorter code for checks, copies and vector addresses does not touch. Whether that code helps on a processor with real floating point has to be measured on the console.
 
-| Program | alpha.16 | alpha.17 | Ratio |
-| --- | ---: | ---: | ---: |
-| MESH.ELF (256 x 144) | 795 | 1,421 | 1.79 |
-| SHADER.ELF (1280 x 720) | 17.2 | 27.7 | 1.61 |
-| ARENA.ELF (1280 x 720) | 13.0 | 23.7 | 1.82 |
+## SPU, ARM64 under QEMU
 
-MESH.ELF ran at 1,902 frames per second in alpha.15. That renderer recognized a few fixed programs and never executed the fragment microcode, so its speed is not recovered in full.
+Blocks of code are found again when a task system reloads them. Time for the same program before and after that change, one PPU lane off:
 
-## Threads, x86-64, two cores
-
-| Measurement | One thread | With threads |
+| Program | Before | After |
 | --- | ---: | ---: |
-| SPUPARALLEL, four SPUs, two workers | about 40 ms | about 24 ms |
-| SHADER.ELF, RSX on its own thread, real clock | 26.6 fps | 21.7 fps |
-| ARENA.ELF, RSX on its own thread, real clock | 23.8 fps | 20.4 fps |
-| GAMEENGINE.ELF, RSX thread and two SPU workers, real clock | 17.7 fps | 15.7 fps |
+| mars_schedule (PSL1GHT) | 19.9 s | 6.5 s |
+| marsjq (PSL1GHT) | not finished in 25 s | 11.4 s |
 
-SPU workers scale. The RSX thread **loses 11 to 18 % on this machine with the software renderer**: the renderer already occupies both cores, and the emulation thread now competes with it. The separation is meant for the GPU backend, where the RSX thread mostly waits, and for a processor with more cores. Whether it wins on the console has to be measured there; *Núcleos: Un hilo* is the comparison.
+The share of translated instructions is in [SPU](SPU.md).
+
+## Software RSX, x86-64, serial emulation, frames per second, best of three
+
+| Program | alpha.17 | alpha.18 |
+| --- | ---: | ---: |
+| ARENA.ELF (1280 x 720) | 23.5 | 23.6 |
+| SHADER.ELF (1280 x 720) | 26.5 | 27.5 |
+
+No change beyond the noise of the measurement.
+
+## Guest PPU threads, x86-64, two cores
+
+PPULANES splits the same amount of work per thread:
+
+| Guest threads | No lane | One lane |
+| --- | ---: | ---: |
+| 1 | 11.3 ms | 11.0 ms |
+| 2 | 22.2 ms | 11.6 ms |
+| 4 | 44.3 ms | 22.6 ms |
+
+## Shaders and scaling
+
+- Compiling a shader module with the pinned UAM2: about 13 ms each on the PC. Not measured on the console.
+- FSR 1 on the CPU: 30 to 48 ms per frame on the PC. The GPU version has only run on a software Vulkan driver, whose speed says nothing about a GPU, so no time is given.
 
 ## How to repeat
 

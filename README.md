@@ -202,12 +202,12 @@ After the opening, `intro.txt` records mean CPU rendering and framebuffer submis
 
 Same computer, same programs, both versions measured on the same day. ARM64 figures run under QEMU, so only the ratio is meaningful. [All results and how to repeat them](docs/BENCHMARKS.md), including the case where threads are slower.
 
-| Measurement | alpha.16 | alpha.17 |
+| Measurement | alpha.17 | alpha.18 |
 | --- | ---: | ---: |
-| BENCH.ELF, PPU recompiler, ARM64 under QEMU | 171.7 MIPS | 218.4 MIPS |
-| Integer loops and calls, same conditions | 238 to 341 MIPS | 475 to 761 MIPS |
-| MESH.ELF, software RSX, x86-64 | 795 fps | 1,421 fps |
-| ARENA.ELF at 720p, software RSX, x86-64 | 13.0 fps | 23.7 fps |
+| BENCH.ELF, PPU recompiler, ARM64 under QEMU | 216.2 MIPS | 216.7 MIPS |
+| Two guest PPU threads, two host cores, x86-64 | 22.2 ms | 11.6 ms |
+| GAMEENGINE, SPU instructions that run translated | 63 % | 97 % |
+| ARENA.ELF at 720p, software RSX, x86-64 | 23.5 fps | 23.6 fps |
 
 Run `BENCH.ELF` on the console and read `ppu_mips` in the report for real numbers.
 
