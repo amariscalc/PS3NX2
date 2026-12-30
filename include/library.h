@@ -5,7 +5,7 @@
 #include "catalog.h"
 #include "report.h"
 typedef struct { uint8_t stage,mark,favorite; unsigned runs; uint64_t last_run,seconds; char outcome[96]; } Record;
-// stage: ReportStage + 1 as observed. mark: set by the user, 1 menu, 2 in game, 3 playable, never by the emulator
+// stage: ReportStage + 1 as observed. mark: set by the user, 1 menu, 2 in game, 3 playable, 4 intro, never by the emulator
 typedef enum { SORT_NAME, SORT_RECENT, SORT_TIME, SORT_STATE, SORTS } LibrarySort;
 extern const char *const library_sorts[SORTS];
 void title_key(const Title *,char out[64]);                     // file name for everything that belongs to a title

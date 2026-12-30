@@ -25,7 +25,7 @@ build() {
     local dir=$1 cc=$2 cxx=$3 full=$4; shift 4
     mkdir -p "$dir"
     local define=(); [[ $full == 1 ]] && define=(-DPS3NX2_RPCS3)
-    for unit in "${core[@]}" catalog report library platform_probe; do
+    for unit in "${core[@]}" catalog report library compat platform_probe; do
         "$cc" "${cflags[@]}" "${define[@]}" "$@" -c "source/$unit.c" -o "$dir/$unit.o"
     done
     if [[ $full == 1 ]]; then
@@ -41,7 +41,7 @@ program() {
     local dir=$1 cc=$2 cxx=$3 full=$4 name=$5; shift 5
     "$cc" "${cflags[@]}" "$@" -Itests -c "tests/$name.c" -o "$dir/$name.main.o"
     local objects=("$dir/$name.main.o")
-    for unit in "${core[@]}" catalog report library platform_probe; do objects+=("$dir/$unit.o"); done
+    for unit in "${core[@]}" catalog report library compat platform_probe; do objects+=("$dir/$unit.o"); done
     if [[ $full == 1 ]]; then
         objects+=("$dir"/{rpcs3_ppu,rpcs3_platform,rpcs3_spu,rpcs3_platform_tid}.o)
         "$cxx" "${objects[@]}" "$@" -lm -o "$dir/$name"
@@ -60,7 +60,7 @@ suite() {
     build "${b[@]}" "$@"
     for name in test_ppu test_platform test_jit test_ppu_jit test_labs test_guest test_core40 test_catalog test_iso test_imports test_display \
                 test_triangle test_audio test_sync test_pulse test_mesh test_layout test_runtime \
-                test_threads test_half test_audio_sink test_upscale test_library; do
+                test_threads test_half test_audio_sink test_upscale test_library test_shaders; do
         program "${b[@]}" "$name" "$@"
     done
     local g="$dir/guest" ; mkdir -p "$g"
@@ -132,13 +132,14 @@ suite() {
             FIRMWARE=1 $run "$dir/test_labs" "$tmp/labs/MODULES.elf" | tee "$tmp/modules"; grep -q "text from the firmware" "$tmp/modules"
         fi
         # The same programs with workers, RSX thread and audio thread: every frame and every result as in the serial run
-        if [[ -z $run ]]; then SPU_WORKERS=3 THREADS=1 "$dir/test_labs" ${labs[@]}; fi
+        if [[ -z $run ]]; then SPU_WORKERS=3 THREADS=1 "$dir/test_labs" ${labs[@]}; LANES=2 SPU_WORKERS=3 THREADS=1 "$dir/test_labs" ${labs[@]}; fi
         ROUNDS=${run:+1} LIMIT=${run:+12} threads_check "$run" "$dir" "$tmp"/labs/{CELL,SPURS,SPURSJOBS,SHADER,MEMSTRESS}.elf "$g"/{mesh,DISPLAY,QUADS,PULSE}.*
     fi
     $run "$dir/test_half"
     $run "$dir/test_audio_sink"
     $run "$dir/test_upscale"
     $run "$dir/test_library" "$g"
+    $run "$dir/test_shaders"
     if [[ $full == 1 ]]; then
         python3 -B tests/check_opcodes.py "$upstream"
         "$cxx" -std=gnu++23 -O2 -Iinclude "$@" tests/test_rpcs3_fields.cpp \
@@ -191,6 +192,7 @@ fi
 if [[ -f /usr/include/vulkan/vulkan.h ]]; then
     objects=(); for unit in "${core[@]}"; do objects+=("$tmp/portable/$unit.o"); done
     "${CC:-cc}" "${cflags[@]}" tests/test_rsx_gpu.c tests/gpu_vulkan.c "${objects[@]}" -lvulkan -lm -o "$tmp/rsx-gpu"
+    "${CC:-cc}" "${cflags[@]}" tests/test_gpu_upscale.c tests/gpu_vulkan.c "${objects[@]}" -lvulkan -lm -o "$tmp/gpu-upscale" && "$tmp/gpu-upscale"
     g="$tmp/portable/guest" rc=0
     if command -v spirv-val >/dev/null; then mkdir -p "$tmp/spirv"; export SPIRV_VAL="$tmp/spirv"; fi
     python3 tools/display_demo.py "$g/triangle.elf" --triangle
@@ -204,7 +206,7 @@ if [[ ${SANITIZE:-1} == 1 ]] && compgen -G "$tmp/labs/*.elf" >/dev/null; then
     checked() { # <directory> <flags> <test>
         mkdir -p "$1"
         local objects=()
-        for unit in "${core[@]}" catalog report library platform_probe; do "${CC:-cc}" -std=c11 -ffp-contract=off -D_DEFAULT_SOURCE -O1 -g -w -Iinclude $2 -c "source/$unit.c" -o "$1/$unit.o"; objects+=("$1/$unit.o"); done
+        for unit in "${core[@]}" catalog report library compat platform_probe; do "${CC:-cc}" -std=c11 -ffp-contract=off -D_DEFAULT_SOURCE -O1 -g -w -Iinclude $2 -c "source/$unit.c" -o "$1/$unit.o"; objects+=("$1/$unit.o"); done
         "${CC:-cc}" -std=c11 -D_DEFAULT_SOURCE -O1 -g -w -Iinclude -Itests $2 "tests/$3.c" "${objects[@]}" -lm -o "$1/$3"
     }
     checked "$tmp/asan" "-fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-sanitize=alignment" test_fuzz

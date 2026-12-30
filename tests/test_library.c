@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MIT
 #include "library.h"
+#include "compat.h"
+#include <sys/stat.h>
 #include <assert.h>
 #include <stdlib.h>
 #include <sys/stat.h>
@@ -38,6 +40,17 @@ int main(int argc,char **argv) {
     assert(history_export(root,"BLUS30099-test",files,3,out)); f=fopen(out,"r"); assert(f); fseek(f,0,SEEK_END); assert(ftell(f)>2000); fclose(f);
     static PerfLog p; for (unsigned i=0;i<PERF_SAMPLES+10;i++) { PerfSample s={.fps=(float)i}; perf_add(&p,&s); }
     assert(perf_size(&p)==PERF_SAMPLES && perf_at(&p,0)->fps==10 && perf_at(&p,PERF_SAMPLES-1)->fps==PERF_SAMPLES+9);
+    // Compatibility entries: written after a run, exported, read by another console, and honest about evidence
+    static CompatEntry e,back; Record c={.stage=REPORT_DRAWS+1,.runs=2,.last_run=1000};
+    assert(compat_state(&c)==COMPAT_INIT && compat_state(&(Record){.stage=REPORT_LOADS+1})==COMPAT_LOADABLE && compat_state(&(Record){0})==COMPAT_DETECTED);
+    static GuestReport run; run.graphics="software"; run.frames=300; run.peak_bytes=1<<20; run.missing_count=1; run.missing[0]=(GuestMissing){.module="cellSpurs",.nid=0x12345678};
+    compat_fill(&e,t+1,&c,&run,&x,NULL,10); snprintf(e.error,sizeof e.error,"a \"quote\" and \\");
+    assert(e.fps==30 && !e.by_player && strstr(e.missing,"cellSpurs:12345678") && compat_save(root,t+1,&e) && compat_load(root,t+1,0,&back) && !memcmp(&e,&back,sizeof e));
+    snprintf(path,sizeof path,"%scompat.jsonl",root); assert(compat_export(root,path)==1);
+    char second[300]; snprintf(second,sizeof second,"%sother/",root); mkdir(second,0777);
+    assert(compat_import(second,path)==1 && compat_load(second,t+1,1,&back) && back.frames==300 && !compat_load(second,t+1,0,&back) && compat_export(second,path)==0);
+    f=fopen(path,"w"); fputs("{\"id\":\"BLUS30099\",\"title\":\"x\",\"state\":\"playable\",\"evidence\":\"emulator\"}\n{\"id\":\"../../x\",\"state\":\"boot\"}\nnoise\n{\"id\":\"BLUS30099\"\n",f); fclose(f);
+    assert(compat_import(second,path)==1 && !compat_load(second,&(Title){.id="BLUS30099"},1,&back)); // the escaped name stays inside, the claim without a player is refused
     snprintf(path,sizeof path,"rm -rf %s",root); assert(!system(path));
-    puts("PASS: library records, order, search, saves, history and performance log");
+    puts("PASS: library records, order, search, saves, history, compatibility database and performance log");
 }

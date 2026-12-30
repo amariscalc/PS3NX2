@@ -81,6 +81,7 @@ static int run_copy(void) {
 #endif
 #define ROOT "sdmc:/switch/PS3NX2/"
 #include "aurora.h"
+#include "compat.h"
 #include "gpu.h"
 #include "scale.h"
 #include "platform.h"
@@ -416,6 +417,11 @@ static void boot_title(void) {
     ui.last=&report; ui.last_error=err; ui.last_title=title->title;
     report.tty[strcspn(report.tty,"\r\n")]=0;
     save_stage((unsigned)index,report_stage(&report,err),report_outcome(&report,err),report.elapsed_us/1000000);
+    static CompatEntry entry; char config[512];
+    settings_text(&active,config,sizeof config);
+    ReportContext x={PS3NX2_VERSION,PS3NX2_COMMIT,title->title,title->id,title->path,config};
+    compat_fill(&entry,title,ui.record+index,&report,&x,err,(double)report.elapsed_us/1e6);
+    if (!compat_save(ROOT,title,&entry)) ps3_trace("Compatibility entry could not be written",0);
     inspect();
     if (err) snprintf(ui.result[0],192,"%.180s",err);
     else if (report.exited) snprintf(ui.result[0],192,"Terminó con exit %u.  %.140s",(unsigned)report.exit_code,report.tty);
@@ -484,6 +490,9 @@ static void export_report(void) {
     strftime(name,24,"%Y%m%d-%H%M%S",d);
     char full[128]; snprintf(full,sizeof full,"%s-%s",key,name);
     static const char *const files[]={"last-run.txt","last-run.json","config.ini","PS3NX2-gpu.log","intro.txt"};
+    mkdir(ROOT "export",0777); mkdir(ROOT "import",0777);
+    int read=compat_import(ROOT,ROOT "import/compat.jsonl"),known=compat_export(ROOT,ROOT "export/compat.jsonl"); // the database travels with the reports
+    if (read>0 || known>0) { char note[96]; snprintf(note,sizeof note,"Compatibilidad: %d fichas exportadas, %d leídas",known<0?0:known,read<0?0:read); ps3_trace(note,0); snprintf(ui.result[2],sizeof ui.result[2],"%s",note); }
     if (history_export(ROOT,full,files,5,out)) { activity("Informe exportado"); snprintf(ui.result[1],sizeof ui.result[1],"%.180s",out); } else activity("No se pudo exportar el informe");
     ui.tab=TAB_TESTS; // its panel shows the message
 }
@@ -500,7 +509,8 @@ static void mark_title(void) { // only the user can say that a title reached a m
     if (i<0) return;
     Record *r=ui.record+i;
     if (r->stage<REPORT_DRAWS+1) { activity("Solo se puede marcar un título cuya última ejecución haya dibujado"); return; }
-    r->mark=(uint8_t)((r->mark+1)%4);
+    static const uint8_t next[]={4,2,3,0,1}; // intro, menu, in game, playable
+    r->mark=next[r->mark<5?r->mark:0];
     record_save(r,ROOT,ui.titles+i);
     activity(r->mark?"Estado marcado a mano. Púlsalo otra vez para cambiarlo.":"Marca retirada");
 }

@@ -30,7 +30,7 @@ int record_load(Record *r,const char *root,const Title *t) {
         if (i==0) { unsigned s=(unsigned)strtoul(line,NULL,10); r->stage=s<=6?(uint8_t)s:0; }
         else if (i==1) snprintf(r->outcome,sizeof r->outcome,"%.95s",line);
         else if (sscanf(line,"%23[a-z_]=%llu",key,&v)==2) {
-            if (!strcmp(key,"mark") && v<4) r->mark=(uint8_t)v;
+            if (!strcmp(key,"mark") && v<5) r->mark=(uint8_t)v;
             else if (!strcmp(key,"favorite")) r->favorite=v!=0;
             else if (!strcmp(key,"runs")) r->runs=(unsigned)v;
             else if (!strcmp(key,"last_run")) r->last_run=v;
@@ -58,9 +58,10 @@ void record_run(Record *r,ReportStage stage,const char *outcome,uint64_t now,uin
     snprintf(r->outcome,sizeof r->outcome,"%.95s",outcome);
     if (stage<REPORT_DRAWS) r->mark=0; // a mark needs a run that still draws
 }
+static int mark_rank(const Record *r) { return r->mark==4?1:r->mark?r->mark+1:0; } // the intro comes before the menu
 const char *record_state(const Record *r) {
-    static const char *stages[]={"Detectado","Rechazado","Ejecutable reconocido","Carga iniciada","Salida gráfica","Dibuja","Ejecución completa"},*marks[]={"","Menú (marcado)","En juego (marcado)","Jugable (marcado)"};
-    return r->mark?marks[r->mark&3]:stages[r->stage<7?r->stage:0];
+    static const char *stages[]={"Detectado","Rechazado","Ejecutable reconocido","Carga iniciada","Salida gráfica","Dibuja","Ejecución completa"},*marks[]={"","Menú (marcado)","En juego (marcado)","Jugable (marcado)","Intro (marcado)"};
+    return r->mark?marks[r->mark<5?r->mark:0]:stages[r->stage<7?r->stage:0];
 }
 static int contains(const char *text,const char *want) {
     size_t n=strlen(want);
@@ -72,7 +73,7 @@ static int compare(const void *x,const void *y) {
     unsigned i=*(const unsigned*)x,j=*(const unsigned*)y;
     const Record *a=sort_records+i,*b=sort_records+j;
     if (a->favorite!=b->favorite) return b->favorite-a->favorite;
-    int64_t d=sort_by==SORT_RECENT?(int64_t)(b->last_run-a->last_run):sort_by==SORT_TIME?(int64_t)(b->seconds-a->seconds):sort_by==SORT_STATE?(b->mark*8+b->stage)-(a->mark*8+a->stage):0;
+    int64_t d=sort_by==SORT_RECENT?(int64_t)(b->last_run-a->last_run):sort_by==SORT_TIME?(int64_t)(b->seconds-a->seconds):sort_by==SORT_STATE?(mark_rank(b)*8+b->stage)-(mark_rank(a)*8+a->stage):0;
     if (d) return d<0?-1:1;
     int c=strcasecmp(sort_titles[i].title,sort_titles[j].title);
     return c?c:(i>j)-(i<j);
