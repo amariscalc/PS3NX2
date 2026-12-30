@@ -7,7 +7,7 @@ Tests compare PS3NX2 with other implementations. Where a comparison allows a dif
 | SPU `fma`, `fms`, `fnms`, against RPCS3's interpreter | 1 unit in the last place of the larger operand, 461 cases | The architecture fuses the operation. That interpreter rounds the product first | PS3NX2 follows the architecture |
 | SPU double precision (`dfa`, `dfm`, `dfma`, `frds` and relatives), against RPCS3's interpreter | 1 unit in the last place, 1,648 cases | That interpreter truncates everything. PS3NX2 uses the rounding mode of FPSCR, to nearest at the start of a program | PS3NX2 follows the architecture |
 | SPU `fi` | 1 unit in the last place, 42 cases | Interpolation done in fixed point here, in floating point there | Open: the exact result of the hardware is not documented to the last bit |
-| SPU `fm` | Nothing any more | Until alpha.16 a product that vanished could be −0 (57 cases). RPCS3, whose handling here comes from tests on consoles, returns +0 | **Was an error of PS3NX2, fixed in alpha.17** |
+| SPU `fm` | Nothing any more | Until alpha.16 a product that vanished could be −0 (57 cases). RPCS3 clears the sign on purpose | **Was an error of PS3NX2, fixed in alpha.17** |
 | PPU estimates (`fres`, `frsqrte`, `vrefp`, `vrsqrtefp`, `vexptefp`, `vlogefp`) | Not compared | The manuals give an error bound, not a value, and QEMU's processor uses other tables. PS3NX2 returns the value of the host mathematics | A title that hashes these results would differ from a console |
 | PPU division by zero and overflowed division | Destination not compared | Undefined by the architecture | Implementation defined |
 | FPSCR exception and class bits | Not compared | PS3NX2 keeps the rounding mode only | **Emulation gap**, listed as pending |

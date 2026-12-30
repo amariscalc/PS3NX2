@@ -103,6 +103,25 @@ unsigned long long title_saves(const char *root,const Title *t,unsigned *folders
     closedir(d);
     return total;
 }
+ShaderStore shader_store(const char *root,int clear) {
+    ShaderStore r={0};
+    for (int waiting=0;waiting<2;waiting++) {
+        char base[600]; snprintf(base,sizeof base,"%sshaders%s",root,waiting?"/pending":"");
+        DIR *d=opendir(base);
+        if (!d) continue;
+        for (struct dirent *e;(e=readdir(d));) {
+            const char *end=strrchr(e->d_name,'.');
+            if (!end || strcmp(end,waiting?".spv":".dksh")) continue;
+            char file[900]; struct stat st; snprintf(file,sizeof file,"%s/%.255s",base,e->d_name);
+            if (stat(file,&st)) continue;
+            if (waiting && clear && !remove(file)) continue;
+            if (waiting) ++r.pending; else ++r.ready;
+            r.bytes+=(unsigned long long)st.st_size;
+        }
+        closedir(d);
+    }
+    return r;
+}
 int history_add(const char *root,const GuestReport *r,const char *error,const ReportContext *x,unsigned *number) {
     char path[600]; unsigned n=0;
     snprintf(path,sizeof path,"%shistory",root); mkdir(path,0777);

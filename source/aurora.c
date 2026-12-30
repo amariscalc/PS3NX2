@@ -248,7 +248,7 @@ void aurora_free(void) {
 
 // ---- Sections. Coordinates are those of a 1280 x 720 screen.
 enum { LEFT=310, RIGHT=1218, GRID_X=214+13, GRID_Y=168, GRID_TOP=150, ROW=42, ROWS=7, SET_ROW=38, SET_ROWS=10, SET_TOP=146 };
-const char *const aurora_tests[TESTS]={"PPU y codificación","SPU: memoria local y canales","Cargador ELF","Plataforma","Copia GPU de 64 KiB","Presentación GPU"};
+const char *const aurora_tests[TESTS]={"PPU y codificación","SPU: memoria local y canales","Cargador ELF","Plataforma","Copia GPU de 64 KiB","Presentación GPU","Caché de shaders"};
 static const char *const sections[TABS]={"Biblioteca","Demos","Ajustes","Informe","Pruebas","Créditos"};
 static int demo(const Title *t) { return !t->disc[0] && !t->diagnostic[0]; }
 unsigned aurora_titles(const Aurora *ui,unsigned tab,unsigned out[CATALOG_MAX]) {
@@ -317,7 +317,7 @@ static void library(const Aurora *ui) {
     snprintf(shown,sizeof shown,"%s%s%s%s%s%s   %u / %u","Orden: ",library_sorts[ui->sort%SORTS],ui->favorites?"   Favoritos":"",ui->search[0]?"   Busca: ":"",ui->search,"",sel+1,n);
     text_right(RIGHT,122,620,shown,F_TEXT,QUIET);
     const Title *t=ui->titles+at[sel]; char line[640]; uint32_t color; const char *state=stage_name(ui->record+at[sel],&color);
-    soft(LEFT,500,RIGHT-LEFT,132,18,0);
+    soft(LEFT,516,RIGHT-LEFT,120,18,0);
     text(LEFT+24,526,600,t->title,F_HEAD,WHITE);
     text_right(RIGHT-24,526,260,state,F_BOLD,color);
     const Record *k=ui->record+at[sel];
@@ -430,19 +430,19 @@ static void report_view(const Aurora *ui) {
     }
 }
 static void tests_view(const Aurora *ui) {
-    static const char *about[TESTS]={"Aritmética, saltos y vectores sobre la consola","Instrucciones generadas con el codificador de RPCS3","Un ELF mínimo hasta su salida","Punteros, memoria, reloj, hilos y JIT","Se ejecuta aislada al volver a abrir PS3NX2","Triángulo o barras al volver a abrir PS3NX2"};
+    static const char *about[TESTS]={"Aritmética, saltos y vectores sobre la consola","Instrucciones generadas con el codificador de RPCS3","Un ELF mínimo hasta su salida","Punteros, memoria, reloj, hilos y JIT","Se ejecuta aislada al volver a abrir PS3NX2","Triángulo o barras al volver a abrir PS3NX2","Cuenta los compilados. Otra pulsación borra los pendientes"};
     for (unsigned i=0;i<TESTS;i++) {
         int y=GRID_TOP+(int)i*52,on=i==ui->item[TAB_TESTS];
         if (on) { soft(LEFT,y,RIGHT-LEFT,46,13,1); box(BOX_LINE,LEFT,y,RIGHT-LEFT,46,13,2,ACCENT,220); }
         icon(i<4?I_EMU:I_SET,0,LEFT+18,y+11,on?ACCENT:MUTED,255);
         text(LEFT+58,y+23,330,aurora_tests[i],F_BOLD,on?WHITE:MUTED); text(LEFT+400,y+23,500,i<4?about[i]:i==4 && ui->gpu[0]?ui->gpu:about[i],F_TEXT,QUIET);
     }
-    soft(LEFT,500,RIGHT-LEFT,132,18,0);
-    for (int j=0;j<3;j++) text(LEFT+24,532+j*34,860,ui->result[j],j?F_TEXT:F_BOLD,j?MUTED:WHITE);
+    soft(LEFT,516,RIGHT-LEFT,120,18,0);
+    for (int j=0;j<3;j++) text(LEFT+24,544+j*32,860,ui->result[j],j?F_TEXT:F_BOLD,j?MUTED:WHITE);
 }
 static void credits(void) {
     static const char *const lines[][2]={{"PS3NX2","@amariscalc"},{"Semántica de SPU, SPURS, LV2 y NID","RPCS3 y sus autores, GPL-2.0"},{"Interfaz Aurora","NUPlay, @amariscalc"},{"Consola, JIT y gráficos","libounce, libkaihen, Drako3D y UAM2"},
-        {"Herramientas","devkitPro, QEMU, Mesa"},{"Imágenes","stb_image, Sean Barrett"},{"Tipografías e iconos","Consulta docs/aurora y la carpeta licenses"}};
+        {"Herramientas","devkitPro, QEMU, Mesa"},{"Imágenes y escalado","stb_image, Sean Barrett. FSR 1, AMD"},{"Tipografías e iconos","Consulta docs/aurora y la carpeta licenses"}};
     for (unsigned i=0;i<sizeof lines/sizeof *lines;i++) { text(LEFT+16,170+(int)i*40,420,lines[i][0],F_BODY,MUTED); text(LEFT+440,170+(int)i*40,450,lines[i][1],F_BOLD,WHITE); }
     text(LEFT+16,480,880,"No incluye juegos, firmware ni claves. No está afiliado con Sony ni con Nintendo.",F_BODY,MUTED);
     text(LEFT+16,516,880,"Software libre, sin garantía. Código y licencias: github.com/amariscalc/PS3NX2",F_BODY,MUTED);

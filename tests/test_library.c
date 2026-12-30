@@ -2,6 +2,7 @@
 #include "library.h"
 #include <assert.h>
 #include <stdlib.h>
+#include <sys/stat.h>
 #include <string.h>
 int main(int argc,char **argv) {
     char root[256],path[600],out[256];
@@ -10,6 +11,12 @@ int main(int argc,char **argv) {
     strcpy(t[0].title,"Zeta"); strcpy(t[0].id,"BLUS30099"); strcpy(t[1].title,"alfa"); strcpy(t[1].id,"BLES00001"); strcpy(t[2].title,"Beta"); strcpy(t[2].path,"x/BETA DEMO.ELF"); strcpy(t[3].title,"Gamma"); strcpy(t[3].id,"BCJS30001");
     for (unsigned i=0;i<4;i++) assert(!record_load(r+i,root,t+i) && !strcmp(record_state(r+i),"Detectado"));
     assert(!strcmp(title_region(t),"América") && !strcmp(title_region(t+1),"Europa") && !*title_region(t+2) && !strcmp(title_region(t+3),"Japón"));
+    { // shaders: only what waits is removed
+        mkdir((snprintf(path,sizeof path,"%sshaders",root),path),0777); mkdir((snprintf(path,sizeof path,"%sshaders/pending",root),path),0777);
+        const char *files[]={"shaders/1.dksh","shaders/2.dksh","shaders/pending/3.frag.spv","shaders/pending/note.txt"};
+        for (unsigned i=0;i<4;i++) { snprintf(path,sizeof path,"%s%s",root,files[i]); FILE *f=fopen(path,"w"); fputs("12345",f); fclose(f); }
+        ShaderStore a=shader_store(root,0),b=shader_store(root,1),c=shader_store(root,0); assert(a.ready==2 && a.pending==1 && a.bytes==15 && b.ready==2 && !b.pending && !c.pending && c.bytes==10);
+    }
     n=library_order(t,r,4,SORT_NAME,0,"",at); assert(n==4 && at[0]==1 && at[1]==2 && at[2]==3 && at[3]==0);
     record_run(r,REPORT_DRAWS,"stopped",1000,60); r[0].mark=1; r[0].favorite=1; record_run(r+3,REPORT_LOADS,"missing import",2000,5);
     for (unsigned i=0;i<4;i++) assert(record_save(r+i,root,t+i));

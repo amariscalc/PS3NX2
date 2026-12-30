@@ -17,6 +17,8 @@ const char *record_state(const Record *);
 // Writes the visible titles to out: matching text (case and accents of ASCII ignored), favorites first.
 unsigned library_order(const Title *,const Record *,unsigned count,LibrarySort,int only_favorites,const char *search,unsigned out[CATALOG_MAX]);
 unsigned long long title_saves(const char *root,const Title *,unsigned *folders); // bytes under dev_hdd0 savedata whose folder starts with the identifier
+typedef struct { unsigned ready,pending; unsigned long long bytes; } ShaderStore;
+ShaderStore shader_store(const char *root,int clear); // compiled shaders, and SPIR-V that waits for a computer. clear removes only the latter
 // Run history: at most `keep` numbered pairs of .txt and .json, the oldest are replaced.
 enum { HISTORY_KEEP=30 };
 int history_add(const char *root,const GuestReport *,const char *error,const ReportContext *,unsigned *number);

@@ -447,6 +447,13 @@ static void diagnose(unsigned id) {
         snprintf(ui.result[2]+used,192-used,"    UAM2 %s",compiled?"OK":"FAIL");
 #endif
         return;
+    } else if (id==6) {
+        static double asked; double now=seconds(); int clear=asked && now-asked<6; asked=clear?0:now;
+        ShaderStore s=shader_store(ROOT,clear);
+        activity(clear?"Shaders pendientes borrados":"Caché de shaders");
+        snprintf(ui.result[1],192,"%u compilados, %u pendientes, %llu KiB",s.ready,s.pending,s.bytes/1024);
+        snprintf(ui.result[2],192,"%s",s.pending?"Compila los pendientes en el ordenador con tools/compile_shaders.sh":"");
+        return;
     } else { schedule(id==5); return; }
     snprintf(ui.result[0],192,"%s: %s",aurora_tests[id],ok?"PASS":"FAIL");
     ui.result[1][0]=ui.result[2][0]=0;

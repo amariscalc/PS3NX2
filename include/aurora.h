@@ -7,7 +7,7 @@
 #include "settings.h"
 enum { AURORA_W=1920, AURORA_H=1080 };
 enum { TAB_GAMES, TAB_DEMOS, TAB_SETTINGS, TAB_REPORT, TAB_TESTS, TAB_CREDITS, TABS };
-enum { REPORT_PAGES=7, REPORT_PERFORMANCE=1, TESTS=6 };
+enum { REPORT_PAGES=7, REPORT_PERFORMANCE=1, TESTS=7 };
 typedef struct {
     Title titles[CATALOG_MAX];
     Record record[CATALOG_MAX];
