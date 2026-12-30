@@ -4,6 +4,7 @@
 #include "report.h"
 #include "platform.h"
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 static uint32_t blocks; static int peak;
 static int audio(void *u,const int16_t *p) { (void)u; ++blocks; for (unsigned i=0;i<512;i++) { int v=p[i]<0?-p[i]:p[i]; if (v>peak) peak=v; } return 1; }
@@ -29,15 +30,16 @@ static uint64_t wall(void *u) { (void)u; return platform_microseconds(); }
 static void nap(void *u,uint32_t us) { (void)u; platform_sleep(us); }
 int main(int argc,char **argv) {
     int bad=0;
+    unsigned workers=getenv("SPU_WORKERS")?(unsigned)atoi(getenv("SPU_WORKERS")):0;
     for (int i=1;i<argc;i++) {
         static GuestReport r;
-        GuestIO io={.budget=400000000,.unbounded=1,.audio=audio,.present=present,.pad=strstr(argv[i],"PADS") || strstr(argv[i],"ARENA")?pad:NULL,.rumble=rumble,.clock=strstr(argv[i],"AUDIOSYNC")?wall:NULL,.idle=nap};
+        GuestIO io={.spu_workers=workers,.budget=400000000,.unbounded=1,.audio=audio,.present=present,.pad=strstr(argv[i],"PADS") || strstr(argv[i],"ARENA")?pad:NULL,.rumble=rumble,.clock=strstr(argv[i],"AUDIOSYNC")?wall:NULL,.idle=nap};
         polls=0; game=strstr(argv[i],"ARENA")!=NULL;
         const char *error=guest_run_io(argv[i],"/tmp",&r,&io);
         const char *name=strrchr(argv[i],'/');
         if (error || !r.exited || r.exit_code!=42) { ++bad; printf("FAIL %s\n",argv[i]); report_write(stdout,&r,error); if (r.spu_error) printf("spu_error=%s\n",r.spu_error); continue; }
-        printf("PASS: %-14s %s      %llu PPU, %llu SPU steps, %.0f%% / %.0f%% translated, %u DMA, %u atomics\n",name?name+1:argv[i],r.tty,(unsigned long long)r.steps,
-            (unsigned long long)r.spu.steps,r.steps?100.0*(double)r.native_steps/(double)r.steps:0,r.spu.steps?100.0*(double)r.spu.native_steps/(double)r.spu.steps:0,r.spu.dma_commands,r.spu.atomics);
+        printf("PASS: %-14s %s      %llu PPU, %llu SPU steps, %.0f%% / %.0f%% translated, %u DMA, %u atomics, %u workers\n",name?name+1:argv[i],r.tty,(unsigned long long)r.steps,
+            (unsigned long long)r.spu.steps,r.steps?100.0*(double)r.native_steps/(double)r.steps:0,r.spu.steps?100.0*(double)r.spu.native_steps/(double)r.spu.steps:0,r.spu.dma_commands,r.spu.atomics,r.spu_workers);
     }
     printf("      %u audio blocks, peak %d, %u rumble commands up to %d\n",blocks,peak,rumbles,big);
     return bad!=0;

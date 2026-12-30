@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // LV2 SPU services: images, thread groups, events and RawSPU management.
-// All SPUs run on the emulation thread in turns, which keeps runs repeatable.
+// crew.inc runs them on worker threads, or in turns on this one.
 enum { GROUPS=8, SPUS_PER_GROUP=8, IMAGES=16, SEGMENTS=32, SPU_QUEUES=32, SPU_PORTS=64, USABLE_SPUS=6 };
 enum { SEG_COPY=1, SEG_FILL=2, SEG_INFO=4 };
 enum { G_CREATED, G_INITIALIZED, G_RUNNING };
@@ -46,6 +46,7 @@ static void put16g(Ppu *,uint32_t,uint32_t);
 static int spurs_live(const Session *);
 static int spurs_ready(Session *);
 static PpuStatus spurs_slice(Session *,unsigned,unsigned *);
+static PpuStatus spurs_schedule(Session *,struct Spurs *,unsigned *);
 static void spurs_release(Session *);
 static uint32_t flag_set(Session *s,uint32_t id,uint64_t bits);
 
@@ -175,7 +176,9 @@ static void group_finish(SpuGroup *g,uint32_t cause,uint32_t status) {
         wake(t);
     }
 }
+#define DEFER(spu) do { if ((spu)->lane) { __atomic_store_n(&(spu)->deferred,1,__ATOMIC_RELEASE); return SPU_STALL; } } while (0)
 static SpuStatus spu_service(Spu *spu,uint32_t code) {
+    DEFER(spu);
     SpuThread *t=spu->user;
     Session *s=t->session;
     SpuGroup *g=t->group;
@@ -215,6 +218,7 @@ static SpuStatus spu_service(Spu *spu,uint32_t code) {
 }
 // Outbound interrupt mailbox writes of managed threads are service requests.
 static SpuStatus spu_request(Spu *spu,uint32_t value) {
+    DEFER(spu);
     SpuThread *t=spu->user;
     Session *s=t->session;
     unsigned code=value>>24;
@@ -235,6 +239,7 @@ static SpuStatus spu_request(Spu *spu,uint32_t value) {
     return SPU_OK;
 }
 // Local stores and signal registers of other SPUs, as seen through the MFC.
+static int remote_access(Spu *spu,Spu *to,uint32_t off,uint32_t size,uint32_t lsa,int put);
 static int spu_remote(Spu *spu,uint64_t address,uint32_t size,uint32_t lsa,int put) {
     Session *s=spu->memory.user;
     uint32_t ea=(uint32_t)address,off=ea&0xfffff;
@@ -246,6 +251,14 @@ static int spu_remote(Spu *spu,uint64_t address,uint32_t size,uint32_t lsa,int p
         if (slot<g->count) to=g->thread[slot]->spu;
     }
     if (!to) return 0;
+    if (!spu->lane) return remote_access(spu,to,off,size,lsa,put);
+    // Two SPUs may address each other, so a worker never waits for the second lock.
+    if (!host_try(spu_lock(to),spu->lane)) return -1;
+    int done=remote_access(spu,to,off,size,lsa,put);
+    host_unlock(spu_lock(to));
+    return done;
+}
+static int remote_access(Spu *spu,Spu *to,uint32_t off,uint32_t size,uint32_t lsa,int put) {
     if (off+size<=SPU_LS) {
         uint8_t block[16384];
         spu_ls_read(put?spu:to,put?lsa:off,block,size);
@@ -261,7 +274,13 @@ static int spu_remote(Spu *spu,uint64_t address,uint32_t size,uint32_t lsa,int p
     spu_ls_write(spu,lsa,b,4);
     return 1;
 }
-static uint64_t spu_timebase(Spu *spu) { Ppu c={.user=spu->memory.user}; return guest_timebase(&c); }
+static uint64_t spu_timebase(Spu *spu) {
+    Session *s=spu->memory.user;
+    Ppu c={.user=s};
+    if (!spu->lane || s->clock) return guest_timebase(&c);
+    uint64_t now=__atomic_load_n(&s->crew->time,__ATOMIC_RELAXED); // virtual time belongs to the emulation thread
+    return now/10*798+now%10*798/10;
+}
 static const SpuHooks managed_hooks={spu_service,spu_request,spu_remote,spu_timebase};
 static const SpuHooks raw_hooks={NULL,NULL,spu_remote,spu_timebase};
 static Spu *new_spu(Session *s,const SpuHooks *hooks) {
@@ -269,16 +288,19 @@ static Spu *new_spu(Session *s,const SpuHooks *hooks) {
     if (!spu) return NULL;
     if (!s->spu_jit && !(s->io && s->io->spu_interpreter)) s->spu_jit=spu_jit_create();
     spu->cache=spu_cache_create(s->spu_jit);
+    crew_start(s);
+    if (s->crew) { spu->shared=1; spu->stats=&spu->own; crew_merge(s,spu); spu->full=&s->crew->code_full; }
     spu->memory.user=s;
     spu->hooks=hooks;
     return spu;
 }
-static void free_spu(Spu *spu) { if (spu) { spu_cache_destroy(spu->cache); spu_destroy(spu); } }
+static void free_spu(Spu *spu) { if (spu) { Session *s=spu->memory.user; if (s->crew) { s->crew->count=0; crew_merge(s,spu); } spu_cache_destroy(spu->cache); spu_destroy(spu); } }
 static void free_group(SpuGroup *g) {
     for (unsigned i=0;i<g->count;i++) { free_spu(g->thread[i]->spu); free(g->thread[i]); }
     free(g);
 }
 static void spu_release(Session *s) {
+    crew_stop(s);
     spurs_release(s);
     for (unsigned i=0;i<5;i++) free_spu(s->raw[i]);
     if (s->spus) {
@@ -310,6 +332,7 @@ static uint32_t start_group(Ppu *c,Session *s,SpuGroup *g) {
         spu->r[1][0]=0x3fff0;
         spu->pc=t->image.entry&SPU_MASK;
         spu->state=SPU_RUNNING;
+        spu->deferred=spu->fault=spu->passes=0;
         t->exited=0;
         t->exit_status=0;
     }
@@ -329,7 +352,9 @@ static int spu_live(Session *s) {
 }
 // Gives every scheduled SPU one slice. Groups are gang scheduled by priority on
 // the SPUs that RawSPUs leave free, and equal priorities take turns.
+static PpuStatus crew_slice(Session *,int *);
 static PpuStatus spu_slice(Session *s,unsigned budget,int *progress) {
+    if (s->crew) return crew_slice(s,progress);
     SpuStats *stats=&s->report->spu;
     uint64_t before=stats->steps;
     uint32_t stored=stats->put_bytes;

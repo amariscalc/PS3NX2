@@ -54,6 +54,8 @@ static Block *build(PpuCache *k,Block *b,Ppu *c) {
     uint32_t pc=c->pc,page=pc>>CODE_SHIFT;
     const uint8_t *p=pc&3?NULL:guest_map_at(c->map,pc,4);
     if (!p) return NULL;
+    // Mark first: a store by another thread either sees the mark or is seen below.
+    __atomic_store_n(c->map->code+page,1,__ATOMIC_SEQ_CST);
     unsigned limit=(4096-(pc&4095))/4;
     if (limit>BLOCK_OPS) limit=BLOCK_OPS;
     if (b->valid && b->pc==pc) ++k->stats.retired; // same address, rewritten page
@@ -72,7 +74,6 @@ static Block *build(PpuCache *k,Block *b,Ppu *c) {
     if (!b->count) return NULL;
     k->used+=b->count;
     b->valid=1;
-    c->map->code[page]=1;
     ++k->stats.decoded;
     return b;
 }

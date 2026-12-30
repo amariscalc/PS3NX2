@@ -14,8 +14,9 @@ enum { SPU_SLOTS=2048, SPU_BLOCK=48 };
 SpuJit *spu_jit_create(void);
 void spu_jit_destroy(SpuJit *);
 const SpuJitInfo *spu_jit_info(const SpuJit *);
-void *spu_jit_compile(SpuJit *,uint32_t pc,const uint32_t *words,const SpuFn *fn,unsigned count,int control);
+void *spu_jit_compile(SpuJit *,uint32_t pc,const uint32_t *words,const SpuFn *fn,unsigned count,int control,uint32_t tag); // tag of the calling thread, see host_lock.h
 int spu_jit_full(const SpuJit *);
+int spu_jit_shareable(const SpuJit *);   // code stays executable while more is added
 void spu_jit_reset(SpuJit *);
 unsigned spu_jit_generation(const SpuJit *);
 // Enters native code at entry. Returns status | instruction index << 8. *left is the remaining budget.

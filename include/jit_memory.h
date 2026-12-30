@@ -15,4 +15,5 @@ int code_supported(void);                     // this build can execute ARM64 co
 void code_create(CodeBuffer *,size_t bytes);  // check failure afterwards
 void code_destroy(CodeBuffer *);
 int code_writable(CodeBuffer *);              // call before writing through rw
+int code_shareable(const CodeBuffer *);    // other threads may execute while code is added
 int code_publish(CodeBuffer *,size_t first,size_t count);

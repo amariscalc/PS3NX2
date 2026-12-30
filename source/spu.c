@@ -2,6 +2,7 @@
 // SPU interpreter, channels and memory flow controller.
 #include "platform.h"
 #include "spu.h"
+#include "host_lock.h"
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -66,19 +67,25 @@ static SpuStatus transfer(Spu *s,uint64_t ea,uint32_t lsa,uint32_t n,int put) {
     if (n>16384 || (n<16 && ((n&(n-1)) || (ea&(n-1)) || ((ea^lsa)&15))) || (n>=16 && ((ea|lsa|n)&15)) || (lsa&0x3ffff)+n>SPU_LS) return SPU_INVALID;
     lsa&=0x3ffff;
     uint8_t *p=ppu_at(&s->memory,ea,n);
-    if (!p && !(s->hooks && s->hooks->remote && s->hooks->remote(s,ea,n,lsa,put))) return SPU_INVALID;
+    if (!p) {
+        int done=s->hooks && s->hooks->remote?s->hooks->remote(s,ea,n,lsa,put):0;
+        if (done<0) return SPU_STALL; // the other SPU is busy: the command stays queued
+        if (!done) return SPU_INVALID;
+    }
     if (put) s->stats->put_bytes+=n; else s->stats->get_bytes+=n;
     if (!p) return SPU_OK;
-    if (put) { spu_ls_read(s,lsa,p,n); ppu_dirty(&s->memory,ea,n); }
-    else spu_ls_write(s,lsa,p,n);
+    if (put) { if (s->shared) __atomic_thread_fence(__ATOMIC_RELEASE); spu_ls_read(s,lsa,p,n); ppu_dirty(&s->memory,ea,n); }
+    else { spu_ls_write(s,lsa,p,n); if (s->shared) __atomic_thread_fence(__ATOMIC_ACQUIRE); }
     return SPU_OK;
 }
 static SpuStatus execute(Spu *s,MfcCommand *c) {
+    if (s->shared && c->cmd&3) __atomic_thread_fence(__ATOMIC_SEQ_CST); // fence and barrier forms
     unsigned op=c->cmd&~0x1bu; // drop fence, barrier, start and result hints
     if ((c->cmd&0xe0)==0xa0) { // sndsig: a one word put to a signal register
         if (c->size!=4) return SPU_INVALID;
-        ++s->stats->signals;
-        return transfer(s,c->ea,c->lsa,4,1);
+        SpuStatus rc=transfer(s,c->ea,c->lsa,4,1);
+        if (!rc) ++s->stats->signals;
+        return rc;
     }
     if (c->cmd==0xc0 || c->cmd==0xc8 || c->cmd==0xcc) return SPU_OK;
     if (c->cmd==0x80 || c->cmd==0x81 || c->cmd==0x8d || c->cmd==0x8f) return SPU_OK; // cache hints
@@ -97,11 +104,11 @@ static SpuStatus execute(Spu *s,MfcCommand *c) {
     if (c->size&7 || c->size>16384) return SPU_INVALID;
     while (c->size) {
         uint32_t at=(uint32_t)c->ea&0x3fff8,size=s->ls[at>>2],eal=s->ls[(at>>2)+1],n=size&0x7fff;
-        c->ea=(c->ea&~UINT64_C(0xffffffff))|(at+8);
-        c->size-=8;
         // Elements keep the low four bits of the effective address.
         SpuStatus rc=transfer(s,(c->ea&~UINT64_C(0xffffffff))|eal,(c->lsa&0x3fff0)|(eal&15),n,put);
         if (rc) return rc;
+        c->ea=(c->ea&~UINT64_C(0xffffffff))|(at+8);
+        c->size-=8;
         c->lsa+=(n+15)&~15u;
         if (size>>31) { s->list_stall|=1u<<c->tag; return SPU_STALL; }
     }
@@ -144,28 +151,51 @@ static SpuStatus command(Spu *s,uint32_t cmd) {
         uint8_t *p=ppu_at(&s->memory,line,128);
         if (!p) return SPU_INVALID;
         ++s->stats->atomics;
+        uint32_t *lock=line_lock((uint32_t)line);
+        uint64_t *word=(uint64_t*)(void*)p;
         if (cmd==0xd0) {
-            memcpy(s->line,p,128);
+            uint64_t copy[16];
+            for (unsigned i=0;i<16;i++) copy[i]=__atomic_load_n(word+i,__ATOMIC_ACQUIRE);
+            line_unlock(lock);
+            memcpy(s->line,copy,128);
             s->reservation=line;
             s->reserved=1;
-            spu_ls_write(s,lsa,p,128);
+            spu_ls_write(s,lsa,s->line,128);
             s->atomic=4;
             s->atomic_full=1;
             return SPU_OK;
         }
         int ok=1;
+        uint64_t next[16];
+        uint8_t bytes[128];
+        spu_ls_read(s,lsa,bytes,128);
+        memcpy(next,bytes,128);
         if (cmd==0xb4) {
-            // The line is compared by value, which also detects PPU and DMA stores.
-            ok=s->reserved && s->reservation==line && !memcmp(p,s->line,128);
+            // The line is compared by value, which also detects PPU and DMA stores. Only
+            // words that change are written, each with a compare and swap, so a plain
+            // store to another word of the line by a different thread is never undone.
+            uint64_t old[16];
+            memcpy(old,s->line,128);
+            ok=s->reserved && s->reservation==line;
+            for (unsigned i=0;i<16 && ok;i++) ok=__atomic_load_n(word+i,__ATOMIC_ACQUIRE)==old[i];
+            unsigned done=0;
+            for (;done<16 && ok;done++) if (next[done]!=old[done]) {
+                uint64_t seen=old[done];
+                ok=__atomic_compare_exchange_n(word+done,&seen,next[done],0,__ATOMIC_ACQ_REL,__ATOMIC_RELAXED);
+                if (!ok) break;
+            }
+            if (!ok) for (unsigned i=0;i<done;i++) if (next[i]!=old[i]) { uint64_t seen=next[i]; __atomic_compare_exchange_n(word+i,&seen,old[i],0,__ATOMIC_ACQ_REL,__ATOMIC_RELAXED); }
             s->reserved=0;
             s->atomic=!ok;
             s->atomic_full=1;
             if (!ok) ++s->stats->atomic_failures;
         } else {
+            for (unsigned i=0;i<16;i++) __atomic_store_n(word+i,next[i],__ATOMIC_RELEASE);
             if (s->reserved && s->reservation==line) s->reserved=0;
             if (cmd==0xb0) { s->atomic=2; s->atomic_full=1; }
         }
-        if (ok) { spu_ls_read(s,lsa,p,128); ppu_dirty(&s->memory,line,128); s->stats->put_bytes+=128; }
+        line_unlock(lock);
+        if (ok) { ppu_dirty(&s->memory,line,128); s->stats->put_bytes+=128; }
         return SPU_OK;
     }
     if (s->tag>31) return SPU_INVALID;
@@ -308,14 +338,14 @@ static const SpuEntry entries[]={
 };
 static SpuFn table[2048];
 static uint8_t controls[2048];
-static void prepare(void) {
+void spu_prepare(void) {
     for (unsigned i=0;i<sizeof entries/sizeof *entries;i++) {
         const SpuEntry *e=entries+i;
         for (unsigned k=0;k<1u<<e->magnitude;k++) { table[(unsigned)e->value<<e->magnitude|k]=e->fn; controls[(unsigned)e->value<<e->magnitude|k]=e->control; }
     }
 }
 SpuFn spu_decode(uint32_t word,int *control) {
-    if (!table[1]) prepare();
+    if (!table[1]) spu_prepare();
     int ends=controls[word>>21];
     SpuFn fn=table[word>>21];
     if (word>>21==0x10d) { // MFC parameter channels never wait

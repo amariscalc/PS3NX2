@@ -72,11 +72,14 @@ void code_create(CodeBuffer *b,size_t bytes) {
     b->rw=jitGetRwAddr(page);
     b->rx=jitGetRxAddr(page);
 }
+// Writing hides the code when the buffer has no second address.
+int code_shareable(const CodeBuffer *b) { const Jit *page=b->platform; return page && page->rw_addr!=page->src_addr; }
 void code_destroy(CodeBuffer *b) {
     if (b->platform) { jitClose(b->platform); free(b->platform); }
     *b=(CodeBuffer){0};
 }
 #elif defined(JIT_LINUX)
+int code_shareable(const CodeBuffer *b) { (void)b; return 1; }
 int code_writable(CodeBuffer *b) { (void)b; return 1; }
 int code_publish(CodeBuffer *b,size_t first,size_t count) {
     __builtin___clear_cache((char*)(b->rx+4*first),(char*)(b->rx+4*(first+count)));
@@ -100,6 +103,7 @@ void code_destroy(CodeBuffer *b) {
     *b=(CodeBuffer){0};
 }
 #else
+int code_shareable(const CodeBuffer *b) { (void)b; return 0; }
 int code_writable(CodeBuffer *b) { (void)b; return 0; }
 int code_publish(CodeBuffer *b,size_t first,size_t count) { (void)b; (void)first; (void)count; return 0; }
 void code_create(CodeBuffer *b,size_t bytes) { *b=(CodeBuffer){.size=bytes/4,.failure="unsupported host"}; }

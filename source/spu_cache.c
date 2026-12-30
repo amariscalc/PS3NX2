@@ -65,8 +65,12 @@ SpuStatus spu_cache_run(SpuCache *k,Spu *s,unsigned budget) {
             }
             SpuEntryPoint *entry=k->entry+at;
             if ((entry->pc!=s->pc || entry->version!=b->version) && b->runs<8 && ++b->runs==8) {
-                if (spu_jit_full(k->jit)) { spu_jit_reset(k->jit); b->runs=0; continue; }
-                void *native=spu_jit_compile(k->jit,b->pc,s->ls+(b->pc>>2),b->fn,b->count,b->control);
+                if (spu_jit_full(k->jit)) {
+                    b->runs=0;
+                    if (!s->shared) { spu_jit_reset(k->jit); continue; }
+                    __atomic_store_n(s->full,1,__ATOMIC_RELAXED); // others may be inside the buffer
+                }
+                void *native=spu_jit_compile(k->jit,b->pc,s->ls+(b->pc>>2),b->fn,b->count,b->control,s->lane+1);
                 if (native) *entry=(SpuEntryPoint){b->pc,b->version,native};
             }
             if (entry->pc==s->pc && entry->version==b->version) {

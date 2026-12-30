@@ -24,7 +24,7 @@ typedef struct {
     SpuStatus (*stop)(Spu *,uint32_t code);
     // Managed SPU outbound interrupt mailbox (events and event flags).
     SpuStatus (*interrupt)(Spu *,uint32_t value);
-    // Effective addresses of other SPUs: local store and signal registers.
+    // Effective addresses of other SPUs: local store and signal registers. 0 none there, 1 done, -1 busy.
     int (*remote)(Spu *,uint64_t ea,uint32_t size,uint32_t lsa,int put);
     uint64_t (*timebase)(Spu *);
 } SpuHooks;
@@ -58,8 +58,16 @@ struct Spu {
     void *user;
     unsigned index;
     SpuCache *cache;
+    // Execution on worker threads
+    uint32_t lock[3];                      // HostLock
+    int shared;                            // other threads run at the same time
+    uint32_t deferred;                     // waits for the emulation thread
+    uint32_t lane,fault,passes;            // worker running it, its error, slices without progress
+    uint32_t *full;                        // set when the shared code buffer has to be reset
+    SpuStats own;
 };
 typedef SpuStatus (*SpuFn)(Spu *,uint32_t);
+void spu_prepare(void);                 // fills the decoder before threads start
 SpuFn spu_decode(uint32_t word,int *control);
 Spu *spu_create(uint8_t *ram,size_t size,GuestMap *map,SpuStats *stats);
 void spu_destroy(Spu *);

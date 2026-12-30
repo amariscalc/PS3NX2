@@ -26,7 +26,7 @@ static uint64_t guest_timebase(Ppu *c) {
 }
 static int heap_free(Session *s,uint32_t base);
 static void release_stack(Session *s,GuestThread *t) {
-    if (t->region && guest_map_remove(s->map,t->region)) t->region=0;
+    if (t->region) { crew_hold(s); if (guest_map_remove(s->map,t->region)) t->region=0; crew_release(s); }
     if (t->tls) { heap_free(s,t->tls); t->tls=0; }
 }
 static uint32_t map_stack(Session *s,GuestThread *t,uint32_t size) {

@@ -3,6 +3,7 @@
 // vector registers and written back lazily. Opcodes without an encoder call the
 // interpreter handler, and those are counted apart from translated ones.
 #include "spu_jit.h"
+#include "host_lock.h"
 #include "jit_memory.h"
 #include "arm64.inc"
 #include <stddef.h>
@@ -14,6 +15,7 @@ typedef struct { uint32_t pc,count; uint32_t *words; void *native; } SharedBlock
 typedef struct { uint8_t rotate[16][16],left[32][16],right[32][16],insert[4][16][16]; } SpuTables;
 typedef uint32_t (*SpuEnter)(Spu *,void *,SpuEntryPoint *,int64_t *,const SpuTables *,uint32_t *);
 struct SpuJit {
+    HostLock lock;
     SpuJitInfo info;
     CodeBuffer code;
     size_t base; // instructions taken by the shared stubs
@@ -628,14 +630,26 @@ void spu_jit_destroy(SpuJit *j) {
 uint32_t spu_jit_enter(SpuJit *j,Spu *s,void *entry,SpuEntryPoint *table,int64_t *left) {
     return j->enter(s,entry,table,left,&j->tables,s->version);
 }
-void *spu_jit_compile(SpuJit *j,uint32_t pc,const uint32_t *words,const SpuFn *fn,unsigned count,int control) {
+int spu_jit_shareable(const SpuJit *j) { return !j || !j->enter || j->code.failure || code_shareable(&j->code); }
+static void *compile_block(SpuJit *j,uint32_t pc,const uint32_t *words,const SpuFn *fn,unsigned count,int control);
+void *spu_jit_compile(SpuJit *j,uint32_t pc,const uint32_t *words,const SpuFn *fn,unsigned count,int control,uint32_t tag) {
+    if (!j) return NULL;
+    host_lock(&j->lock,tag);
+    void *native=compile_block(j,pc,words,fn,count,control);
+    host_unlock(&j->lock);
+#ifdef __aarch64__
+    __asm__ volatile("isb");
+#endif
+    return native;
+}
+static void *compile_block(SpuJit *j,uint32_t pc,const uint32_t *words,const SpuFn *fn,unsigned count,int control) {
     if (!j || !j->enter || j->code.failure || spu_jit_full(j)) return NULL;
     uint32_t h=pc*2654435761u;
     for (unsigned i=0;i<count;i++) h=(h^words[i])*16777619u;
     SharedBlock *k=j->shared+(h>>8)%SHARED;
     if (k->native && k->pc==pc && k->count==count && !memcmp(k->words,words,4*count)) { ++j->info.shared; return k->native; }
     if (!code_writable(&j->code)) return NULL;
-    static Block block; // one host thread owns the SPUs
+    static Block block; // under the lock
     Block *b=&block;
     size_t first=j->code.used;
     Emit code={j->code.rw+first},*e=&code;

@@ -70,9 +70,10 @@ uint32_t guest_map_reserve(const GuestMap *m,uint32_t low,uint32_t high,uint32_t
 }
 void guest_map_touch(GuestMap *m,uint32_t a,size_t n) {
     if (!n) return;
+    __atomic_thread_fence(__ATOMIC_SEQ_CST); // the store before the look at the marks
     uint32_t last=(uint32_t)(((uint64_t)a+n-1)>>CODE_SHIFT);
     for (uint32_t i=a>>CODE_SHIFT;i<=last && i<CODE_PAGES;i++) if (m->code[i]) {
-        m->code[i]=0;
-        ++m->version[i];
+        __atomic_store_n(m->code+i,0,__ATOMIC_RELAXED);
+        __atomic_add_fetch(m->version+i,1,__ATOMIC_RELEASE);
     }
 }

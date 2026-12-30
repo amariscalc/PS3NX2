@@ -48,6 +48,7 @@ typedef struct {
     int (*present_rgba)(void *,const uint8_t *,unsigned width,unsigned height); // frames at internal resolution
     int ppu_interpreter;              // predecoded blocks without native code
     int spu_interpreter;              // no translated SPU code
+    unsigned spu_workers;             // host threads for SPUs; 0 runs them in turns, repeatably
     uint64_t watchdog_us;             // stop a guest that shows no activity for this long, zero never
     unsigned volume;                  // percent, zero means 100. 1 is silence for all practical purposes
     const char *storage;              // host directory with dev_hdd0, for tests

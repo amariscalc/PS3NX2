@@ -5,6 +5,8 @@
 #endif
 #include "platform.h"
 #include <pthread.h>
+#include <stdlib.h>
+#include <sched.h>
 #include <time.h>
 #include <unistd.h>
 #ifdef __SWITCH__
@@ -32,8 +34,9 @@ uint64_t platform_microseconds(void) {
 }
 void platform_sleep(uint32_t us) {
 #ifdef __SWITCH__
-    svcSleepThread((s64)us*1000);
+    svcSleepThread((s64)us*1000); // zero yields
 #else
+    if (!us) { sched_yield(); return; }
     struct timespec t={(time_t)(us/1000000),(long)(us%1000000)*1000};
     nanosleep(&t,NULL);
 #endif
@@ -65,15 +68,50 @@ void platform_float_leave(uint64_t old) { __builtin_ia32_ldmxcsr((uint32_t)old);
 #error "Add rounding control for this architecture"
 #endif
 
+
+uint32_t host_lines[1024];
+#ifdef __SWITCH__
+struct PlatformThread { Thread thread; void (*fn)(void *); void *arg; };
+static void run_thread(void *user) { PlatformThread *t=user; t->fn(t->arg); }
+static u64 allowed_cores(void) { u64 mask=0; svcGetInfo(&mask,InfoType_CoreMask,CUR_PROCESS_HANDLE,0); return mask; }
+unsigned platform_cores(void) { unsigned n=(unsigned)__builtin_popcountll(allowed_cores()); return n?n:1; }
+PlatformThread *platform_thread(void (*fn)(void *),void *arg,unsigned spare,PlatformPriority priority) {
+    // 0x3b is the priority Horizon slices preemptively, so compute threads may share a core.
+    static const int level[]={0x2a,0x2c,0x3b};
+    u64 mask=allowed_cores()&~(UINT64_C(1)<<svcGetCurrentProcessorNumber());
+    unsigned n=(unsigned)__builtin_popcountll(mask);
+    int core=-2;
+    if (n) { for (spare%=n;spare;spare--) mask&=mask-1; core=__builtin_ctzll(mask); }
+    PlatformThread *t=calloc(1,sizeof *t);
+    if (!t) return NULL;
+    t->fn=fn; t->arg=arg;
+    if (R_SUCCEEDED(threadCreate(&t->thread,run_thread,t,NULL,1<<20,level[priority],core)) || R_SUCCEEDED(threadCreate(&t->thread,run_thread,t,NULL,1<<20,0x2c,core))) {
+        if (R_SUCCEEDED(threadStart(&t->thread))) return t;
+        threadClose(&t->thread);
+    }
+    free(t);
+    return NULL;
+}
+void platform_join(PlatformThread *t) { if (t) { threadWaitForExit(&t->thread); threadClose(&t->thread); free(t); } }
+#else
+struct PlatformThread { pthread_t thread; void (*fn)(void *); void *arg; };
+static void *run_thread(void *user) { PlatformThread *t=user; t->fn(t->arg); return NULL; }
+unsigned platform_cores(void) { long n=sysconf(_SC_NPROCESSORS_ONLN); return n<1?1:(unsigned)n; }
+PlatformThread *platform_thread(void (*fn)(void *),void *arg,unsigned spare,PlatformPriority priority) {
+    (void)spare; (void)priority;
+    PlatformThread *t=calloc(1,sizeof *t);
+    if (!t) return NULL;
+    t->fn=fn; t->arg=arg;
+    if (pthread_create(&t->thread,NULL,run_thread,t)) { free(t); return NULL; }
+    return t;
+}
+void platform_join(PlatformThread *t) { if (t) { pthread_join(t->thread,NULL); free(t); } }
+#endif
 static struct {
     pthread_mutex_t lock; pthread_cond_t work,idle;
     unsigned made,next,count,running,round; int quit;
     void (*fn)(void *,unsigned); void *arg;
-#ifdef __SWITCH__
-    Thread thread[PLATFORM_WORKERS];
-#else
-    pthread_t thread[PLATFORM_WORKERS];
-#endif
+    PlatformThread *thread[PLATFORM_WORKERS];
 } pool={.lock=PTHREAD_MUTEX_INITIALIZER,.work=PTHREAD_COND_INITIALIZER,.idle=PTHREAD_COND_INITIALIZER};
 static void take(void) { // with the lock held: jobs until none is left
     while (pool.next<pool.count) {
@@ -96,41 +134,13 @@ static void work(void) {
     }
     pthread_mutex_unlock(&pool.lock);
 }
-#ifdef __SWITCH__
 static void entry(void *unused) { (void)unused; work(); }
-static int start(unsigned i,unsigned width) {
-    (void)width;
-    u64 mask=0;
-    svcGetInfo(&mask,InfoType_CoreMask,CUR_PROCESS_HANDLE,0);
-    mask&=~(UINT64_C(1)<<svcGetCurrentProcessorNumber());
-    for (unsigned k=0;k<i && mask;k++) mask&=mask-1; // one helper per remaining core
-    if (!mask) return 0;
-    if (R_FAILED(threadCreate(pool.thread+i,entry,NULL,NULL,256<<10,0x2c,__builtin_ctzll(mask)))) return 0;
-    if (R_SUCCEEDED(threadStart(pool.thread+i))) return 1;
-    threadClose(pool.thread+i);
-    return 0;
-}
-static void join(unsigned i) { threadWaitForExit(pool.thread+i); threadClose(pool.thread+i); }
-unsigned platform_parallel_width(void) {
-    u64 mask=0;
-    svcGetInfo(&mask,InfoType_CoreMask,CUR_PROCESS_HANDLE,0);
-    unsigned n=(unsigned)__builtin_popcountll(mask);
-    return n<1?1:n>PLATFORM_WORKERS+1?PLATFORM_WORKERS+1:n;
-}
-#else
-static void *entry(void *unused) { (void)unused; work(); return NULL; }
-static int start(unsigned i,unsigned width) { return i+1<width && !pthread_create(pool.thread+i,NULL,entry,NULL); }
-static void join(unsigned i) { pthread_join(pool.thread[i],NULL); }
-unsigned platform_parallel_width(void) {
-    long n=sysconf(_SC_NPROCESSORS_ONLN);
-    return n<1?1:n>PLATFORM_WORKERS+1?PLATFORM_WORKERS+1:(unsigned)n;
-}
-#endif
+unsigned platform_parallel_width(void) { unsigned n=platform_cores(); return n>PLATFORM_WORKERS+1?PLATFORM_WORKERS+1:n; }
 void platform_parallel(void (*fn)(void *,unsigned),void *arg,unsigned count) {
     if (count<2) { if (count) fn(arg,0); return; }
     pthread_mutex_lock(&pool.lock);
     unsigned width=platform_parallel_width();
-    while (pool.made<PLATFORM_WORKERS && pool.made+1<width && pool.made+1<count && start(pool.made,width)) ++pool.made;
+    while (pool.made<PLATFORM_WORKERS && pool.made+1<width && pool.made+1<count && (pool.thread[pool.made]=platform_thread(entry,NULL,pool.made,PLATFORM_COMPUTE))) ++pool.made;
     pool.fn=fn; pool.arg=arg; pool.next=0; pool.count=pool.running=count; ++pool.round;
     pthread_cond_broadcast(&pool.work);
     take();
@@ -144,6 +154,6 @@ void platform_parallel_stop(void) {
     pool.quit=1;
     pthread_cond_broadcast(&pool.work);
     pthread_mutex_unlock(&pool.lock);
-    for (unsigned i=0;i<n;i++) join(i);
+    for (unsigned i=0;i<n;i++) platform_join(pool.thread[i]);
     pool.made=0; pool.quit=0;
 }

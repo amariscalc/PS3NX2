@@ -3,6 +3,7 @@
 // and by the predecoded block cache in ppu_cache.c.
 #include "platform.h"
 #include "ppu.h"
+#include "host_lock.h"
 #include <math.h>
 #include <string.h>
 
@@ -425,6 +426,7 @@ OP(lswx) { return string_load(c,op,EA_X,c->xer_count); }
 OP(stswi) { return string_store(c,op,BASE,RB?RB:32); }
 OP(stswx) { return string_store(c,op,EA_X,c->xer_count); }
 
+// Reservations compare by value under the lock that SPU line commands take.
 static PpuStatus reserve(Ppu *c,uint32_t op,unsigned n) {
     uint64_t a=EA_X,v=0;
     if ((a&(n-1)) || !ppu_at(c,a,n)) return PPU_BAD_ADDRESS;
@@ -432,6 +434,7 @@ static PpuStatus reserve(Ppu *c,uint32_t op,unsigned n) {
     G(RT)=v;
     c->reservation=(uint32_t)a;
     c->reserved_bytes=n;
+    c->reserved_value=v;
     NEXT;
 }
 static PpuStatus conditional(Ppu *c,uint32_t op,unsigned n) {
@@ -440,8 +443,18 @@ static PpuStatus conditional(Ppu *c,uint32_t op,unsigned n) {
     int ok=c->reserved_bytes==n && c->reservation==(uint32_t)a;
     c->reserved_bytes=0;
     c->cr=(c->cr&0x0fffffffu)|((ok?2u:0u)|c->so)<<28;
-    return ok?wr(c,a,n,G(RT)):PPU_OK;
+    if (!ok) return PPU_OK;
+    if (c->io && a>=0xe0000000u) return wr(c,a,n,G(RT));
+    uint8_t *p=ppu_at(c,a,n);
+    uint32_t *line=line_lock((uint32_t)a);
+    if (n==4) { uint32_t old=swap32((uint32_t)c->reserved_value); ok=__atomic_compare_exchange_n((uint32_t*)(void*)p,&old,swap32((uint32_t)G(RT)),0,__ATOMIC_ACQ_REL,__ATOMIC_RELAXED); }
+    else { uint64_t old=swap64(c->reserved_value); ok=__atomic_compare_exchange_n((uint64_t*)(void*)p,&old,swap64(G(RT)),0,__ATOMIC_ACQ_REL,__ATOMIC_RELAXED); }
+    line_unlock(line);
+    if (!ok) { c->cr&=~0x20000000u; return PPU_OK; }
+    return stored(c,a,n);
 }
+// sync, lwsync, eieio and isync order accesses that other emulation threads see.
+PpuStatus ppu_barrier(Ppu *c,uint32_t op) { (void)c; (void)op; __atomic_thread_fence(__ATOMIC_SEQ_CST); NEXT; }
 OP(lwarx) { return reserve(c,op,4); }
 OP(ldarx) { return reserve(c,op,8); }
 OP(stwcx) { return op&1?conditional(c,op,4):PPU_UNSUPPORTED; }
@@ -579,7 +592,8 @@ static PpuFn decode31(uint32_t op) {
     case 1014: return op_dcbz;
     // dcbst, dcbf, dcbtst, dcbt, dst, dstst, sync, dss, eieio, icbi
     case 54: case 86: case 246: case 278: case 342: case 374:
-    case 598: case 822: case 854: case 982: return op_nop;
+    case 598: case 854: return ppu_barrier; // sync, eieio
+    case 822: case 982: return op_nop;
     default: return NULL; // includes eciwx, ecowx and the privileged dcbi
     }
 }
@@ -609,7 +623,7 @@ PpuFn ppu_decode(uint32_t op,int *control) {
         case 0: return op_mcrf;
         case 33: return op_crnor;
         case 129: return op_crandc;
-        case 150: return op_nop; // isync
+        case 150: return ppu_barrier; // isync
         case 193: return op_crxor;
         case 225: return op_crnand;
         case 257: return op_crand;

@@ -78,7 +78,7 @@ static PpuStatus audio_call(Ppu *c,Session *s) {
     }
     if (!s->audio.ready) return reply(c,AUDIO_ERROR+3);
     if (id==AUDIO_QUIT) {
-        guest_map_remove(s->map,AUDIO_BASE);
+        crew_hold(s); guest_map_remove(s->map,AUDIO_BASE); crew_release(s);
         for (unsigned i=0;i<QUEUES;i++) s->queues[i].audio=0;
         memset(&s->audio,0,sizeof s->audio);
         return reply(c,0);

@@ -149,11 +149,13 @@ static uint32_t start_task(Ppu *c,SpursSpu *p,int resumed) {
         spu->pc=spu->r[0][0]&SPU_MASK;
     }
     spu->state=SPU_RUNNING;
+    spu->deferred=spu->fault=spu->passes=0;
     p->active=1;
     ++p->owner->session->report->spurs_dispatches;
     return 0;
 }
 static SpuStatus spurs_service(Spu *spu,uint32_t code) {
+    DEFER(spu);
     SpursSpu *p=spu->user;
     Session *s=p->owner->session;
     Ppu *c=spurs_cpu(s);
@@ -177,6 +179,7 @@ static SpuStatus spurs_service(Spu *spu,uint32_t code) {
     return SPU_OK;
 }
 static SpuStatus spurs_request(Spu *spu,uint32_t value) { // events to queues attached to the instance
+    DEFER(spu);
     SpursSpu *p=spu->user;
     Session *s=p->owner->session;
     unsigned code=value>>24;
@@ -215,6 +218,16 @@ static PpuStatus spurs_select(Ppu *c,Spurs *o,SpursSpu *p) {
     p->taskset=found; p->wid=wid; p->task=task;
     uint32_t rc=start_task(c,p,resumed);
     if (rc) { s->report->spu_error="SPURS task image or context is not usable"; return PPU_UNSUPPORTED; }
+    return PPU_OK;
+}
+// Dispatches tasks to free SPUs and finishes shutdowns, for the worker threads.
+static PpuStatus spurs_schedule(Session *s,Spurs *o,unsigned *room) {
+    Ppu *c=spurs_cpu(s);
+    for (unsigned k=0;k<o->count && *room;k++) {
+        if (!o->spu[k].active) { PpuStatus rc=spurs_select(c,o,o->spu+k); if (rc) return rc; }
+        if (o->spu[k].active) --*room;
+    }
+    for (uint32_t w=0;w<16;w++) if (ts8(c,o->address+WS_STATE+w)==3 && !contention(o,w)) set8(c,o->address+WS_STATE+w,4);
     return PPU_OK;
 }
 static PpuStatus spurs_slice(Session *s,unsigned budget,unsigned *room) {
@@ -554,4 +567,76 @@ static PpuStatus spurs_call(Ppu *c,Session *s) {
     case H_CELLSPURSDETACHLV2EVENTQUEUE: if (b>63 || !o->port[b]) return reply(c,0x80410705u); o->port[b]=0; return reply(c,0);
     default: return PPU_UNSUPPORTED;
     }
+}
+
+// Bookkeeping of the workers: services, new schedule, statistics.
+static PpuStatus crew_error(Session *s,Spu *spu,SpuStatus rc) {
+    s->report->spu_last=s->report->spu;
+    memcpy(s->report->spu_registers,spu->r,sizeof spu->r);
+    return result(rc);
+}
+static PpuStatus crew_slice(Session *s,int *progress) {
+    Crew *w=s->crew;
+    uint64_t wall=platform_microseconds();
+    __atomic_store_n(&w->time,guest_now(s),__ATOMIC_RELAXED);
+    int waiting=s->threads[s->current].state!=READY;
+    *progress=0;
+    if (!__atomic_exchange_n(&w->attention,0,__ATOMIC_ACQ_REL) && wall-w->published<(waiting?50:500)) { *progress=w->calm<4; if (waiting) platform_sleep(20); return PPU_OK; }
+    crew_hold(s);
+    SpuStats *stats=&s->report->spu;
+    uint64_t before=stats->steps;
+    unsigned room=USABLE_SPUS,n=0,stuck=0;
+    PpuStatus failed=PPU_OK;
+    if (w->code_full) { spu_jit_reset(s->spu_jit); w->code_full=0; }
+    // What the workers left behind
+    for (unsigned i=0;i<w->count && !failed;i++) {
+        Spu *spu=w->run[i];
+        crew_merge(s,spu);
+        if (!spu->deferred) { stuck+=spu->passes>1; continue; }
+        if (spu->hooks==&managed_hooks) s->report->spu_thread=((SpuThread*)spu->user)->id;
+        if (spu->hooks==&spurs_hooks) s->report->spu_thread=((SpursSpu*)spu->user)->thread;
+        SpuStatus rc=(SpuStatus)spu->fault;
+        uint64_t old=spu->own.steps;
+        spu->fault=0;
+        if (!rc && spu->state==SPU_RUNNING) rc=spu_run(spu,1); // the service itself
+        if (spu->state==SPU_HALT && spu->hooks!=&raw_hooks) { s->report->spu_error="SPU halt instruction"; rc=SPU_UNKNOWN; }
+        if (rc) failed=crew_error(s,spu,rc);
+        spu->deferred=spu->state==SPU_RUNNING && spu->stalled;
+        if (spu->deferred) crew_alert(w); else spu->passes=0;
+        stuck+=spu->own.steps==old;
+        crew_merge(s,spu);
+    }
+    w->count=0;
+    // The next schedule: RawSPUs, SPURS instances, then groups by priority.
+    for (unsigned i=0;i<s->limit;i++) if (s->raw[i]) { --room; if (raw_running(s->raw[i]) && n<CREW_RUN) w->run[n++]=s->raw[i]; }
+    for (unsigned i=0;i<SPURS && !failed;i++) if (s->spurs[i]) {
+        failed=spurs_schedule(s,s->spurs[i],&room);
+        for (unsigned k=0;k<s->spurs[i]->count;k++) if (s->spurs[i]->spu[k].active && n<CREW_RUN) w->run[n++]=s->spurs[i]->spu[k].spu;
+    }
+    for (unsigned tried=0;s->spus && !failed;) {
+        int pick=-1;
+        for (int i=0;i<GROUPS;i++) {
+            SpuGroup *g=s->spus->group[i],*p=pick<0?NULL:s->spus->group[pick];
+            if (!g || tried>>i&1 || g->state!=G_RUNNING || g->suspended) continue;
+            if (!p || g->priority<p->priority || (g->priority==p->priority && g->served<p->served)) pick=i;
+        }
+        if (pick<0) break;
+        tried|=1u<<pick;
+        SpuGroup *g=s->spus->group[pick];
+        if (g->running>room) continue;
+        for (unsigned i=0;i<g->count;i++) {
+            Spu *spu=g->thread[i]->spu;
+            if (spu->state==SPU_RUNNING && !(g->waiting && g->waiting!=(int)i+1) && n<CREW_RUN) w->run[n++]=spu;
+        }
+        room-=g->count<room?g->count:room;
+        g->served=++s->spus->clock;
+    }
+    w->count=n;
+    if (stats->steps!=before) { w->calm=0; w->merged+=stats->steps-before; }
+    else if (stuck>=n && w->calm<100) ++w->calm; // every SPU was tried and waits for something
+    *progress=w->calm<4;
+    w->published=wall;
+    crew_release(s);
+    if (waiting && stats->steps==before) platform_sleep(20);
+    return failed;
 }

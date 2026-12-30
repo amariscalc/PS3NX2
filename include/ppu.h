@@ -21,6 +21,7 @@ typedef struct Ppu {
     uint8_t vsat,vnj; // VSCR
     uint64_t reservation;
     unsigned reserved_bytes;
+    uint64_t reserved_value;
     PpuStatus (*syscall_fn)(struct Ppu *);
     PpuStatus (*io)(struct Ppu *, uint32_t, int, uint32_t *);
     PpuStatus (*tick)(struct Ppu *);

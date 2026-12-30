@@ -5,6 +5,7 @@
 #include "loader.h"
 #include "platform.h"
 #include "gpu.h"
+#include "host_lock.h"
 #include "ppu_jit.h"
 #include "raw_spu.h"
 #include "spu_jit.h"
@@ -139,6 +140,7 @@ typedef struct {
     unsigned limit;
     int initialized;
     struct SpuJit *spu_jit;
+    struct Crew *crew;
     struct SpuSystem *spus;
     struct Spurs *spurs[4];
 } Session;
@@ -157,11 +159,20 @@ static PpuStatus rsx_advance(Session *,unsigned,RsxStatus *);
 static PpuStatus result(SpuStatus rc) {
     return rc==SPU_OK?PPU_OK:rc==SPU_LIMIT?PPU_BUDGET:rc==SPU_INVALID?PPU_BAD_ADDRESS:PPU_UNSUPPORTED;
 }
+#include "crew.inc"
 static PpuStatus io(Ppu *cpu,uint32_t addr,int write,uint32_t *word) {
     Session *s=cpu->user;
     unsigned slot=(addr-0xe0000000u)>>20;
     if (addr<0xe0000000u || slot>=s->limit || !s->raw[slot]) return PPU_BAD_ADDRESS;
-    return result(raw_word(s->raw[slot],addr&0xfffffu,write,word));
+    Spu *spu=s->raw[slot];
+    if (!spu->shared) return result(raw_word(spu,addr&0xfffffu,write,word));
+    host_lock(spu_lock(spu),KERNEL_TAG);
+    int running=raw_running(spu);
+    SpuStatus rc=raw_word(spu,addr&0xfffffu,write,word);
+    if (write) spu->passes=0;
+    if (raw_running(spu)!=running) crew_alert(s->crew);
+    host_unlock(spu_lock(spu));
+    return result(rc);
 }
 static void live_report(Session *);
 #include "threads.inc"
@@ -249,7 +260,7 @@ static PpuStatus library_call(Ppu *c,Session *s,unsigned id) {
     if (id<=GCM_CALLBACK || IN(CELLGCMSYS)) return display_call(c,s);
     if (IN(CELLGAME)) return game_call(c,s);
     if (IN(CELLRTC)) return rtc_call(c,s);
-    if (IN(CELLSPURS)) return spurs_call(c,s);
+    if (IN(CELLSPURS)) { crew_hold(s); PpuStatus rc=spurs_call(c,s); if (s->crew) crew_alert(s->crew); crew_release(s); return rc; }
     if (IN(CELLNETCTL)) return network_call(c,s);
     if (id>=H_CELLVIDEOOUTGETCONFIGURATION && id<=H_CELLAUDIOOUTCONFIGURE) return output_call(c,s);
     if (id>=H_CELLMSGDIALOGOPEN2 && id<=H_CELLMSGDIALOGPROGRESSBARRESET) return dialog_call(c,s);
@@ -281,7 +292,11 @@ static PpuStatus dispatch(Ppu *cpu,Session *session) {
     case 165: case 166: case 169: case 170: case 171: case 172: case 173: case 174: case 175: case 176: case 177: case 178: case 179:
     case 180: case 181: case 182: case 184: case 185: case 186: case 187: case 188: case 190: case 191: case 192: case 193: case 194:
     case 196: case 197: case 251: case 252:
-        return spu_call(cpu,session);
+        crew_hold(session);
+        PpuStatus rc=spu_call(cpu,session);
+        if (session->crew) crew_alert(session->crew);
+        crew_release(session);
+        return rc;
     case 41: case 43: case 44: case 45: case 46: case 47: case 48: case 49: case 52: case 53: case 56:
         return thread_call(cpu,session);
     case 803: case 811: case 812: case 813: case 814: case 820: case 831: case 832:
