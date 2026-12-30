@@ -5,7 +5,7 @@
 #include "spu_jit.h"
 #include <stdlib.h>
 #include <string.h>
-typedef struct { uint32_t pc,version; uint8_t count,control,valid; uint16_t runs; SpuFn fn[SPU_BLOCK]; } SpuSlot;
+typedef struct { uint32_t pc,version; uint8_t count,control,valid; uint16_t runs,churn; uint32_t hash; SpuFn fn[SPU_BLOCK]; } SpuSlot;
 struct SpuCache {
     SpuJit *jit;
     unsigned generation;
@@ -25,7 +25,9 @@ static SpuSlot *build(SpuSlot *b,Spu *s) {
     uint32_t pc=s->pc,g=pc>>SPU_GRANULE;
     unsigned limit=((1u<<SPU_GRANULE)-(pc&((1u<<SPU_GRANULE)-1)))/4;
     if (limit>SPU_BLOCK) limit=SPU_BLOCK;
-    b->pc=pc; b->version=s->version[g]; b->count=b->control=b->valid=0; b->runs=0;
+    unsigned runs=b->pc==pc?b->runs:0;
+    if (b->pc!=pc) b->churn=0;
+    b->pc=pc; b->version=s->version[g]; b->count=b->control=b->valid=0;
     while (b->count<limit) {
         int control;
         SpuFn fn=spu_decode(s->ls[(pc>>2)+b->count],&control);
@@ -33,7 +35,14 @@ static SpuSlot *build(SpuSlot *b,Spu *s) {
         b->fn[b->count++]=fn;
         if (control) { b->control=1; break; }
     }
-    if (!b->count) return NULL;
+    if (!b->count) { b->runs=0; return NULL; }
+    // Task systems load the same programs over and over. A block that was worth translating stays so: the next run
+    // finds its code by content. Code that is different every time goes back to being counted.
+    uint32_t h=2166136261u;
+    for (unsigned i=0;i<b->count;i++) h=(h^s->ls[(pc>>2)+i])*16777619u;
+    if (h!=b->hash && b->churn<64) ++b->churn;
+    b->hash=h;
+    b->runs=(uint16_t)(b->churn>=64?0:runs>7?7:runs);
     b->valid=1;
     s->code[g]=1;
     return b;

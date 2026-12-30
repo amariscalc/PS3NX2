@@ -41,7 +41,7 @@ int main(int argc,char **argv) {
         // Programs that measure real time fail when the computer that runs the test is busy
         for (int again=0;again<2 && strstr(argv[i],"AUDIO") && !error && r.exit_code!=42;again++) { printf("      %s once more: %s\n",argv[i],r.tty); platform_sleep(500000); polls=0; error=guest_run_io(argv[i],"/tmp",&r,&io); }
         const char *name=strrchr(argv[i],'/');
-        if (error || !r.exited || r.exit_code!=42) { ++bad; printf("FAIL %s\n",argv[i]); report_write(stdout,&r,error); if (r.spu_error) printf("spu_error=%s\n",r.spu_error); continue; }
+        if (error || !r.exited || r.exit_code!=42 || r.native_steps>r.steps || r.spu.native_steps>r.spu.steps) { ++bad; printf("FAIL %s\n",argv[i]); report_write(stdout,&r,error); if (r.spu_error) printf("spu_error=%s\n",r.spu_error); continue; }
         printf("PASS: %-14s %s      %llu PPU, %llu SPU steps, %.0f%% / %.0f%% translated, %u DMA, %u atomics, %u workers\n",name?name+1:argv[i],r.tty,(unsigned long long)r.steps,
             (unsigned long long)r.spu.steps,r.steps?100.0*(double)r.native_steps/(double)r.steps:0,r.spu.steps?100.0*(double)r.spu.native_steps/(double)r.spu.steps:0,r.spu.dma_commands,r.spu.atomics,r.spu_workers);
     }

@@ -54,6 +54,7 @@ typedef struct {
     Stub stub[6*SPU_BLOCK]; // a loop holds two copies of the block
     unsigned stubs,index,count;
     uint32_t pc;
+    uint8_t inlined[SPU_BLOCK+1]; // by instruction, for blocks left half way
 } Block;
 static void spill(Emit *e,const Map *m) { for (unsigned i=0;i<CACHED;i++) if (m->dirty>>i&1) stq(e,host[i],19,REG((unsigned)m->reg[i])); }
 static void forget(Block *b) { for (unsigned i=0;i<CACHED;i++) b->map.reg[i]=-1; b->map.dirty=0; }
@@ -701,6 +702,9 @@ static void stubs(Block *b,SpuJit *j) {
         }
         set_pc(e,b->pc+4*s->index);
         w(e,0x910002d6u|(b->count-s->index)<<10); // give back the instructions not executed
+        unsigned rest=0;
+        for (unsigned i=s->index+1;i<b->count;i++) rest+=b->inlined[i];
+        w(e,0xd1000339u|rest<<10);               // sub x25,x25,#rest: counted on entry, not executed
         far(e,j,j->leave);
     }
 }
@@ -794,7 +798,8 @@ static unsigned body_of(Block *b,const uint32_t *words,const SpuFn *fn,unsigned 
     unsigned inlined=0;
     for (unsigned i=0;i<body;i++) {
         b->index=i;
-        if (translate(b,words[i],fn[i])) { ++inlined; continue; }
+        b->inlined[i]=(uint8_t)translate(b,words[i],fn[i]);
+        if (b->inlined[i]) { ++inlined; continue; }
         spill(e,&b->map); forget(b);
         memset(b->known,0,sizeof b->known);
         handler(e,fn[i],words[i]);
@@ -856,15 +861,22 @@ static void *compile_block(SpuJit *j,uint32_t pc,const uint32_t *words,const Spu
     if (!j || !j->enter || j->code.failure || spu_jit_full(j)) return NULL;
     uint32_t h=pc*2654435761u;
     for (unsigned i=0;i<count;i++) h=(h^words[i])*16777619u;
-    SharedBlock *k=j->shared+(h>>8)%SHARED;
-    if (k->native && k->pc==pc && k->count==count && !memcmp(k->words,words,4*count)) { ++j->info.shared; return k->native; }
+    h^=h>>15; h*=2246822519u; h^=h>>13;
+    // Four places per hash. Two programs that take turns must not push each other's code out.
+    SharedBlock *k=NULL;
+    for (unsigned way=0;way<4;way++) {
+        SharedBlock *at=j->shared+(h+way*97)%SHARED;
+        if (!at->native) { if (!k) k=at; continue; }
+        if (at->pc==pc && at->count==count && !memcmp(at->words,words,4*count)) { ++j->info.shared; return at->native; }
+    }
+    if (!k) k=j->shared+(h+(j->info.blocks&3)*97)%SHARED;
     if (!code_writable(&j->code)) return NULL;
     static Block block; // under the lock
     Block *b=&block;
     size_t first=j->code.used;
     Emit code={j->code.rw+first},*e=&code;
     memset(b,0,offsetof(Block,stub));
-    b->e=e; b->pc=pc; b->count=count; b->stubs=0; b->index=0;
+    b->e=e; b->pc=pc; b->count=count; b->stubs=0; b->index=0; memset(b->inlined,0,sizeof b->inlined);
     forget(b);
     w(e,0xd503249fu);                            // bti j
     w(e,0xf10002d6u|count<<10);                  // subs x22,x22,#count
@@ -875,9 +887,9 @@ static void *compile_block(SpuJit *j,uint32_t pc,const uint32_t *words,const Spu
     inlined=body_of(b,words,fn,body);
     uint32_t at=pc+4*body,last=control?words[body]:0,kind=last>>23;
     int self=control && (kind==0x64 || kind==0x40 || kind==0x42 || kind==0x44 || kind==0x46) && ((at+((last>>7&0xffff)<<2))&SPU_MASK)==pc && body;
-    if (self) { ++inlined; self_loop(b,j,words,fn,body,inlined); ++j->info.loops; }
+    if (self) { b->inlined[body]=1; ++inlined; self_loop(b,j,words,fn,body,inlined); ++j->info.loops; }
     else if (!control) { spill(e,&b->map); set_pc(e,at); }
-    else if (branches(b,words[body],at)) ++inlined;
+    else if (branches(b,words[body],at)) { b->inlined[body]=1; ++inlined; }
     else {
         spill(e,&b->map); forget(b);
         set_pc(e,at);
