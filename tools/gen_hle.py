@@ -8,7 +8,7 @@ SUFFIX = bytes.fromhex("6759659904250490566427499489741A")
 def nid(name):
     return int.from_bytes(hashlib.sha1(name.encode() + SUFFIX).digest()[:4], "little")
 def auto(names): return [(n,"H_"+n.strip("_").upper()) for n in names.split()]
-# name -> dispatch symbol. H_ symbols are numbered here. Names bound to a number go straight to that LV2 call.
+# name -> dispatch symbol. "group@module": functions of a group that another module exports. H_ symbols are numbered here. Names bound to a number go straight to that LV2 call.
 TABLE = {
 "cellGcmSys": [("cellGcmAddressToOffset","GCM_TO_OFFSET"),("cellGcmIoOffsetToAddress","GCM_TO_ADDRESS"),
     ("cellGcmGetCurrentDisplayBufferId","GCM_CURRENT"),("_cellGcmInitBody","GCM_INIT"),("cellGcmGetConfiguration","GCM_CONFIG"),
@@ -50,6 +50,12 @@ TABLE = {
     cellVideoOutGetConfiguration cellVideoOutGetNumberOfDevice cellAudioOutGetNumberOfDevice cellAudioOutGetSoundAvailability cellAudioOutGetSoundAvailability2 cellAudioOutGetState cellAudioOutGetConfiguration cellAudioOutConfigure
     cellMsgDialogOpen2 cellMsgDialogClose cellMsgDialogAbort cellMsgDialogProgressBarSetMsg cellMsgDialogProgressBarInc cellMsgDialogProgressBarReset""".split()],
 "cellGame": auto("cellGameBootCheck cellGamePatchCheck cellGameDataCheck cellGameContentPermit cellGameGetParamInt cellGameGetParamString cellGameGetSizeKB"),
+"cellSync": auto("""cellSyncMutexInitialize cellSyncMutexLock cellSyncMutexTryLock cellSyncMutexUnlock cellSyncBarrierInitialize cellSyncBarrierNotify cellSyncBarrierTryNotify cellSyncBarrierWait cellSyncBarrierTryWait
+    cellSyncRwmInitialize cellSyncRwmRead cellSyncRwmTryRead cellSyncRwmWrite cellSyncRwmTryWrite
+    cellSyncQueueInitialize cellSyncQueuePush cellSyncQueueTryPush cellSyncQueuePop cellSyncQueueTryPop cellSyncQueuePeek cellSyncQueueTryPeek cellSyncQueueSize cellSyncQueueClear"""),
+"cellSaveData@cellSysutil": auto("cellSaveDataAutoSave cellSaveDataAutoSave2 cellSaveDataAutoLoad cellSaveDataAutoLoad2 cellSaveDataListAutoSave cellSaveDataListAutoLoad cellSaveDataFixedSave cellSaveDataFixedSave2 cellSaveDataFixedLoad cellSaveDataFixedLoad2"),
+"cellPngDec": auto("cellPngDecCreate cellPngDecExtCreate cellPngDecOpen cellPngDecReadHeader cellPngDecSetParameter cellPngDecDecodeData cellPngDecClose cellPngDecDestroy"),
+"cellJpgDec": auto("cellJpgDecCreate cellJpgDecExtCreate cellJpgDecOpen cellJpgDecReadHeader cellJpgDecSetParameter cellJpgDecDecodeData cellJpgDecClose cellJpgDecDestroy"),
 "cellRtc": auto("""cellRtcGetCurrentTick cellRtcGetCurrentClock cellRtcGetCurrentClockLocalTime cellRtcGetTick cellRtcSetTick cellRtcCompareTick cellRtcConvertLocalTimeToUtc cellRtcConvertUtcToLocalTime
     cellRtcIsLeapYear cellRtcGetDaysInMonth cellRtcGetDayOfWeek cellRtcGetTime_t cellRtcSetTime_t
     cellRtcTickAddTicks cellRtcTickAddMicroseconds cellRtcTickAddSeconds cellRtcTickAddMinutes cellRtcTickAddHours cellRtcTickAddDays cellRtcTickAddWeeks"""),
@@ -79,6 +85,9 @@ PARTIAL = {
 **{n:"the console always reports offline" for n in ("cellNetCtlGetState","cellNetCtlGetInfo","cellNetCtlAddHandler","cellNetCtlDelHandler")},
 **{n:"progress is accepted but not drawn" for n in ("cellMsgDialogProgressBarSetMsg","cellMsgDialogProgressBarInc","cellMsgDialogProgressBarReset")},
 **{n:"devices are reported as absent" for n in ("cellKbGetInfo","cellMouseGetInfo")},
+"cellPngDecOpen":"allocation callbacks are not called","cellJpgDecOpen":"allocation callbacks are not called","cellPngDecSetParameter":"8 bits per channel","cellJpgDecSetParameter":"no reduced decoding",
+"cellSpursJobGuardInitialize":"requestSpuCount is recorded only","cellSpursJobSetMaxGrab":"jobs are taken one at a time","cellSpursCreateJobChain":"host job manager with its own local store layout, no label commands","cellSpursCreateJobChainWithAttribute":"host job manager with its own local store layout, no label commands",
+**{n:"files are stored without the console's encryption, no error dialogs" for n in "cellSaveDataAutoSave cellSaveDataAutoSave2 cellSaveDataAutoLoad cellSaveDataAutoLoad2 cellSaveDataListAutoSave cellSaveDataListAutoLoad cellSaveDataFixedSave cellSaveDataFixedSave2 cellSaveDataFixedLoad cellSaveDataFixedLoad2".split()},
 "cellMsgDialogOpen2":"text and buttons, answered by the host","cellAudioOutConfigure":"stereo or downmix to stereo","cellFsGetFreeSize":"reports a fixed amount",
 **{n:"tiled and compressed layouts are not modelled, memory stays linear" for n in "cellGcmSetTile cellGcmSetTileInfo cellGcmBindTile cellGcmUnbindTile cellGcmSetInvalidateTile".split()},
 **{n:"depth culling hints have no effect" for n in "cellGcmSetZcull cellGcmBindZcull cellGcmUnbindZcull".split()},
@@ -103,7 +112,7 @@ def coverage():
     print("| Module | Complete | Partial | Known functions |\n|---|---:|---:|---:|")
     for module,items in TABLE.items():
         part=[n for n,_ in items if n in PARTIAL]
-        print(f"| {module} | {len(items)-len(part)} | {len(part)} | {max(len(set(known.get(module,[]))|{n for n,_ in items}),len(items))} |")
+        print(f"| {module.split('@')[0]} | {len(items)-len(part)} | {len(part)} | {max(len(set(known.get(module.split('@')[0],[]))|{n for n,_ in items}),len(items))} |")
     print("\n## Partial functions\n")
     for module,items in TABLE.items():
         for n,_ in items:
@@ -127,8 +136,8 @@ if __name__ == "__main__":
             if isinstance(call,str) and call.startswith("H_") and call not in seen:
                 seen[call]=len(seen); ids.append(f"{call}={hex(0x7040+seen[call])},")
             level="HLE_PARTIAL" if name in PARTIAL else "HLE_COMPLETE"
-            out.append(f'HLE("{module}",0x{nid(name):08x},{call},"{name}",{level})')
-        if len(seen)>first: tag=module.upper(); ids.append(f"H_FIRST_{tag}={hex(0x7040+first)},H_LAST_{tag}={hex(0x7040+len(seen)-1)},")
+            out.append(f'HLE("{module.split("@")[-1]}",0x{nid(name):08x},{call},"{name}",{level})')
+        if len(seen)>first: tag=module.split("@")[0].upper(); ids.append(f"H_FIRST_{tag}={hex(0x7040+first)},H_LAST_{tag}={hex(0x7040+len(seen)-1)},")
     assert len(seen)<0x3c0
     (include/"hle_table.inc").write_text("\n".join(out) + "\n")
     (include/"hle_ids.inc").write_text("\n".join(ids) + "\n")

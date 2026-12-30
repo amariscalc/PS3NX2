@@ -14,6 +14,9 @@ python3 -B tools/spuasm.py tests/guests/spurs_task.s "$out/obj/spurs_task.bin"
 lab SPURS tests/guests/spurs.c spurs_task="$out/obj/spurs_task.bin"
 python3 -B tools/spuasm.py --raw tests/guests/job.s "$out/obj/job.bin"
 lab SPURSJOBS tests/guests/jobs.c job="$out/obj/job.bin"
+lab SAVEDATA tests/guests/savedata.c
+python3 -B tools/picture.py "$out/obj/picture.png"
+lab FILESYSTEM tests/guests/files.c picture_png="$out/obj/picture.png" picture_jpg=tests/guests/picture.jpg
 lab BENCH tests/guests/bench.c
 lab MEMSTRESS tests/guests/memory.c
 lab SHADER tests/guests/shader.c

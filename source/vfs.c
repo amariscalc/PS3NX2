@@ -7,6 +7,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <sys/statvfs.h>
 #include <unistd.h>
 #define ROOT "sdmc:/switch/PS3NX2/"
 #define E_NOENT 0x80010006u
@@ -324,4 +325,49 @@ PpuStatus vfs_space(Ppu *cpu,Vfs *fs,int block) {
     else { ppu_write32(cpu,g[4],4096); store64(cpu,g[5],262144); } // 1 GiB
     g[3]=0;
     return PPU_OK;
+}
+// ---- Host side access for library modules
+FILE *vfs_host_open(Vfs *fs,const char *guest,const char *mode) {
+    char path[1200];
+    int kind=resolve(guest,fs,path,sizeof path);
+    if (!kind || kind==2 || (kind!=3 && strcmp(mode,"rb"))) return NULL;
+    return fopen(path,mode);
+}
+int vfs_host_folder(Vfs *fs,const char *guest) { // creates every missing level below the mount
+    char path[1200],part[1200];
+    if (resolve(guest,fs,path,sizeof path)!=3) return 0;
+    for (size_t i=1;path[i];i++) if (path[i]=='/') { memcpy(part,path,i); part[i]=0; mkdir(part,0777); }
+    mkdir(path,0777);
+    struct stat st;
+    return !stat(path,&st) && S_ISDIR(st.st_mode);
+}
+int vfs_host_list(Vfs *fs,const char *guest,VfsItem *out,int most,int64_t times[3]) { // -1 without that folder
+    char path[1200];
+    struct stat st;
+    if (resolve(guest,fs,path,sizeof path)!=3 || stat(path,&st) || !S_ISDIR(st.st_mode)) return -1;
+    times[0]=st.st_atime; times[1]=st.st_mtime; times[2]=st.st_ctime;
+    DIR *h=opendir(path);
+    if (!h) return -1;
+    int n=0;
+    for (struct dirent *e;n<most && (e=readdir(h));) {
+        char full[1500];
+        if (!strcmp(e->d_name,".") || !strcmp(e->d_name,"..") || strlen(e->d_name)>=sizeof out->name) continue;
+        snprintf(full,sizeof full,"%s/%s",path,e->d_name);
+        if (stat(full,&st)) continue;
+        snprintf(out[n].name,sizeof out[n].name,"%s",e->d_name);
+        out[n].size=S_ISDIR(st.st_mode)?0:(uint64_t)st.st_size; out[n].time=st.st_mtime; out[n++].directory=S_ISDIR(st.st_mode);
+    }
+    closedir(h);
+    return n;
+}
+int vfs_host_remove(Vfs *fs,const char *folder,const char *name) {
+    char guest[600],path[1200];
+    snprintf(guest,sizeof guest,"%s/%s",folder,name);
+    return resolve(guest,fs,path,sizeof path)==3 && !remove(path);
+}
+uint64_t vfs_host_free(Vfs *fs) {
+    char path[1200];
+    struct statvfs v;
+    if (resolve("/dev_hdd0",fs,path,sizeof path)!=3 || statvfs(path,&v)) return UINT64_C(1)<<30;
+    return (uint64_t)v.f_bavail*v.f_frsize;
 }

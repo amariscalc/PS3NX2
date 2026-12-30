@@ -6,7 +6,7 @@ import sys
 import zlib
 from gen_hle import TABLE, nid
 
-LIBRARY={name:module for module,rows in TABLE.items() for name,_ in rows}
+LIBRARY={name:module.split("@")[-1] for module,rows in TABLE.items() for name,_ in rows}
 TITLE="""_sys_printf _sys_snprintf sys_time_get_system_time _sys_malloc _sys_memalign _sys_free _sys_strlen _sys_strcmp _sys_strncmp
 _sys_strcpy _sys_strncpy _sys_strcat _sys_strchr _sys_memset _sys_memcpy _sys_memcmp sys_initialize_tls sys_process_exit
 sys_lwmutex_create sys_lwmutex_destroy sys_lwmutex_lock sys_lwmutex_trylock sys_lwmutex_unlock

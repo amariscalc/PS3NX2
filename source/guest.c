@@ -6,6 +6,7 @@
 #include "platform.h"
 #include "gpu.h"
 #include "host_lock.h"
+#include "image_decode.h"
 #include "ppu_jit.h"
 #include "raw_spu.h"
 #include "spu_jit.h"
@@ -69,6 +70,7 @@ enum { CONTEXT=0x40000000, VRAM=64*1024*1024 };
 #define VIDEO_NO_DEVICE 0x8002b224u
 #define VIDEO_NO_OUTPUT 0x8002b225u
 #define VIDEO_NO_MODE 0x8002b226u
+struct SaveJob { int step,store; uint32_t area,buffer,fixed,stat,file,user,done; char dir[33]; unsigned thread; }; // see savedata.inc
 typedef struct {
     Ppu cpu;
     enum { UNUSED, CREATED, READY, WAITING, FINISHED } state;
@@ -80,6 +82,7 @@ typedef struct {
     uint64_t bits;
     unsigned mode;
     unsigned blocked,ticket;
+    uint32_t sync_at,turn;        // cellSync mutex ticket
     unsigned rejoin,rejoin_count; // mutex to reacquire after a condition wait
     Callback frames[CALLBACKS];
     unsigned depth;
@@ -146,6 +149,8 @@ typedef struct {
     uint64_t shared_time; // guest_now for the other threads in virtual time
     struct SpuSystem *spus;
     struct Spurs *spurs[4];
+    struct SaveJob save;
+    void *images;
 } Session;
 
 static int spu_live(Session *);
@@ -199,6 +204,9 @@ static void live_report(Session *);
 #include "pad.inc"
 #include "audio.inc"
 #include "modules.inc"
+#include "savedata.inc"
+#include "sync_library.inc"
+#include "images.inc"
 
 static PpuStatus process_call(Ppu *c,Session *s) {
     uint64_t *g=c->gpr,a=g[3],b=g[4];
@@ -283,6 +291,9 @@ static PpuStatus library_call(Ppu *c,Session *s,unsigned id) {
     if (IN(CELLGAME)) return game_call(c,s);
     if (IN(CELLRTC)) return rtc_call(c,s);
     if (IN(CELLSPURS)) { crew_hold(s); PpuStatus rc=spurs_call(c,s); if (s->crew) crew_alert(s->crew); crew_release(s); return rc; }
+    if (IN(CELLSYNC)) return sync_library(c,s);
+    if (IN(CELLSAVEDATA)) return save_call(c,s);
+    if (IN(CELLPNGDEC) || IN(CELLJPGDEC)) return picture_call(c,s);
     if (IN(CELLNETCTL)) return network_call(c,s);
     if (id>=H_CELLVIDEOOUTGETCONFIGURATION && id<=H_CELLAUDIOOUTCONFIGURE) return output_call(c,s);
     if (id>=H_CELLMSGDIALOGOPEN2 && id<=H_CELLMSGDIALOGPROGRESSBARRESET) return dialog_call(c,s);
@@ -557,6 +568,7 @@ done:
         engine_stop(session);
         mixer_stop(session);
         spu_release(session);
+        images_release(session);
         rsx_destroy(session->rsx);
         free(session->sfo);
         for (unsigned i=0;i<QUEUES;i++) free(session->queues[i].items);
