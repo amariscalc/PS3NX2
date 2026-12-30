@@ -50,7 +50,7 @@ int main(int argc,char **argv) {
     char second[300]; snprintf(second,sizeof second,"%sother/",root); mkdir(second,0777);
     assert(compat_import(second,path)==1 && compat_load(second,t+1,1,&back) && back.frames==300 && !compat_load(second,t+1,0,&back) && compat_export(second,path)==0);
     f=fopen(path,"w"); fputs("{\"id\":\"BLUS30099\",\"title\":\"x\",\"state\":\"playable\",\"evidence\":\"emulator\"}\n{\"id\":\"../../x\",\"state\":\"boot\"}\nnoise\n{\"id\":\"BLUS30099\"\n",f); fclose(f);
-    assert(compat_import(second,path)==1 && !compat_load(second,&(Title){.id="BLUS30099"},1,&back)); // the escaped name stays inside, the claim without a player is refused
+    assert(compat_import(second,path)==0 && !compat_load(second,&(Title){.id="BLUS30099"},1,&back)); // a name that leaves the folder and a claim without a player are refused
     snprintf(path,sizeof path,"rm -rf %s",root); assert(!system(path));
     puts("PASS: library records, order, search, saves, history, compatibility database and performance log");
 }
