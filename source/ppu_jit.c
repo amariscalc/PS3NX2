@@ -10,7 +10,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-enum { CODE_BYTES=16*1024*1024, BLOCK_ROOM=24576 };
+enum { CODE_BYTES=16*1024*1024, BLOCK_ROOM=65536, REGION_ROOM=1<<18 };
 typedef uint32_t (*PpuEnter)(Ppu *,void *,const PpuEntryPoint *,PpuJitContext *);
 struct PpuJit {
     PpuJitInfo info;
@@ -24,15 +24,19 @@ const PpuJitInfo *ppu_jit_info(const PpuJit *j) { return j?&j->info:&unavailable
 int ppu_jit_full(const PpuJit *j) { return j && !j->code.failure && j->code.size-j->code.used<BLOCK_ROOM; }
 
 // x19 Ppu, x20 guest map, x22 budget, x23 entry points, x24 code page marks,
-// x25 translated counter, x26 context, w27 CR while cached.
+// x26 context, w27 CR while cached, x29 code page versions.
 // x0-x8, x16, x17 and v0-v3 are scratch.
 #define FIELD(name) ((unsigned)offsetof(Ppu,name))
-enum { GENERAL=9, VECTORS=20, FP=0, VR=32 };
-static const uint8_t general[GENERAL]={9,10,11,12,13,14,15,21,28};
+// x25 and x30 hold guest registers like the others: nothing survives a call anyway.
+enum { GENERAL=11, VECTORS=20, FP=0, VR=32 };
+enum { R_LR=32, R_CTR=33, R_COUNT=34, R_WINDOW=64 }; // cached besides the GPRs; host address of a memory window from here on
+static const uint8_t general[GENERAL]={9,10,11,12,13,14,15,21,28,25,30};
 static const uint8_t vectors[VECTORS]={4,5,6,7,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31};
-typedef struct { int8_t x[GENERAL],v[VECTORS]; uint32_t xdirty,vdirty; uint8_t cr,crdirty; } Map;
+// Constants stay unmaterialized (konst) until something needs the register.
+typedef struct { int8_t x[GENERAL],v[VECTORS]; uint32_t xdirty,vdirty,konst; uint8_t cr,crdirty; int64_t value[GENERAL]; } Map;
 enum { STUB_FAIL, STUB_SLOW, STUB_CONTROL };
-typedef struct { uint32_t *from[12],*back; Map map; const PpuJitOp *op; uint8_t sites,kind,index,mode; } Stub;
+typedef struct { uint32_t *from[12],*back; Map map; const PpuJitOp *op; uint32_t pc; uint8_t sites,kind,refund,mode; } Stub;
+enum { REGION_BLOCKS=48, REGION_OPS=512, STUBS=REGION_OPS+2*REGION_BLOCKS };
 typedef struct {
     Emit *e;
     Map map;
@@ -40,9 +44,18 @@ typedef struct {
     uint32_t single;             // FPRs known to hold single precision values
     int mode,flags;              // FPCR selection, CR field described by the host flags or -1
     int flags_signed;
-    unsigned stubs,index,count;
+    unsigned stubs,index,count,body;
     uint32_t pc;
-    Stub stub[2*PPU_BLOCK+4];
+    const PpuJitOp *ops;
+    struct { int32_t low,high; uint8_t store; } window[32];
+    // Regions: registers with a home keep it in every block, and values stay there across edges.
+    int region,defer,lazy;       // defer: CR field that the closing branch consumes from the host flags; lazy: field plus one
+    uint8_t live;                // CR fields read later
+    int8_t xhome[R_COUNT],vhome[64];
+    uint32_t xhomes,vhomes;      // host slots taken by homes
+    uint64_t xwritten,vwritten;  // guest registers the region may change
+    uint32_t weight; uint32_t xuses[R_COUNT],vuses[64]; int counting,crused,crwritten;
+    Stub stub[STUBS];
 } Block;
 
 static void ldx(Emit *e,unsigned t,unsigned off) { w(e,0xf9400000u|(off/8)<<10|19<<5|t); }
@@ -63,41 +76,64 @@ static void vstore(Emit *e,unsigned host,int r) { // v3 is scratch at every writ
     rev32b(e,3,host);
     w(e,0x3d800000u|((FIELD(vr)+16*(unsigned)(r-VR))/16)<<10|19<<5|3);
 }
+static unsigned xat(int r) { return r<32?FIELD(gpr)+8*(unsigned)r:r==R_LR?FIELD(lr):FIELD(ctr); }
+static void store_x(Emit *e,const Map *m,unsigned i) {
+    if (m->konst>>i&1) { if (!m->value[i]) { stx(e,31,xat(m->x[i])); return; } imm(e,general[i],(uint64_t)m->value[i]); }
+    stx(e,general[i],xat(m->x[i]));
+}
 static void spill(Emit *e,const Map *m) {
-    for (unsigned i=0;i<GENERAL;i++) if (m->xdirty>>i&1) stx(e,general[i],FIELD(gpr)+8*(unsigned)m->x[i]);
+    for (unsigned i=0;i<GENERAL;i++) if (m->xdirty>>i&1) store_x(e,m,i);
     for (unsigned i=0;i<VECTORS;i++) if (m->vdirty>>i&1) vstore(e,vectors[i],m->v[i]);
     if (m->crdirty) stw(e,27,FIELD(cr));
 }
 static void reload(Emit *e,const Map *m) {
-    for (unsigned i=0;i<GENERAL;i++) if (m->x[i]>=0) ldx(e,general[i],FIELD(gpr)+8*(unsigned)m->x[i]);
+    for (unsigned i=0;i<GENERAL;i++) {
+        if (m->x[i]>=R_WINDOW) w(e,0xd2800000u|general[i]); // the window is gone: its accesses take the slow path
+        else if (m->x[i]>=0 && !(m->konst>>i&1)) ldx(e,general[i],xat(m->x[i]));
+    }
     for (unsigned i=0;i<VECTORS;i++) if (m->v[i]>=0) vload(e,vectors[i],m->v[i]);
     if (m->cr) ldw(e,27,FIELD(cr));
 }
 static void forget(Block *b) {
     memset(b->map.x,-1,sizeof b->map.x); memset(b->map.v,-1,sizeof b->map.v);
-    b->map.xdirty=b->map.vdirty=0; b->map.cr=b->map.crdirty=0;
+    b->map.xdirty=b->map.vdirty=b->map.konst=0; b->map.cr=b->map.crdirty=0;
     b->single=0; b->flags=-1;
+}
+static void wash(Block *b,unsigned s) { // writes a slot back and frees it
+    if (b->map.xdirty>>s&1) store_x(b->e,&b->map,s);
+    b->map.xdirty&=~(1u<<s); b->map.konst&=~(1u<<s); b->map.x[s]=-1;
 }
 static unsigned xslot(Block *b,unsigned r,int load) {
     int k=-1;
-    for (unsigned i=0;i<GENERAL;i++) if (b->map.x[i]==(int)r) { b->used_x[i]=++b->clock; b->pin_x|=1u<<i; return i; }
-    for (unsigned i=0;i<GENERAL;i++) {
-        if (b->pin_x>>i&1) continue;
+    if (b->counting && r<R_COUNT) b->xuses[r]+=b->weight;
+    for (unsigned i=0;i<GENERAL;i++) if (b->map.x[i]==(int)r) {
+        if (load && b->map.konst>>i&1) imm(b->e,general[i],(uint64_t)b->map.value[i]);
+        b->map.konst&=~(1u<<i);
+        b->used_x[i]=++b->clock; b->pin_x|=1u<<i; return i;
+    }
+    if (r<R_COUNT && b->xhome[r]>=0) k=b->xhome[r];
+    else for (unsigned i=0;i<GENERAL;i++) {
+        if ((b->pin_x|b->xhomes)>>i&1) continue;
         if (b->map.x[i]<0) { k=(int)i; break; }
         if (k<0 || b->used_x[i]<b->used_x[k]) k=(int)i;
     }
     unsigned s=(unsigned)k;
-    if (b->map.xdirty>>s&1) stx(b->e,general[s],FIELD(gpr)+8*(unsigned)b->map.x[s]);
-    b->map.xdirty&=~(1u<<s);
+    wash(b,s);
     b->map.x[s]=(int8_t)r; b->used_x[s]=++b->clock; b->pin_x|=1u<<s;
-    if (load) ldx(b->e,general[s],FIELD(gpr)+8*r);
+    if (load) ldx(b->e,general[s],xat((int)r));
     return s;
+}
+static int known(const Block *b,unsigned r,int64_t *v) {
+    for (unsigned i=0;i<GENERAL;i++) if (b->map.x[i]==(int)r) { *v=b->map.value[i]; return b->map.konst>>i&1; }
+    return 0;
 }
 static unsigned vslot(Block *b,int r,int load) {
     int k=-1;
+    if (b->counting) b->vuses[r]+=b->weight;
     for (unsigned i=0;i<VECTORS;i++) if (b->map.v[i]==r) { b->used_v[i]=++b->clock; b->pin_v|=1u<<i; return i; }
-    for (unsigned i=0;i<VECTORS;i++) {
-        if (b->pin_v>>i&1) continue;
+    if (b->vhome[r]>=0) k=b->vhome[r];
+    else for (unsigned i=0;i<VECTORS;i++) {
+        if ((b->pin_v|b->vhomes)>>i&1) continue;
         if (b->map.v[i]<0) { k=(int)i; break; }
         if (k<0 || b->used_v[i]<b->used_v[k]) k=(int)i;
     }
@@ -109,14 +145,24 @@ static unsigned vslot(Block *b,int r,int load) {
     return s;
 }
 static unsigned xuse(Block *b,unsigned r) { return general[xslot(b,r,1)]; }
-static unsigned xdef(Block *b,unsigned r) { unsigned s=xslot(b,r,0); b->map.xdirty|=1u<<s; return general[s]; }
+static unsigned xdef(Block *b,unsigned r) {
+    unsigned s=xslot(b,r,0);
+    b->map.xdirty|=1u<<s; b->xwritten|=UINT64_C(1)<<r;
+    if (r<32) for (unsigned i=0;i<GENERAL;i++) if (b->map.x[i]==(int)(R_WINDOW+r)) b->map.x[i]=-1;
+    return general[s];
+}
+static void xset(Block *b,unsigned r,int64_t v) {
+    xdef(b,r);
+    for (unsigned i=0;i<GENERAL;i++) if (b->map.x[i]==(int)r) { b->map.konst|=1u<<i; b->map.value[i]=v; }
+}
 static unsigned fuse(Block *b,unsigned r) { return vectors[vslot(b,(int)r,1)]; }
-static unsigned fdef(Block *b,unsigned r) { unsigned s=vslot(b,(int)r,0); b->map.vdirty|=1u<<s; b->single&=~(1u<<r); return vectors[s]; }
+static unsigned fdef(Block *b,unsigned r) { unsigned s=vslot(b,(int)r,0); b->map.vdirty|=1u<<s; b->vwritten|=UINT64_C(1)<<r; b->single&=~(1u<<r); return vectors[s]; }
 static unsigned vuse(Block *b,unsigned r) { return vectors[vslot(b,VR+(int)r,1)]; }
-static unsigned vdef(Block *b,unsigned r) { unsigned s=vslot(b,VR+(int)r,0); b->map.vdirty|=1u<<s; return vectors[s]; }
+static unsigned vdef(Block *b,unsigned r) { unsigned s=vslot(b,VR+(int)r,0); b->map.vdirty|=1u<<s; b->vwritten|=UINT64_C(1)<<(VR+r); return vectors[s]; }
 static void use_cr(Block *b,int write) {
     if (!b->map.cr) { ldw(b->e,27,FIELD(cr)); b->map.cr=1; }
-    if (write) b->map.crdirty=1;
+    b->crused=1;
+    if (write) b->map.crdirty=b->crwritten=1;
 }
 // Scalar code follows FPSCR rounding, vector code rounds to nearest and obeys VSCR[NJ].
 static void float_mode(Block *b,int vector) {
@@ -127,12 +173,17 @@ static void float_mode(Block *b,int vector) {
 }
 static Stub *stub(Block *b,const PpuJitOp *op,int kind) {
     Stub *s=b->stub+b->stubs++;
-    *s=(Stub){.map=b->map,.op=op,.index=(uint8_t)b->index,.kind=(uint8_t)kind,.mode=(uint8_t)b->mode};
+    *s=(Stub){.map=b->map,.op=op,.pc=b->pc+4*b->index,.refund=(uint8_t)(b->count-b->index),.kind=(uint8_t)kind,.mode=(uint8_t)b->mode};
     return s;
 }
 static void leaves(Stub *s,uint32_t *at) { s->from[s->sites++]=at; }
 // Destinations allocated for a slow path keep their old memory value until the handler runs.
-static void clean_x(Stub *s,const Block *b,unsigned r,uint32_t before) { for (unsigned i=0;i<GENERAL;i++) if (b->map.x[i]==(int)r && !(before>>i&1)) s->map.xdirty&=~(1u<<i); }
+static void clean_x(Stub *s,const Block *b,unsigned r,const Map *before) {
+    for (unsigned i=0;i<GENERAL;i++) if (b->map.x[i]==(int)r) {
+        if (before->x[i]!=(int)r || !(before->xdirty>>i&1)) s->map.xdirty&=~(1u<<i);
+        else if (before->konst>>i&1) { s->map.konst|=1u<<i; s->map.value[i]=before->value[i]; } // never reached the register
+    }
+}
 static void clean_v(Stub *s,const Block *b,int r,uint32_t before) { for (unsigned i=0;i<VECTORS;i++) if (b->map.v[i]==r && !(before>>i&1)) s->map.vdirty&=~(1u<<i); }
 static void invoke(Emit *e,const PpuJitOp *op) {
     uintptr_t fn;
@@ -148,16 +199,20 @@ static void invoke(Emit *e,const PpuJitOp *op) {
 #define RC ((op>>6)&31)
 
 // CR field from the host flags of an integer comparison.
-static void compare(Block *b,unsigned field,int sign) {
+static void write_field(Block *b,unsigned field,int sign) {
     Emit *e=b->e;
     w(e,0x52800083u); w(e,0x52800104u);         // w3=4 w4=8
     w(e,0x1a800000u|3<<16|(sign?C_LT:C_LO)<<12|4<<5|3);
     w(e,0x52800044u); w(e,0x1a800000u|3<<16|C_EQ<<12|4<<5|3);
     ldb(e,5,FIELD(so)); w(e,0x2a050063u);
-    use_cr(b,1);
     unsigned lsb=28-4*field;
     w(e,0x33000000u|((32-lsb)&31)<<16|3<<10|3<<5|27); // bfi w27,w3,#lsb,#4
+}
+static void compare(Block *b,unsigned field,int sign) {
     b->flags=(int)field; b->flags_signed=sign;
+    use_cr(b,1);
+    if (b->region && b->defer==(int)field) { b->lazy=(int)field+1; return; }
+    if (b->live>>field&1) write_field(b,field,sign);
 }
 static void record(Block *b,uint32_t op,unsigned x) { if (op&1) { w(b->e,0xf100001fu|x<<5); compare(b,0,1); } }
 static void set_ca(Emit *e) { w(e,0x9a9f37e3u); stb(e,3,FIELD(ca)); } // cset x3,cs
@@ -238,6 +293,8 @@ static int rotate_double(Block *b,uint32_t op) {
     return 1;
 }
 static int logic(Block *b,uint32_t op,uint32_t v,int invert) {
+    int64_t k;
+    if (v==A_ORR && RT==RB && !invert && !(op&1) && known(b,RT,&k)) { xset(b,RA,k); return 1; }
     unsigned s=xuse(b,RT),n=xuse(b,RB),d=xdef(b,RA);
     if (v==A_ORR && s==n && !invert) { if (d!=s) rrr(b->e,A_ORR,d,31,s); }
     else rrr(b->e,v,d,s,n);
@@ -318,15 +375,18 @@ static int integer(Block *b,uint32_t op,const PpuJitOp *ins) {
     switch (m) {
     case 14: case 15: {
         int64_t k=m==15?si*65536:si;
-        if (!RA) { d=xdef(b,RT); imm(e,d,(uint64_t)k); return 1; }
+        int64_t v=0;
+        if (!RA || known(b,RA,&v)) { xset(b,RT,(int64_t)((uint64_t)v+(uint64_t)k)); return 1; }
         unsigned a=xuse(b,RA); d=xdef(b,RT); add_imm(e,d,a,k); return 1;
     }
     case 7: { unsigned a=xuse(b,RA); imm(e,2,(uint64_t)si); d=xdef(b,RT); rrr(e,A_MUL,d,a,2); return 1; }
     case 8: { unsigned a=xuse(b,RA); imm(e,2,(uint64_t)si); d=xdef(b,RT); rrr(e,0xeb000000u,d,2,a); set_ca(e); return 1; }
     case 12: case 13: { unsigned a=xuse(b,RA); imm(e,2,(uint64_t)si); d=xdef(b,RT); rrr(e,0xab000000u,d,a,2); set_ca(e); record(b,m&1,d); return 1; }
     case 24: case 25: case 26: case 27: {
-        unsigned s=xuse(b,RT);
         uint64_t k=m&1?ui<<16:ui;
+        int64_t v;
+        if (known(b,RT,&v)) { xset(b,RA,m<26?v|(int64_t)k:v^(int64_t)k); return 1; }
+        unsigned s=xuse(b,RT);
         d=xdef(b,RA);
         if (!k) { if (d!=s) rrr(e,A_ORR,d,31,s); return 1; }
         uint32_t l=logical(k);
@@ -349,7 +409,7 @@ static int integer(Block *b,uint32_t op,const PpuJitOp *ins) {
     case 30: return rotate_double(b,op);
     case 19:
         switch ((op>>1)&1023) {
-        case 150: return 1;
+        case 150: w(e,0xd5033bbfu); return 1; // isync: dmb ish orders it against the other threads
         case 0: use_cr(b,1); b->flags=-1; w(e,0x53000000u|(28-4*(RA>>2))<<16|(31-4*(RA>>2))<<10|27<<5|1);
             w(e,0x33000000u|((4+4*(RT>>2))&31)<<16|3<<10|1<<5|27); return 1;
         case 33: case 129: case 193: case 225: case 257: case 289: case 417: case 449: return crop(b,op);
@@ -371,10 +431,10 @@ static int integer(Block *b,uint32_t op,const PpuJitOp *ins) {
     case 104: { unsigned a=xuse(b,RA); d=xdef(b,RT); rrr(e,A_SUB,d,31,a); record(b,op,d); return 1; }
     case 459: case 457: { unsigned a=xuse(b,RA),n=xuse(b,RB); d=xdef(b,RT); rrr(e,xo==459?0x1ac00800u:0x9ac00800u,d,a,n); record(b,op,d); return 1; }
     case 491: case 489: { // INT_MIN / -1 goes to the handler
-        unsigned a=xuse(b,RA),n=xuse(b,RB); uint32_t before=b->map.xdirty;
+        unsigned a=xuse(b,RA),n=xuse(b,RB); Map before=b->map;
         d=xdef(b,RT);
-        if (op&1) use_cr(b,1);
-        Stub *s=stub(b,ins,STUB_SLOW); clean_x(s,b,RT,before);
+        if (op&1) { use_cr(b,1); b->defer=-1; }
+        Stub *s=stub(b,ins,STUB_SLOW); clean_x(s,b,RT,&before);
         w(e,(xo==491?0x3100041fu:0xb100041fu)|n<<5); leaves(s,bcond(e,C_EQ)); // cmn n,#1
         rrr(e,xo==491?0x1ac00c00u:0x9ac00c00u,d,a,n);
         record(b,op,d); b->flags=-1; s->back=e->p; return 1;
@@ -413,13 +473,14 @@ static int integer(Block *b,uint32_t op,const PpuJitOp *ins) {
         imm(e,2,k); w(e,0x0a020001u|s<<5); w(e,0x0a22037bu); w(e,0x2a01037bu); return 1;
     }
     case 339: case 467: {
-        unsigned spr=RA|RB<<5,at=spr==8?FIELD(lr):spr==9?FIELD(ctr):0;
+        unsigned spr=RA|RB<<5,at=spr==8?R_LR:spr==9?R_CTR:0;
         if (spr==256) { if (xo==339) { d=xdef(b,RT); ldw(e,d,FIELD(vrsave)); } else stw(e,xuse(b,RT),FIELD(vrsave)); return 1; }
         if (!at) return 0;
-        if (xo==339) { d=xdef(b,RT); ldx(e,d,at); } else stx(e,xuse(b,RT),at);
+        if (xo==339) { unsigned v=xuse(b,at); d=xdef(b,RT); rrr(e,A_ORR,d,31,v); } else { unsigned v=xuse(b,RT); d=xdef(b,at); rrr(e,A_ORR,d,31,v); }
         return 1;
     }
-    case 54: case 86: case 246: case 278: case 342: case 374: case 598: case 822: case 854: case 982: return 1; // hints and barriers
+    case 598: case 854: w(e,0xd5033bbfu); return 1; // sync, lwsync, eieio
+    case 54: case 86: case 246: case 278: case 342: case 374: case 822: case 982: return 1; // hints
     case 6: case 38: { // lvsl, lvsr
         unsigned n=xuse(b,RB);
         if (RA) rrr(e,A_ADD,1,xuse(b,RA),n); else rrr(e,A_ORR,1,31,n);
@@ -433,27 +494,91 @@ static int integer(Block *b,uint32_t op,const PpuJitOp *ins) {
     }
 }
 // Guest address in x1. Jumps to the slow path when the page is absent, the span
-// crosses a page, a reservation is live or the store hits decoded code.
+// crosses a page or the store hits decoded code.
 static void locate(Block *b,Stub *s,unsigned bytes,int store) {
     Emit *e=b->e;
-    if (store) { ldw(e,3,FIELD(reserved_bytes)); leaves(s,cbnz(e,3)); }
     w(e,0x53107c23u);                           // lsr w3,w1,#16
     w(e,0xf8637a84u);                           // ldr x4,[x20,x3,lsl #3]
     leaves(s,e->p); w(e,0xb4000004u);           // cbz x4
-    w(e,0x12003c25u);                           // and w5,w1,#0xffff
-    if (bytes>1 && bytes<16) { w(e,0x52800006u|(65536-bytes)<<5); w(e,0x6b0600bfu); leaves(s,bcond(e,C_HI)); }
-    if (store) {
+    if (store) {                                // inside 4 KiB one mark covers the span
+        if (bytes>1 && bytes<16) { w(e,0x12002c26u); w(e,0x710000dfu|(4096-bytes)<<10); leaves(s,bcond(e,C_HI)); } // and w6,w1,#0xfff
         w(e,0x530c7c27u); w(e,0x38676b07u); leaves(s,cbnz(e,7)); // ldrb w7,[x24,w1 lsr 12]
-        if (bytes>1 && bytes<16) { w(e,0x11000000u|(bytes-1)<<10|1<<5|7); w(e,0x530c7ce7u); w(e,0x38676b07u); leaves(s,cbnz(e,7)); }
+        w(e,0x12003c25u);                       // and w5,w1,#0xffff
+        return;
     }
+    w(e,0x12003c25u);
+    if (bytes>1 && bytes<16) { w(e,0x52800006u|(65536-bytes)<<5); w(e,0x6b0600bfu); leaves(s,bcond(e,C_HI)); }
+}
+// Whether op leaves GPR r alone. Unknown forms count as writes.
+static int keeps(uint32_t op,unsigned r) {
+    unsigned m=op>>26;
+    if (m==10 || m==11 || m==4 || m==59 || m==63 || (m>=48 && m<=55 && !(m&1)) || (m>=36 && m<=44 && !(m&1) && (m&4))) return 1;
+    if (m>=32 && m<=55) return RT!=r && RA!=r;
+    if (m==7 || m==8 || (m>=12 && m<=15)) return RT!=r;
+    if (m>=20 && m<=30) return RA!=r;
+    if (m==58 || m==62 || m==31) return RT!=r && RA!=r;
+    return 0;
+}
+static int displacement(uint32_t op,int32_t *at,unsigned *bytes,int *store) { // D and DS form accesses without update
+    static const uint8_t size[]={4,1,4,1,2,2,2};
+    unsigned m=op>>26;
+    *at=(int16_t)op;
+    if (m>=32 && m<=44 && !(m&1)) { *bytes=size[(m-32)/2]; *store=(m&4)!=0; return 1; }
+    if (m>=48 && m<=54 && !(m&1)) { *bytes=m&2?8:4; *store=m>=52; return 1; }
+    if ((m==58 || m==62) && !(op&1) && !(m==62 && op&2)) { *bytes=op&2?4:8; *store=m==62; *at&=~3; return 1; }
+    return 0;
+}
+// Several accesses off one base register are checked together. The slot holds the
+// host address of base+low, or zero when some part needs the slow path.
+static int windowed(Block *b,uint32_t op) {
+    Emit *e=b->e;
+    int32_t at,low,high; unsigned bytes,base=RA,uses=1; int store,stores;
+    if (!base || !displacement(op,&at,&bytes,&store)) return -1;
+    for (unsigned i=0;i<GENERAL;i++) if (b->map.x[i]==(int)(R_WINDOW+base)) {
+        if (at>=b->window[base].low && at+(int32_t)bytes<=b->window[base].high && (!store || b->window[base].store)) { b->used_x[i]=++b->clock; b->pin_x|=1u<<i; return general[i]; }
+        break;
+    }
+    low=at; high=at+(int32_t)bytes; stores=store;
+    int64_t constant;
+    if (known(b,base,&constant)) return -1;
+    if (op>>26<48 && (op>>26==58 || !store) && RT==base) return -1; // the load replaces its own base
+    for (unsigned i=b->index+1;i<b->body;i++) {
+        uint32_t next=b->ops[i].word;
+        int32_t a; unsigned n; int st;
+        if ((next>>16&31)==base && displacement(next,&a,&n,&st)) {
+            int32_t l=a<low?a:low,h=a+(int32_t)n>high?a+(int32_t)n:high;
+            if (h-l<=4096) { low=l; high=h; stores|=st; ++uses; }
+        }
+        if (!keeps(next,base)) break;
+    }
+    if (uses<2) return -1;
+    unsigned r=xuse(b,base),h=general[xslot(b,R_WINDOW+base,0)],span=(unsigned)(high-low);
+    b->window[base].low=low; b->window[base].high=high; b->window[base].store=(uint8_t)stores;
+    add_imm(e,1,r,low);
+    w(e,0x53107c23u); w(e,0xf8637a84u);         // lsr w3,w1,#16; ldr x4,[x20,x3,lsl #3]
+    w(e,0x12003c25u); rrr(e,A_ADD,h,4,5);
+    if (span-1<4096) w(e,0x110000a6u|(span-1)<<10); // add w6,w5,#span-1
+    w(e,0x53107cc6u);                           // lsr w6,w6,#16: beyond the 64 KiB page
+    if (stores) {
+        w(e,0x530c7c27u); w(e,0x38676b07u);     // code marks of both ends
+        w(e,0x11000028u|(span-1)<<10); w(e,0x530c7d08u); w(e,0x38686b08u);
+        w(e,0x2a0700c6u); w(e,0x2a0800c6u);
+    }
+    w(e,0xf100009fu); w(e,0x7a4018c0u);         // cmp x4,#0; ccmp w6,#0,#0,ne
+    w(e,0x9a800000u|31u<<16|C_EQ<<12|h<<5|h);   // csel h,h,xzr,eq
+    b->flags=-1;
+    return (int)h;
 }
 static void effective(Block *b,uint32_t op,int indexed,int64_t disp) {
     Emit *e=b->e;
     if (indexed) {
         unsigned n=xuse(b,RB);
         if (RA) rrr(e,A_ADD,1,xuse(b,RA),n); else rrr(e,A_ORR,1,31,n);
-    } else if (RA) add_imm(e,1,xuse(b,RA),disp);
-    else imm(e,1,(uint64_t)disp);
+        return;
+    }
+    int64_t base=0;
+    if (!RA || known(b,RA,&base)) imm(e,1,(uint32_t)(base+disp));
+    else add_imm(e,1,xuse(b,RA),disp);
 }
 static int transfer(Block *b,uint32_t op,const PpuJitOp *ins) {
     Emit *e=b->e;
@@ -479,15 +604,19 @@ static int transfer(Block *b,uint32_t op,const PpuJitOp *ins) {
     } else return 0;
     if (update && (!RA || (!store && !fp && RA==RT))) return 0;
     if (fp) float_mode(b,0);
-    effective(b,op,indexed,disp);
-    unsigned size=bytes==8?3:bytes==4?2:bytes==2?1:0,value=0;
-    uint32_t dirty=b->map.xdirty,vdirty=b->map.vdirty;
+    int near=indexed || update?-1:windowed(b,op);
+    if (near<0) effective(b,op,indexed,disp);
+    unsigned size=bytes==8?3:bytes==4?2:bytes==2?1:0,value=0,off=near<0?0:(unsigned)((int32_t)disp-b->window[RA].low);
+    Map before=b->map; uint32_t vdirty=b->map.vdirty;
     if (store) value=fp?fuse(b,RT):xuse(b,RT);
     if (update) xdef(b,RA);
     if (!store) value=fp?fdef(b,RT):xdef(b,RT);
     Stub *s=stub(b,ins,STUB_SLOW);
-    if (update) clean_x(s,b,RA,dirty);
-    if (!store) { if (fp) clean_v(s,b,(int)RT,vdirty); else clean_x(s,b,RT,dirty); }
+    if (update) clean_x(s,b,RA,&before);
+    if (!store) { if (fp) clean_v(s,b,(int)RT,vdirty); else clean_x(s,b,RT,&before); }
+    if (near>=0) { leaves(s,e->p); w(e,0xb4000000u|(unsigned)near); } // cbz
+    int direct=near>=0 && off%bytes==0 && off/bytes<4096;
+    if (near>=0 && !direct) imm(e,5,off);
     static const uint32_t reverse[]={0,0x5ac00400,0x5ac00800,0xdac00c00};
     if (store) {
         if (fp && bytes==4) { // narrow without rounding, denormal results through the handler
@@ -499,13 +628,15 @@ static int transfer(Block *b,uint32_t op,const PpuJitOp *ins) {
             w(e,0xd360fd03u); w(e,0x12020463u); // lsr x3,x8,#32; and w3,w3,#0xc0000000
             w(e,0xd35de908u); w(e,0x2a030108u); // ubfx x8,x8,#29,#30; orr w8,w8,w3
         } else if (fp) w(e,0x9e660008u|value<<5);
-        locate(b,s,bytes,1);
+        if (near<0) locate(b,s,bytes,1);
         unsigned from=fp?8:value;
         if (!swap && bytes>1) { w(e,reverse[size]|from<<5|8); from=8; }
-        w(e,0x38256880u|size<<30|from);         // str x8,[x4,x5]
+        if (direct) w(e,0x39000000u|size<<30|(off/bytes)<<10|(unsigned)near<<5|from);
+        else w(e,0x38256800u|size<<30|(near<0?4u:(unsigned)near)<<5|from); // str x8,[x4,x5]
     } else {
-        locate(b,s,bytes,0);
-        w(e,0x38656888u|size<<30);              // ldr x8,[x4,x5]
+        if (near<0) locate(b,s,bytes,0);
+        if (direct) w(e,0x39400008u|size<<30|(off/bytes)<<10|(unsigned)near<<5);
+        else w(e,0x38656808u|size<<30|(near<0?4u:(unsigned)near)<<5); // ldr x8,[x4,x5]
         if (!swap && bytes>1) w(e,reverse[size]|8<<5|8);
         if (fp && bytes==4) { // signaling NaN payloads through the handler
             w(e,0x1e270100u); w(e,0x1e202000u); leaves(s,bcond(e,C_VS)); // fmov s0,w8; fcmp s0,s0
@@ -868,15 +999,15 @@ static void stubs(Block *b,PpuJit *j) {
         uint32_t *resume=NULL;
         if (s->kind!=STUB_FAIL) {
             spill(e,&s->map);
-            if (s->kind==STUB_CONTROL) set_pc(e,b->pc+4*s->index); // control handlers read pc
+            if (s->kind==STUB_CONTROL) set_pc(e,s->pc); // control handlers read pc
             invoke(e,s->op);
             resume=cbnz(e,0);
         }
         if (s->kind==STUB_CONTROL) { ldw(e,1,FIELD(pc)); far(e,j,j->dispatch); aim(resume,e->p); }
         else if (resume) { reload(e,&s->map); aim(jump(e),s->back); aim(resume,e->p); }
         if (s->mode) { w(e,0xaa0003e8u); ldx(e,0,FIELD(host_scalar_mode)); w(e,0xd51b4400u); w(e,0xaa0803e0u); }
-        set_pc(e,b->pc+4*s->index);
-        w(e,0x910002d6u|(b->count-s->index)<<10); // give back what did not run
+        set_pc(e,s->pc);
+        w(e,0x910002d6u|(unsigned)s->refund<<10); // give back what did not run
         far(e,j,j->leave);
     }
 }
@@ -891,10 +1022,11 @@ static int prepare(PpuJit *j) {
     w(e,0xaa0003f3u); ldx(e,20,FIELD(map));
     w(e,0xf9400076u); w(e,0xaa0203f7u);          // ldr x22,[x3]; mov x23,x2
     imm(e,4,offsetof(GuestMap,code)); w(e,0xf8646a98u); // ldr x24,[x20,x4]
-    w(e,0xd2800019u); w(e,0xaa0303fau);          // x25=0 x26=context
+    imm(e,4,offsetof(GuestMap,version)); w(e,0xf8646a9du); // ldr x29,[x20,x4]
+    w(e,0xaa0303fau);                            // x26=context
     w(e,0xaa0103f0u); w(e,0xd61f0200u);
     j->leave=j->code.rx+4*(e->p-j->code.rw);
-    w(e,0xa9006756u);                            // stp x22,x25,[x26]
+    w(e,0xf9000356u);                            // str x22,[x26]
     w(e,0xa94153f3u); w(e,0xa9425bf5u); w(e,0xa94363f7u); w(e,0xa9446bf9u); w(e,0xa94573fbu);
     w(e,0xa8c67bfdu); w(e,0xd65f03c0u);
     j->dispatch=j->code.rx+4*(e->p-j->code.rw);
@@ -902,8 +1034,7 @@ static int prepare(PpuJit *j) {
     w(e,0x8b2252e2u);                            // add x2,x23,w2,uxtw #4
     w(e,0x29401043u);                            // ldp w3,w4,[x2]
     w(e,0x6b01007fu); uint32_t *miss=bcond(e,C_NE);
-    imm(e,5,offsetof(GuestMap,version)); w(e,0xf8656a85u); // ldr x5,[x20,x5]
-    w(e,0x530c7c26u); w(e,0xb86678a6u);          // lsr w6,w1,#12; ldr w6,[x5,x6,lsl #2]
+    w(e,0x530c7c26u); w(e,0xb8667ba6u);          // lsr w6,w1,#12; ldr w6,[x29,x6,lsl #2]
     w(e,0x6b06009fu); uint32_t *stale=bcond(e,C_NE);
     w(e,0xf9400450u); w(e,0xd61f0200u);
     aim(miss,e->p); aim(stale,e->p);
@@ -935,6 +1066,17 @@ static int changes_mode(uint32_t op) { // FPSCR rounding or VSCR[NJ]
 }
 static int reads_time(uint32_t op) { unsigned xo=(op>>1)&1023; return op>>26==31 && (xo==371 || xo==339) && (RB<<5|RA)>=268; }
 
+static void count_call(Emit *e) { w(e,0xf9400740u); w(e,0x91000400u); w(e,0xf9000740u); } // ldr x0,[x26,#8]; add; str
+static void fresh(Block *b) { memset(b->xhome,-1,sizeof b->xhome); memset(b->vhome,-1,sizeof b->vhome); b->defer=-1; b->live=255; }
+static void through_handler(Block *b,const PpuJitOp *op) {
+    Emit *e=b->e;
+    spill(e,&b->map); forget(b);
+    float_mode(b,op->word>>26==4);
+    if (reads_time(op->word)) set_steps(b,b->count);
+    count_call(e);
+    invoke(e,op);
+    leaves(stub(b,op,STUB_FAIL),cbnz(e,0));
+}
 void *ppu_jit_compile(PpuJit *j,uint32_t pc,const PpuJitOp *ops,unsigned count,int control) {
     if (!j || !j->enter || j->code.failure || ppu_jit_full(j) || !code_writable(&j->code)) return NULL;
     static Block block; // compilation happens on the emulation thread
@@ -942,22 +1084,18 @@ void *ppu_jit_compile(PpuJit *j,uint32_t pc,const PpuJitOp *ops,unsigned count,i
     size_t first=j->code.used;
     Emit code={j->code.rw+first},*e=&code;
     memset(b,0,offsetof(Block,stub));
-    b->e=e; b->pc=pc; b->count=count;
-    forget(b);
+    fresh(b);
     unsigned body=count-(unsigned)control,inlined=0,called=0;
-    for (unsigned i=0;i<body;i++) if (changes_mode(ops[i].word) && i+1<count) { b->count=count=body=i+1; control=0; }
+    for (unsigned i=0;i<body;i++) if (changes_mode(ops[i].word) && i+1<count) { count=body=i+1; control=0; }
+    b->e=e; b->pc=pc; b->count=count; b->ops=ops; b->body=body;
+    forget(b);
     w(e,0xd503249fu);                            // bti j
     w(e,0xf10002d6u|count<<10);
     uint32_t *spent=bcond(e,C_LT);
-    uint32_t *counter=e->p; w(e,0);
     for (unsigned i=0;i<body;i++) {
         b->index=i;
         if (translate(b,ops+i)) { ++inlined; continue; }
-        spill(e,&b->map); forget(b);
-        float_mode(b,ops[i].word>>26==4);
-        if (reads_time(ops[i].word)) set_steps(b,count);
-        invoke(e,ops+i);
-        leaves(stub(b,ops+i,STUB_FAIL),cbnz(e,0));
+        through_handler(b,ops+i);
         ++called;
     }
     b->index=body;
@@ -972,6 +1110,7 @@ void *ppu_jit_compile(PpuJit *j,uint32_t pc,const PpuJitOp *ops,unsigned count,i
         spill(e,&b->map); forget(b);
         set_pc(e,at);
         set_steps(b,1);
+        count_call(e);
         invoke(e,ops+body);
         leaves(stub(b,ops+body,STUB_FAIL),cbnz(e,0));
         // A system call may have parked or switched the guest thread.
@@ -979,7 +1118,6 @@ void *ppu_jit_compile(PpuJit *j,uint32_t pc,const PpuJitOp *ops,unsigned count,i
         far(e,j,j->leave);
         ++called;
     }
-    *counter=0x91000339u|inlined<<10;            // add x25,x25,#inlined
     aim(spent,e->p);
     w(e,0x910002d6u|count<<10);
     set_pc(e,pc);
@@ -995,3 +1133,5 @@ void *ppu_jit_compile(PpuJit *j,uint32_t pc,const PpuJitOp *ops,unsigned count,i
     j->info.called+=called;
     return j->code.rx+4*first;
 }
+
+#include "ppu_region.inc"

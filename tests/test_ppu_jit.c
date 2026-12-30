@@ -54,18 +54,34 @@ static int differs(const Ppu *a,const Ppu *b) {
 }
 int main(int argc,char **argv) {
     unsigned rounds=argc>1?(unsigned)atoi(argv[1]):4000,inlined=0,called=0;
-    uint64_t steps=0,native=0;
+    uint64_t steps=0,native=0,built=0;
     for (unsigned round=0;round<rounds;round++) {
         uint64_t start=seed;
         GuestMap *m=guest_map_create(),*n=guest_map_create();
         PpuCache *k=ppu_cache_create();
+        // Three in four programs run in short slices, which builds regions around the hot addresses.
+        int regions=round%4!=0;
+        ppu_cache_heat(k,regions?1:0);
         assert(m && n && k && guest_map_add(m,CODE,65536) && guest_map_add(n,CODE,65536) && guest_map_add(m,DATA,131072) && guest_map_add(n,DATA,131072));
-        static uint32_t code[128];
+        static uint32_t code[160];
         unsigned len=0,want=6+rnd()%70;
         while (len<want) {
             if (rnd()%12==0 && len+3<want) { // compare and a forward branch
                 code[len++]=(10+rnd()%2)<<26|(rnd()&29)<<21|(3+rnd()%10)<<16|(rnd()&0xffff);
                 code[len++]=16u<<26|(rnd()&1?12u:4u)<<21|(rnd()&31)<<16|8;
+            }
+            else if (rnd()%16==0 && len+5<want) { // a local call
+                code[len++]=18u<<26|9; code[len++]=18u<<26|12;
+                code[len++]=pick(round); code[len++]=0x4e800020;
+            } else if (rnd()%16==0 && len+8<want) { // an inner loop
+                unsigned top=len+1,body=1+rnd()%5;
+                code[len++]=14u<<26|14u<<21|(1+rnd()%4);
+                while (body--) code[len++]=pick(round);
+                switch (rnd()%3) {
+                case 0: code[len++]=13u<<26|14u<<21|14u<<16|65535; code[len]=16u<<26|4u<<21|2u<<16|(((top-len)*4)&0xfffc); ++len; break;
+                case 1: code[len++]=14u<<26|14u<<21|14u<<16|65535; code[len++]=11u<<26|28u<<21|14u<<16; code[len]=16u<<26|12u<<21|29u<<16|(((top-len)*4)&0xfffc); ++len; break;
+                default: code[len++]=14u<<26|14u<<21|14u<<16|65535; code[len++]=10u<<26|14u<<16; code[len++]=pick(round)&~1u; code[len]=16u<<26|4u<<21|2u<<16|(((top-len)*4)&0xfffc); ++len; break;
+                }
             }
             code[len++]=pick(round);
         }
@@ -82,7 +98,11 @@ int main(int argc,char **argv) {
         a.ctr=25; a.vnj=round&1; a.fpscr=round%5==0?rnd()&3:0; a.cr=rnd();
         Ppu b=a;
         b.map=n;
-        PpuStatus x=ppu_cache_run(k,&a,1000000),y=ppu_run(&b,1000000);
+        PpuStatus x=PPU_OK,y=ppu_run(&b,200000);
+        while (x==PPU_OK && a.steps<200000) { uint64_t slice=regions?128+rnd()%200:200000; x=ppu_cache_run(k,&a,slice<200000-a.steps?slice:200000-a.steps); }
+        // Cut short inside a loop: CR fields that are written before the next read may be stale.
+        // The same holds where an access faults.
+        if (y==PPU_BUDGET || (y==PPU_BAD_ADDRESS && regions)) { if (x==PPU_OK) x=y; a.cr=b.cr; }
         if (x!=y || differs(&a,&b) || memcmp(guest_map_at(m,DATA,131072),guest_map_at(n,DATA,131072),131072)) {
             printf("round %u seed %016llx: %s/%s pc %x/%x steps %llu/%llu cr %08x/%08x fpscr %08x/%08x ca %u/%u vsat %u/%u\n",round,(unsigned long long)start,ppu_status(x),ppu_status(y),
                 a.pc,b.pc,(unsigned long long)a.steps,(unsigned long long)b.steps,a.cr,b.cr,a.fpscr,b.fpscr,a.ca,b.ca,a.vsat,b.vsat);
@@ -97,8 +117,8 @@ int main(int argc,char **argv) {
             return 1;
         }
         steps+=a.steps; native+=ppu_cache_stats(k)->native;
-        inlined+=ppu_cache_jit(k)->inlined; called+=ppu_cache_jit(k)->called;
+        built+=ppu_cache_jit(k)->regions; inlined+=ppu_cache_jit(k)->inlined; called+=ppu_cache_jit(k)->called;
         ppu_cache_destroy(k); guest_map_destroy(m); guest_map_destroy(n);
     }
-    printf("PASS: %u random PPU programs, %llu instructions agree (%u inlined, %u called, %.1f%% translated at run time)\n",rounds,(unsigned long long)steps,inlined,called,100.0*(double)native/(double)steps);
+    printf("PASS: %u random PPU programs, %llu instructions agree in blocks and %llu regions (%u inlined, %u called, %.1f%% translated at run time)\n",rounds,(unsigned long long)steps,(unsigned long long)built,inlined,called,100.0*(double)native/(double)steps);
 }

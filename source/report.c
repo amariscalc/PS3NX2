@@ -45,8 +45,8 @@ void report_write(FILE *f,const GuestReport *r,const char *error) {
     fprintf(f,"steps=%llu calls=%llu pc=%08X opcode=%08X last_call=%llu\n",(unsigned long long)r->steps,
         (unsigned long long)r->calls,(unsigned)r->pc,(unsigned)r->opcode,(unsigned long long)r->syscall_id);
     rate(f,r);
-    fprintf(f,"jit_backend=%s failure=%s result=%08X native_blocks=%u inlined=%u called=%u translated=%.1f%%\n",or_none(r->jit_backend),
-        or_none(r->jit_failure),(unsigned)r->jit_result,r->jit_blocks,r->jit_inlined,r->jit_called,r->steps?100.*(double)r->native_steps/(double)r->steps:0);
+    fprintf(f,"jit_backend=%s failure=%s result=%08X native_blocks=%u regions=%u inlined=%u called=%u translated=%.1f%%\n",or_none(r->jit_backend),
+        or_none(r->jit_failure),(unsigned)r->jit_result,r->jit_blocks,r->jit_regions,r->jit_inlined,r->jit_called,r->steps?100.*(double)r->native_steps/(double)r->steps:0);
     fprintf(f,"blocks=%llu block_hits=%llu retired=%llu peak_bytes=%llu\n",(unsigned long long)r->blocks,(unsigned long long)r->block_hits,(unsigned long long)r->blocks_retired,(unsigned long long)r->peak_bytes);
     fprintf(f,"thread=%08X workers=%u switches=%u joins=%u alive=%u\n",(unsigned)r->thread_id,r->workers,r->switches,r->joins,r->threads_alive);
     static const char *states[]={"unused","created","ready","waiting","finished"};
@@ -110,7 +110,7 @@ void report_json(FILE *f,const GuestReport *r,const char *error,const ReportCont
     fputs("],\"missing_call\":",f);
     if (r->missing_nid) { fprintf(f,"{\"nid\":\"%08X\",\"lr\":%u,",(unsigned)r->missing_nid,(unsigned)r->missing_lr); field(f,"module",r->missing_module); fputs("\"name\":",f); quoted(f,hle_name(r->missing_module,r->missing_nid)); fputs("}",f); }
     else fputs("null",f);
-    fputs("},\n\"ppu\":{",f); N("instructions",r->steps); N("translated_instructions",r->native_steps); N("blocks_decoded",r->blocks); N("blocks_translated",r->jit_blocks); N("block_runs",r->block_hits); N("blocks_retired",r->blocks_retired);
+    fputs("},\n\"ppu\":{",f); N("instructions",r->steps); N("translated_instructions",r->native_steps); N("blocks_decoded",r->blocks); N("blocks_translated",r->jit_blocks); N("regions",r->jit_regions); N("blocks_in_regions",r->jit_region_blocks); N("block_runs",r->block_hits); N("blocks_retired",r->blocks_retired);
     N("operations_translated",r->jit_inlined); N("operations_calling_interpreter",r->jit_called); field(f,"backend",r->jit_backend); field(f,"backend_failure",r->jit_failure);
     N("pc",r->pc); N("opcode",r->opcode); N("lr",r->lr); N("ctr",r->ctr); N("cr",r->cr);
     fputs("\"gpr\":[",f); for (unsigned i=0;i<32;i++) fprintf(f,"%s\"%016llX\"",i?",":"",(unsigned long long)r->gpr[i]);

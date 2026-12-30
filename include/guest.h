@@ -35,7 +35,7 @@ typedef struct {
     uint32_t missing_nid,missing_lr;
     const char *jit_backend,*jit_failure;
     uint32_t jit_result;
-    unsigned jit_inlined,jit_called;
+    unsigned jit_inlined,jit_called,jit_regions,jit_region_blocks;
     uint64_t native_steps;         // PPU instructions executed as translated code
     unsigned spu_blocks,spu_inlined,spu_called;
     uint64_t blocks,block_hits,blocks_retired;

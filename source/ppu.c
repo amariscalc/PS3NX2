@@ -48,13 +48,9 @@ static inline void store_be(uint8_t *p,uint64_t v,unsigned n) {
     }
 }
 
-static inline void release_line(Ppu *c,uint64_t a) {
-    if (c->reserved_bytes && (uint32_t)(c->reservation>>7)==(uint32_t)(a>>7)) c->reserved_bytes=0;
-}
-// Called after every guest store of up to 16 bytes.
+// Called after every guest store of up to 16 bytes. A store of the same thread leaves
+// its own reservation alone, others are noticed because the reservation holds the value.
 static inline PpuStatus stored(Ppu *c,uint64_t a,unsigned n) {
-    release_line(c,a);
-    if (((a^(a+n-1))>>7)&1) release_line(c,a+n-1);
     if (c->map) {
         uint32_t x=(uint32_t)a>>CODE_SHIFT,y=(uint32_t)(a+n-1)>>CODE_SHIFT;
         if (c->map->code[x]|c->map->code[y]) {

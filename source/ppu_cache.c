@@ -7,13 +7,14 @@
 #include "platform.h"
 #include <stdlib.h>
 
-enum { SLOTS=PPU_SLOTS, BLOCK_OPS=PPU_BLOCK, POOL=1<<19, WARM=16 };
+enum { SLOTS=PPU_SLOTS, BLOCK_OPS=PPU_BLOCK, POOL=1<<19, WARM=16, HOT=3 };
 typedef struct { PpuFn fn; uint32_t word; } DecodedOp;
 typedef struct {
     uint32_t pc,version,first;
     uint16_t count;
     uint8_t control,service,valid;
     unsigned runs;
+    uint8_t heat; // starts of a time slice at this address
 } Block;
 struct PpuCache {
     Block slot[SLOTS];
@@ -22,6 +23,7 @@ struct PpuCache {
     uint32_t used;
     PpuJit *jit;
     int interpret;
+    unsigned hot;
     PpuCacheStats stats;
 };
 
@@ -32,9 +34,11 @@ PpuCache *ppu_cache_create(void) {
     if (!k->pool) { free(k); return NULL; }
     for (unsigned i=0;i<SLOTS;i++) k->entry[i].pc=1; // never a program counter
     k->jit=ppu_jit_create();
+    k->hot=HOT;
     return k;
 }
 void ppu_cache_interpret(PpuCache *k) { k->interpret=1; }
+void ppu_cache_heat(PpuCache *k,unsigned slices) { k->hot=slices; }
 void ppu_cache_destroy(PpuCache *k) {
     if (!k) return;
     ppu_jit_destroy(k->jit);
@@ -84,8 +88,16 @@ static void compile(PpuCache *k,const Block *b) {
     void *native=ppu_jit_compile(k->jit,b->pc,ops,b->count,b->control);
     if (native) k->entry[(b->pc>>2)&(SLOTS-1)]=(PpuEntryPoint){b->pc,b->version,native};
 }
+static void install(void *user,PpuEntryPoint p) { ((PpuCache*)user)->entry[(p.pc>>2)&(SLOTS-1)]=p; }
+// Time slices end at arbitrary places, so their start addresses sample the hot code.
+static void sample(PpuCache *k,const Ppu *c) {
+    Block *b=k->slot+((c->pc>>2)&(SLOTS-1));
+    if (k->interpret || !k->jit || !b->valid || b->pc!=c->pc || b->heat==k->hot || b->version!=c->map->version[c->pc>>CODE_SHIFT]) return;
+    if (++b->heat==k->hot && !ppu_jit_region(k->jit,c->map,c->pc,b->version,install,k)) return;
+}
 PpuStatus ppu_cache_run(PpuCache *k,Ppu *c,uint64_t budget) {
     uint64_t end=c->steps+budget;
+    if (budget>=128) sample(k,c);
     while (c->steps<end) {
         unsigned at=(c->pc>>2)&(SLOTS-1);
         Block *b=k->slot+at;
@@ -110,8 +122,9 @@ PpuStatus ppu_cache_run(PpuCache *k,Ppu *c,uint64_t budget) {
             if (c->fpscr&3) platform_float_enter(c->fpscr&3,0);
             uint32_t out=ppu_jit_enter(k->jit,c,entry->native,k->entry,&context);
             platform_float_leave(old);
+            uint64_t before=c->steps;
             c->steps=end-(uint64_t)context.left;
-            k->stats.native+=context.translated;
+            if (c->steps-before>context.translated) k->stats.native+=c->steps-before-context.translated; // the rest went through handlers
             if (out==PPU_JIT_SERVICE) return PPU_OK; // a system call may have switched threads
             PpuStatus rc=(PpuStatus)out;
             if (rc==PPU_REDECODE) { c->pc+=4; ++c->steps; }

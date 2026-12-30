@@ -390,7 +390,7 @@ static void live_report(Session *s) {
     r->arena_size=(unsigned)s->map->committed; r->peak_bytes=s->map->peak;
     r->blocks=stats->decoded; r->block_hits=stats->hits; r->blocks_retired=stats->retired;
     r->jit_backend=s->io && s->io->ppu_interpreter?"blocks without translation":jit->backend; r->jit_failure=jit->failure; r->jit_result=jit->result;
-    r->jit_blocks=jit->blocks; r->jit_inlined=jit->inlined; r->jit_called=jit->called;
+    r->jit_blocks=jit->blocks; r->jit_inlined=jit->inlined; r->jit_called=jit->called; r->jit_regions=jit->regions; r->jit_region_blocks=jit->region_blocks;
     r->native_steps=stats->native;
     if (s->spu_jit) {
         const SpuJitInfo *sj=spu_jit_info(s->spu_jit);
