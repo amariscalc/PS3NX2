@@ -44,6 +44,10 @@ typedef struct {
     struct GpuDevice *(*gpu)(void);   // creates the GPU backend, NULL draws on the reference rasterizer
     unsigned gpu_scale;               // internal resolution in percent, zero means 100
     int (*present_rgba)(void *,const uint8_t *,unsigned width,unsigned height); // frames at internal resolution
+    int ppu_interpreter;              // predecoded blocks without native code
+    int spu_interpreter;              // no translated SPU code
+    uint64_t watchdog_us;             // stop a guest that shows no activity for this long, zero never
+    unsigned volume;                  // percent, zero means 100. 1 is silence for all practical purposes
     const char *storage;              // host directory with dev_hdd0, for tests
 } GuestIO;
 

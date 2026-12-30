@@ -34,6 +34,7 @@ uint8_t *guest_map_add(GuestMap *m,uint32_t base,uint32_t size) {
     r->next=m->regions;
     m->regions=r;
     m->committed+=size;
+    if (m->committed>m->peak) m->peak=m->committed;
     for (unsigned i=0;i<count;i++) m->page[first+i]=r->host+(size_t)i*65536;
     return r->host;
 }

@@ -21,6 +21,7 @@ struct PpuCache {
     DecodedOp *pool;
     uint32_t used;
     PpuJit *jit;
+    int interpret;
     PpuCacheStats stats;
 };
 
@@ -33,6 +34,7 @@ PpuCache *ppu_cache_create(void) {
     k->jit=ppu_jit_create();
     return k;
 }
+void ppu_cache_interpret(PpuCache *k) { k->interpret=1; }
 void ppu_cache_destroy(PpuCache *k) {
     if (!k) return;
     ppu_jit_destroy(k->jit);
@@ -75,6 +77,7 @@ static Block *build(PpuCache *k,Block *b,Ppu *c) {
     return b;
 }
 static void compile(PpuCache *k,const Block *b) {
+    if (k->interpret) return;
     PpuJitOp ops[BLOCK_OPS];
     for (unsigned i=0;i<b->count;i++) ops[i]=(PpuJitOp){k->pool[b->first+i].fn,k->pool[b->first+i].word};
     void *native=ppu_jit_compile(k->jit,b->pc,ops,b->count,b->control);

@@ -5,7 +5,8 @@
 #include "guest_io.h"
 #include "raw_spu.h"
 #include "rsx.h"
-enum { TRACE=48 };
+enum { TRACE=48, MISSING=160 };
+typedef struct { char module[28]; uint32_t nid; uint8_t level; } GuestMissing; // level: HleLevel
 typedef struct { uint32_t id,thread,lr,arg[3],result; } GuestCall;
 typedef struct {
     SpuStats spu,spu_last;
@@ -43,6 +44,16 @@ typedef struct {
     const char *module_error;
     // State at the stop, plus the last service calls
     int cancelled;
+    int hung;                      // stopped by the watchdog
+    uint64_t started_us,elapsed_us; // host clock runs only
+    uint64_t peak_bytes,vram_bytes;
+    // Imports that nothing provides, for the dependency report
+    unsigned missing_count;
+    GuestMissing missing[MISSING];
+    const void *gpu_stats;         // GpuStats of the last run, valid until the next
+    unsigned threads_alive;
+    struct { uint32_t id,pc,lr,blocked; int state,priority; } thread_state[64];
+    unsigned spu_groups_running,mfc_queued;
     uint32_t lr,ctr,cr;
     uint64_t gpr[32];
     uint64_t calls;

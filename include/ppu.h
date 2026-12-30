@@ -44,6 +44,7 @@ PpuFn ppu_decode(uint32_t word,int *control);
 // Block cache for mapped guests. Blocks end at control flow and 4 KiB boundaries.
 typedef struct { uint64_t decoded,hits,retired,fallback,native; } PpuCacheStats; // native: instructions executed as translated code
 PpuCache *ppu_cache_create(void);
+void ppu_cache_interpret(PpuCache *); // never translate, before the first run
 void ppu_cache_destroy(PpuCache *);
 const PpuCacheStats *ppu_cache_stats(const PpuCache *);
 // Runs whole blocks while they fit in budget. Falls back to single steps.

@@ -8,6 +8,8 @@
 #include <math.h>
 #include "font_ui.h"
 #include "aurora.h"
+#include "loader.h"
+#include "report.h"
 #define AURORA_AUTHOR "@amariscalc"
 #define MARK_SIZE .2266f
 static int using_gpu;
@@ -242,77 +244,213 @@ void aurora_free(void) {
     screen=bg=landing=NULL;
 }
 
-static void card(int x,int y,int i,int active,const char *label,const char *hint,int symbol) {
-    static const uint32_t colors[]={CYAN,C(177,149,255),GREEN};
-    uint32_t accent=colors[i%3];
-    if(active) box(BOX_GLOW,x,y,282,239,24,20,accent,112);
-    box(BOX_FILL,x,y,282,239,24,0,C(10,21,41),218);
-    box(BOX_FILL,x,y,282,239,24,0,accent,active?32:10);
-    box(BOX_LINE,x,y,282,239,24,active?3:1,active?accent:WHITE,active?255:45);
-    if(symbol>=0) icon(symbol,1,x+26,y+30,accent,255);
-    text_right(x+256,y+44,140,hint,F_SMALLBOLD,accent);
-    text(x+24,y+151,232,label,F_HEAD,WHITE);
-    text(x+24,y+200,235,!strcmp(hint,"FICHA") ? "Solo ficha" : active?"A   Ejecutar":"Disponible",F_BODY,active?accent:MUTED);
+// ---- Sections. Coordinates are those of a 1280 x 720 screen.
+enum { LEFT=310, RIGHT=1218, GRID_X=214+13, GRID_Y=168, GRID_TOP=150, ROW=42, ROWS=7, SET_ROW=38, SET_ROWS=10, SET_TOP=146 };
+const char *const aurora_tests[TESTS]={"PPU y codificación","SPU: memoria local y canales","Cargador ELF","Plataforma","Copia GPU de 64 KiB","Presentación GPU"};
+static const char *const sections[TABS]={"Biblioteca","Demos","Ajustes","Informe","Pruebas","Créditos"};
+static int demo(const Title *t) { return !t->disc[0] && !t->diagnostic[0]; }
+unsigned aurora_titles(const Aurora *ui,unsigned tab,unsigned out[CATALOG_MAX]) {
+    unsigned n=0;
+    for (unsigned i=0;i<ui->count;i++) if (tab<=TAB_DEMOS && demo(ui->titles+i)==(tab==TAB_DEMOS)) out[n++]=i;
+    return n;
 }
-
+int aurora_selected(const Aurora *ui) {
+    unsigned at[CATALOG_MAX],n=aurora_titles(ui,ui->tab,at);
+    return ui->tab<=TAB_DEMOS && ui->item[ui->tab]<n?(int)at[ui->item[ui->tab]]:-1;
+}
+unsigned aurora_items(const Aurora *ui) {
+    unsigned at[CATALOG_MAX];
+    switch (ui->tab) {
+    case TAB_GAMES: case TAB_DEMOS: return aurora_titles(ui,ui->tab,at);
+    case TAB_SETTINGS: return SET_COUNT+12;
+    case TAB_REPORT: return REPORT_PAGES;
+    case TAB_TESTS: return TESTS;
+    default: return 0;
+    }
+}
+static const char *stage_name(unsigned stage,uint32_t *color) {
+    static const char *names[]={"Sin probar","No se puede cargar","Carga","Arranca","Muestra imagen","Dibuja con RSX","Termina"};
+    static const uint32_t colors[]={QUIET,RED,C(255,206,120),C(255,206,120),CYAN,GREEN,GREEN};
+    if (stage>6) stage=0;
+    *color=colors[stage];
+    return names[stage];
+}
+static void cover(const Title *t,int x,int y,int w,int h) { // logical size
+    for (int j=0;j<sp(h);j++) for (int k=0;k<sp(w);k++) {
+        const uint8_t *px=t->cover[j*COVER_H/sp(h)][k*COVER_W/sp(w)];
+        pixel_hd(sp(x)+k,sp(y)+j,C(px[0],px[1],px[2]),px[3]);
+    }
+}
+static const char *kind(const Title *t) { return t->diagnostic[0]?(t->runnable?"ISO":"ISO INFO"):!t->runnable?"FICHA":*t->disc?"DISCO":"ELF"; }
+static void library(const Aurora *ui) {
+    unsigned at[CATALOG_MAX],n=aurora_titles(ui,ui->tab,at),sel=ui->item[ui->tab];
+    if (!n) {
+        text(LEFT,235,905,ui->tab==TAB_GAMES?"Copia tus juegos en sdmc:/switch/PS3NX2/games/":"No hay programas ELF en sdmc:/switch/PS3NX2/",F_HEAD,WHITE);
+        text(LEFT,275,905,"ISO descifrada, carpeta con PS3_GAME o ejecutable ELF sin cifrar.",F_BODY,MUTED);
+        return;
+    }
+    if (sel>=n) sel=n-1;
+    if (ui->list) {
+        unsigned first=sel<ROWS/2?0:sel-ROWS/2; if (first+ROWS>n) first=n>ROWS?n-ROWS:0;
+        for (unsigned i=first;i<first+ROWS && i<n;i++) {
+            const Title *t=ui->titles+at[i]; int y=GRID_TOP+(int)(i-first)*ROW; uint32_t color; const char *state=stage_name(ui->stage[at[i]],&color);
+            if (i==sel) { soft(LEFT,y,RIGHT-LEFT,ROW-4,12,1); box(BOX_LINE,LEFT,y,RIGHT-LEFT,ROW-4,12,2,ACCENT,220); }
+            if (t->image) cover(t,LEFT+10,y+3,57,32); else icon(I_PLAY,0,LEFT+26,y+11,MUTED,255);
+            text(LEFT+82,y+19,470,t->title,F_BOLD,i==sel?WHITE:MUTED);
+            text(LEFT+545,y+19,110,t->id,F_TEXT,QUIET); text(LEFT+655,y+19,60,kind(t),F_TEXT,QUIET); text_right(RIGHT-14,y+19,190,state,F_TEXT,color);
+        }
+    } else {
+        unsigned first=sel/8*8;
+        for (unsigned i=first;i<first+8 && i<n;i++) {
+            const Title *t=ui->titles+at[i]; int k=(int)(i-first),x=LEFT+k%4*GRID_X,y=GRID_TOP+k/4*GRID_Y,on=i==sel; uint32_t color; stage_name(ui->stage[at[i]],&color);
+            if (on) box(BOX_GLOW,x,y,214,154,18,16,ACCENT,110);
+            box(BOX_FILL,x,y,214,154,18,0,C(10,21,41),218); box(BOX_FILL,x,y,214,154,18,0,ACCENT,on?30:8); box(BOX_LINE,x,y,214,154,18,on?3:1,on?ACCENT:WHITE,on?255:40);
+            if (t->image) cover(t,x+12,y+12,190,106-12); else icon(ui->tab==TAB_DEMOS?I_PLAY:I_HOME,1,x+75,y+22,on?ACCENT:MUTED,220);
+            text(x+14,y+131,178,t->title,F_BOLD,on?WHITE:MUTED);
+            box(BOX_FILL,x+194,y+126,9,9,4.5f,0,color,255);
+        }
+        if (n>8) { char pages[32]; snprintf(pages,sizeof pages,"%u / %u",sel/8+1,(n+7)/8); text_right(RIGHT,122,120,pages,F_TEXT,QUIET); }
+    }
+    const Title *t=ui->titles+at[sel]; char line[640]; uint32_t color; const char *state=stage_name(ui->stage[at[sel]],&color);
+    soft(LEFT,500,RIGHT-LEFT,132,18,0);
+    text(LEFT+24,526,600,t->title,F_HEAD,WHITE);
+    text_right(RIGHT-24,526,260,state,F_BOLD,color);
+    snprintf(line,sizeof line,"%s    versión %s    %s    %s",t->id[0]?t->id:"sin identificador",t->version[0]?t->version:"-",t->category[0]?t->category:"-",kind(t));
+    text(LEFT+24,558,860,line,F_BODY,MUTED);
+    if (t->volume_bytes) snprintf(line,sizeof line,"%.2f GB    %.420s",(double)t->volume_bytes/1e9,t->diagnostic); else snprintf(line,sizeof line,"%.600s",t->diagnostic[0]?t->diagnostic:t->path);
+    text(LEFT+24,584,860,line,F_TEXT,QUIET);
+    text(LEFT+24,611,860,ui->result[0],F_TEXT,CYAN);
+}
+static void options(const Aurora *ui) {
+    const Settings *s=ui->editing?&ui->own:&ui->global;
+    unsigned sel=ui->item[TAB_SETTINGS],n=SET_COUNT+12,first=sel<SET_ROWS/2?0:sel-SET_ROWS/2;
+    if (first+SET_ROWS>n) first=n-SET_ROWS;
+    for (unsigned i=first;i<first+SET_ROWS;i++) {
+        int y=SET_TOP+(int)(i-first)*SET_ROW,on=i==sel;
+        const char *label,*value; char name[48];
+        if (i<SET_COUNT) { label=setting_info[i].label; value=settings_name(s,i); }
+        else { snprintf(name,sizeof name,"Botón %s",setting_buttons[i-SET_COUNT]); label=name; value=s->value[SET_LAYOUT]==2?setting_buttons[s->map[i-SET_COUNT]]:"Según la disposición"; }
+        if (on) { soft(LEFT,y,RIGHT-LEFT,SET_ROW-4,11,1); box(BOX_LINE,LEFT,y,RIGHT-LEFT,SET_ROW-4,11,2,ACCENT,220); }
+        int changed=ui->editing && (i<SET_COUNT?ui->own.value[i]!=ui->global.value[i]:ui->own.map[i-SET_COUNT]!=ui->global.map[i-SET_COUNT]);
+        text(LEFT+20,y+17,430,label,F_BOLD,on?WHITE:MUTED);
+        text_right(RIGHT-42,y+17,380,value,F_BOLD,changed?GREEN:on?ACCENT:MUTED);
+        if (on) { text_right(RIGHT-18,y+17,20,">",F_BOLD,ACCENT); }
+    }
+    soft(LEFT,546,RIGHT-LEFT,86,18,0);
+    text(LEFT+24,572,860,sel<SET_COUNT?setting_info[sel].help[0]?setting_info[sel].help:setting_info[sel].label:"Botón de la consola que hace de este botón. Solo con la disposición personalizada",F_BODY,WHITE);
+    text(LEFT+24,604,860,ui->editing?"Verde: distinto de los ajustes globales. Solo para este título.":"Para todos los títulos. Cada uno puede tener los suyos con Y en la biblioteca.",F_TEXT,MUTED);
+}
+static void fact(int x,int y,int w,const char *label,const char *value,uint32_t color) { text(x,y,w/2,label,F_TEXT,MUTED); text_right(x+w,y,w*2/3,value,F_BOLD,color); }
+#define FACT(col,row,label,...) do { char v_[160]; snprintf(v_,sizeof v_,__VA_ARGS__); fact(LEFT+16+(col)*454,196+(row)*31,424,label,v_,WHITE); } while (0)
+static void report_view(const Aurora *ui) {
+    static const char *pages[REPORT_PAGES]={"Resumen","PPU","SPU","Hilos","Llamadas","Imports"};
+    unsigned page=ui->item[TAB_REPORT]%REPORT_PAGES;
+    for (unsigned i=0;i<REPORT_PAGES;i++) { int x=LEFT+(int)i*151; if (i==page) soft(x,140,143,32,12,1); text_mid(x,156,143,pages[i],F_BOLD,i==page?WHITE:MUTED); }
+    const GuestReport *r=ui->last;
+    if (!r) { text(LEFT+16,230,860,"Todavía no se ha ejecutado ningún título en esta sesión.",F_BODY,MUTED); return; }
+    double sec=(double)r->elapsed_us/1e6;
+    switch (page) {
+    case 0:
+        FACT(0,0,"Título","%.60s",ui->last_title?ui->last_title:""); FACT(0,1,"Motivo","%.60s",report_outcome(r,ui->last_error)); FACT(0,2,"Salida","%s %u",r->exited?"exit":"sin terminar",(unsigned)r->exit_code);
+        FACT(0,3,"Instrucciones PPU","%llu",(unsigned long long)r->steps); FACT(0,4,"Traducidas a ARM64","%.1f %%",r->steps?100.*(double)r->native_steps/(double)r->steps:0.); FACT(0,5,"Instrucciones SPU","%llu",(unsigned long long)r->spu.steps);
+        FACT(0,6,"Traducidas a ARM64","%.1f %%",r->spu.steps?100.*(double)r->spu.native_steps/(double)r->spu.steps:0.); FACT(0,7,"Tiempo","%.1f s",sec); FACT(0,8,"PPU / SPU","%.1f / %.1f MIPS",sec>.05?(double)r->steps/1e6/sec:0.,sec>.05?(double)r->spu.steps/1e6/sec:0.);
+        FACT(1,0,"Gráficos","%s",r->graphics?r->graphics:"no usados"); FACT(1,1,"Fotogramas","%u  %u x %u",r->frames,r->width,r->height); FACT(1,2,"Llamadas de dibujo","%llu",(unsigned long long)r->rsx.draws);
+        FACT(1,3,"Triángulos","%u",r->triangles); FACT(1,4,"Programas RSX","%u vértice, %u fragmento",r->rsx.vertex_compiles,r->rsx.fragment_compiles); FACT(1,5,"Audio","%u bloques, %u perdidos",r->audio_blocks,r->audio_underruns);
+        FACT(1,6,"Memoria","%u MiB, máximo %llu MiB",r->arena_size>>20,(unsigned long long)(r->peak_bytes>>20)); FACT(1,7,"Archivos","%u abiertos, %u KiB",r->opens,r->bytes>>10); FACT(1,8,"RSX","%.60s",r->rsx_error[0]?r->rsx_error:"sin errores");
+        break;
+    case 1: {
+        for (unsigned i=0;i<32;i++) { char n[16],v[32]; snprintf(n,sizeof n,"r%u",i); snprintf(v,sizeof v,"%016llX",(unsigned long long)r->gpr[i]); int x=LEFT+16+(int)(i%4)*226,y=196+(int)(i/4)*31; text(x,y,40,n,F_TEXT,MUTED); text(x+38,y,176,v,F_TEXT,WHITE); }
+        FACT(0,8,"PC / LR","%08X / %08X",(unsigned)r->pc,(unsigned)r->lr); FACT(1,8,"CTR / CR","%08X / %08X",(unsigned)r->ctr,(unsigned)r->cr); FACT(0,9,"Instrucción","%08X",(unsigned)r->opcode); FACT(1,9,"Motor","%s",r->jit_backend?r->jit_backend:"");
+        FACT(0,10,"Bloques traducidos","%u de %llu",r->jit_blocks,(unsigned long long)r->blocks); FACT(1,10,"Operaciones nativas / interpretadas","%u / %u",r->jit_inlined,r->jit_called);
+        break;
+    }
+    case 2:
+        FACT(0,0,"Grupos / hilos","%u / %u",r->spu_groups,r->spu_threads); FACT(1,0,"DMA / atómicas","%u / %u",r->spu.dma_commands,r->spu.atomics); FACT(0,1,"GET / PUT","%u / %u KiB",(unsigned)r->spu.get_bytes>>10,(unsigned)r->spu.put_bytes>>10); FACT(1,1,"SPURS","%u tareas, %u cambios",r->spurs_finished,r->spurs_dispatches);
+        FACT(0,2,"PC / instrucción","%05X / %08X",(unsigned)r->spu.pc,(unsigned)r->spu.opcode); FACT(1,2,"Error","%.50s",r->spu_error?r->spu_error:"ninguno");
+        for (unsigned i=0;i<16;i++) { char n[16],v[48]; const uint32_t *q=r->spu_registers[i]; snprintf(n,sizeof n,"s%u",i); snprintf(v,sizeof v,"%08X %08X %08X %08X",(unsigned)q[0],(unsigned)q[1],(unsigned)q[2],(unsigned)q[3]); int x=LEFT+16+(int)(i%2)*454,y=304+(int)(i/2)*31; text(x,y,40,n,F_TEXT,MUTED); text(x+40,y,390,v,F_TEXT,WHITE); }
+        break;
+    case 3: {
+        static const char *states[]={"libre","creado","listo","esperando","terminado"};
+        for (unsigned i=0;i<r->threads_alive && i<13;i++) { char v[160]; snprintf(v,sizeof v,"%08X      %s      PC %08X      LR %08X      espera %08X      prioridad %d",(unsigned)r->thread_state[i].id,states[(unsigned)r->thread_state[i].state<5?r->thread_state[i].state:0],(unsigned)r->thread_state[i].pc,(unsigned)r->thread_state[i].lr,(unsigned)r->thread_state[i].blocked,r->thread_state[i].priority); text(LEFT+16,196+(int)i*31,870,v,F_TEXT,i?MUTED:WHITE); }
+        break;
+    }
+    case 4: {
+        unsigned n=r->calls<13?(unsigned)r->calls:13;
+        for (unsigned i=0;i<n;i++) { const GuestCall *t=r->trace+(r->calls-n+i)%TRACE; char v[200],own[24]; const char *name=t->id>=0x7000?hle_call_name(t->id):NULL; snprintf(own,sizeof own,"lv2 %u",(unsigned)t->id);
+            text(LEFT+16,196+(int)i*31,330,name?name:own,F_BOLD,WHITE); snprintf(v,sizeof v,"%08X  %08X  %08X    ->  %08X",(unsigned)t->arg[0],(unsigned)t->arg[1],(unsigned)t->arg[2],(unsigned)t->result); text(LEFT+360,196+(int)i*31,520,v,F_TEXT,MUTED); }
+        break;
+    }
+    default:
+        FACT(0,0,"Imports / resueltos","%u / %u",r->imports,r->hle_imports); FACT(1,0,"Sin implementación","%u",r->missing_count);
+        for (unsigned i=0;i<r->missing_count && i<MISSING && i<24;i++) { const char *n=hle_name(r->missing[i].module,r->missing[i].nid); char v[120]; snprintf(v,sizeof v,"%s",n?n:""); if (!n) snprintf(v,sizeof v,"%s %08X",r->missing[i].module,(unsigned)r->missing[i].nid); text(LEFT+16+(int)(i%2)*454,232+(int)(i/2)*29,424,v,F_TEXT,MUTED); }
+    }
+}
+static void tests_view(const Aurora *ui) {
+    static const char *about[TESTS]={"Aritmética, saltos y vectores sobre la consola","Instrucciones generadas con el codificador de RPCS3","Un ELF mínimo hasta su salida","Punteros, memoria, reloj, hilos y JIT","Se ejecuta aislada al volver a abrir PS3NX2","Triángulo o barras al volver a abrir PS3NX2"};
+    for (unsigned i=0;i<TESTS;i++) {
+        int y=GRID_TOP+(int)i*52,on=i==ui->item[TAB_TESTS];
+        if (on) { soft(LEFT,y,RIGHT-LEFT,46,13,1); box(BOX_LINE,LEFT,y,RIGHT-LEFT,46,13,2,ACCENT,220); }
+        icon(i<4?I_EMU:I_SET,0,LEFT+18,y+11,on?ACCENT:MUTED,255);
+        text(LEFT+58,y+23,330,aurora_tests[i],F_BOLD,on?WHITE:MUTED); text(LEFT+400,y+23,500,i<4?about[i]:i==4 && ui->gpu[0]?ui->gpu:about[i],F_TEXT,QUIET);
+    }
+    soft(LEFT,500,RIGHT-LEFT,132,18,0);
+    for (int j=0;j<3;j++) text(LEFT+24,532+j*34,860,ui->result[j],j?F_TEXT:F_BOLD,j?MUTED:WHITE);
+}
+static void credits(void) {
+    static const char *const lines[][2]={{"PS3NX2","@amariscalc"},{"Semántica de SPU, SPURS, LV2 y NID","RPCS3 y sus autores, GPL-2.0"},{"Interfaz Aurora","NUPlay, @amariscalc"},{"Consola, JIT y gráficos","libounce, libkaihen, Drako3D y UAM2"},
+        {"Herramientas","devkitPro, QEMU, Mesa"},{"Imágenes","stb_image, Sean Barrett"},{"Tipografías e iconos","Consulta docs/aurora y la carpeta licenses"}};
+    for (unsigned i=0;i<sizeof lines/sizeof *lines;i++) { text(LEFT+16,170+(int)i*40,420,lines[i][0],F_BODY,MUTED); text(LEFT+440,170+(int)i*40,450,lines[i][1],F_BOLD,WHITE); }
+    text(LEFT+16,480,880,"No incluye juegos, firmware ni claves. No está afiliado con Sony ni con Nintendo.",F_BODY,MUTED);
+    text(LEFT+16,516,880,"Software libre, sin garantía. Código y licencias: github.com/amariscalc/PS3NX2",F_BODY,MUTED);
+}
 static void menu(const Aurora *ui,int logo) {
-    const char *sections[]={"Biblioteca","Diagnóstico","Gráficos"};
-    const char *titles[]={"Biblioteca","Pruebas del núcleo","Drako3D"};
-    int symbols[]={I_HOME,I_EMU,I_SET};
-    if(logo) { mark(48,40,MARK_SIZE,1); text(90,57,180,"PS3NX2",F_HEAD,WHITE); wordmark(48,83); }
-    for(unsigned i=0;i<3;i++) {
-        int y=186+(int)i*60;
-        if(ui->tab==i) soft(32,y-23,230,46,15,1);
+    static const int symbols[TABS]={I_HOME,I_PLAY,I_SET,I_EMU,I_MOVE,I_EMU};
+    if (logo) { mark(48,40,MARK_SIZE,1); text(90,57,180,"PS3NX2",F_HEAD,WHITE); wordmark(48,83); }
+    for (unsigned i=0;i<TABS;i++) {
+        int y=170+(int)i*54;
+        if (ui->tab==i) soft(32,y-22,230,44,15,1);
         icon(symbols[i],0,48,y-12,ui->tab==i?ACCENT:MUTED,255);
         text(86,y,170,sections[i],F_BOLD,ui->tab==i?WHITE:MUTED);
     }
-    text(48,584,220,"@amariscalc",F_BOLD,WHITE);
+    text(48,584,220,AURORA_AUTHOR,F_BOLD,WHITE);
     text(48,614,224,PS3NX2_VERSION,F_TEXT,MUTED);
-    text(310,68,580,titles[ui->tab],F_TITLE,WHITE);
-    text_right(1220,66,330,"PLAYSTATION  3    /    PPU",F_SMALLBOLD,CYAN);
-    if(ui->tab==0) {
-        char label[192];
-        const Title *sel=&ui->titles[ui->selected];
-        snprintf(label,sizeof label,"%u / %u     %s    %s    %s",ui->count?ui->selected+1:0,ui->count,sel->id,sel->version,sel->category);
-        text(312,119,650,label,F_BODY,MUTED);
-        text_right(1220,119,240,"-   Actualizar",F_TEXT,MUTED);
-        unsigned first=ui->selected/3*3;
-        for(unsigned i=first;i<first+3 && i<ui->count;i++) {
-            const Title *t=ui->titles+i;
-            int x=310+(i-first)*313;
-            card(x,165,i,i==ui->selected,t->title,t->diagnostic[0]?(t->runnable?"ISO":"ISO INFO"):!t->runnable?"FICHA":*t->disc?"PS3":"PPC64",t->image?-1:I_PLAY);
-            if(t->image) for(int j=0;j<COVER_H*3/2;j++) for(int k=0;k<COVER_W*3/2;k++) {
-                const uint8_t *px=t->cover[j*2/3][k*2/3];
-                pixel_hd(sp(x+24)+k,sp(192)+j,C(px[0],px[1],px[2]),px[3]);
-            }
-        }
-        if(!ui->count) text(310,255,905,"Copia ELF o ISO en sdmc:/switch/PS3NX2/",F_HEAD,WHITE);
-    } else if(ui->tab==1) {
-        text(312,119,700,"Pruebas independientes",F_BODY,MUTED);
-        const char *tests[]={"PPU","SPU","Cargador ELF"};
-        for(unsigned i=0;i<3;i++) card(310+i*313,165,i,i==ui->test,tests[i],"TEST",I_EMU);
-    } else {
-        text(312,119,850,"La prueba se ejecuta al volver a abrir PS3NX2.",F_BODY,MUTED);
-#ifdef PS3NX2_DRAKO3D
-#ifdef PS3NX2_SHADERS
-        const char *display="Triángulo";
-#else
-        const char *display="Barras";
-#endif
-        card(310,165,0,ui->test==0,display,"R",I_PLAY);
-        card(623,165,1,ui->test==1,"Copia 64 KiB","Y",I_MOVE);
-        text(935,250,283,"Última copia GPU",F_BOLD,WHITE);
-        text(935,290,283,ui->gpu,F_BODY,CYAN);
-#else
-        text(310,235,900,"Drako3D desactivado",F_HEAD,MUTED);
-#endif
-    }
-    soft(310,445,908,171,20,0);
-    text(338,478,840,"ACTIVIDAD",F_SMALLBOLD,CYAN);
-    for(int j=0;j<3;j++) text(338,517+j*33,846,ui->result[j],j?F_TEXT:F_BOLD,j?MUTED:WHITE);
+    char title[200];
+    if (ui->tab==TAB_SETTINGS && ui->editing) snprintf(title,sizeof title,"Ajustes: %.120s",ui->titles[ui->editing-1].title); else snprintf(title,sizeof title,"%s",sections[ui->tab]);
+    text(LEFT,72,900,title,F_TITLE,WHITE);
+    static const char *const hints[TABS]={"A  Ejecutar     Y  Ajustes del título     X  Lista o portadas     -  Actualizar","A  Ejecutar     Y  Ajustes del título     X  Lista o portadas     -  Actualizar",
+        "Izquierda y derecha cambian el valor     B  Volver     X  Valores iniciales","Izquierda y derecha cambian de página","A  Probar",""};
     rect(42,650,1180,1,WHITE,38);
-    text(48,684,800,"Arriba / abajo   Sección      Izq. / der.   Seleccionar      A   Ejecutar",F_TEXT,MUTED);
-    text_right(1220,684,380,"B   Sistema      +   Salir",F_BOLD,WHITE);
+    text(48,684,900,hints[ui->tab],F_TEXT,MUTED);
+    text_right(1220,684,300,"L  R   Sección      +   Salir",F_BOLD,WHITE);
+    switch (ui->tab) { case TAB_GAMES: case TAB_DEMOS: library(ui); break; case TAB_SETTINGS: options(ui); break; case TAB_REPORT: report_view(ui); break; case TAB_TESTS: tests_view(ui); break; default: credits(); }
+}
+int aurora_touch(Aurora *ui,int x,int y) {
+    if (x>=32 && x<262) { for (unsigned i=0;i<TABS;i++) if (abs(y-(170+(int)i*54))<27) { if (i!=ui->tab) { ui->tab=i; ui->editing=0; } return 1; } return 0; }
+    if (x<LEFT || x>=RIGHT) return 0;
+    unsigned at[CATALOG_MAX],n=aurora_items(ui),*sel=&ui->item[ui->tab],hit=n;
+    if (ui->tab<=TAB_DEMOS && n) {
+        n=aurora_titles(ui,ui->tab,at);
+        if (ui->list) { unsigned first=*sel<ROWS/2?0:*sel-ROWS/2; if (first+ROWS>n) first=n>ROWS?n-ROWS:0; if (y>=GRID_TOP && y<GRID_TOP+ROWS*ROW) hit=first+(unsigned)(y-GRID_TOP)/ROW; }
+        else if (y>=GRID_TOP && y<GRID_TOP+2*GRID_Y) hit=*sel/8*8+(unsigned)((y-GRID_TOP)/GRID_Y*4+(x-LEFT)/GRID_X);
+    } else if (ui->tab==TAB_SETTINGS) {
+        unsigned first=*sel<SET_ROWS/2?0:*sel-SET_ROWS/2; if (first+SET_ROWS>n) first=n-SET_ROWS;
+        if (y>=SET_TOP && y<SET_TOP+SET_ROWS*SET_ROW) { hit=first+(unsigned)(y-SET_TOP)/SET_ROW; if (hit==*sel) return x>LEFT+(RIGHT-LEFT)*3/4?4:3; }
+    } else if (ui->tab==TAB_REPORT) { if (y>=136 && y<176) hit=(unsigned)(x-LEFT)/151; }
+    else if (ui->tab==TAB_TESTS && y>=GRID_TOP) hit=(unsigned)(y-GRID_TOP)/52;
+    if (hit>=n) return 0;
+    if (hit==*sel && ui->tab!=TAB_REPORT) return 2;
+    *sel=hit;
+    return 1;
+}
+void aurora_overlay(uint32_t *pixels,const char *const *lines,unsigned count) {
+    if (!glyphs[F_TEXT]) return;
+    uint32_t *keep=screen;
+    screen=pixels;
+    int w=0;
+    for (unsigned i=0;i<count;i++) { int k=textwidth(lines[i],F_TEXT); if (k>w) w=k; }
+    box(BOX_FILL,16,14,(float)w+28,(float)count*22+16,10,0,C(6,11,22),190);
+    for (unsigned i=0;i<count;i++) text(30,33+(int)i*22,w+4,lines[i],F_TEXT,i?MUTED:WHITE);
+    screen=keep;
 }
 
 const uint32_t *aurora_render(const Aurora *ui,double elapsed) {

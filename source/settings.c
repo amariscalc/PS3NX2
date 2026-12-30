@@ -1,0 +1,83 @@
+// SPDX-License-Identifier: MIT
+#include "settings.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#define LIST(name,...) static const char *const name[]={__VA_ARGS__}
+#define NUMBERS(name,...) static const uint16_t name[]={__VA_ARGS__}
+LIST(ppu,"JIT ARM64","Intérprete"); LIST(spu,"Recompilador ARM64","Intérprete"); LIST(gfx,"Drako3D","Software"); LIST(profile,"Rendimiento","Equilibrado","Calidad","Manual");
+LIST(res,"360p","480p","540p","720p","1080p"); NUMBERS(res_n,50,67,75,100,150); LIST(filter,"Sin filtro","Bilineal"); LIST(vram,"64 MiB","128 MiB","256 MiB"); NUMBERS(vram_n,64,128,256);
+LIST(volume,"Silencio","25 %","50 %","75 %","100 %","125 %"); NUMBERS(volume_n,1,25,50,75,100,125); LIST(latency,"Baja (3 bloques)","Media (5 bloques)","Alta (8 bloques)"); NUMBERS(latency_n,3,5,8);
+LIST(zone,"0 %","5 %","12 %","20 %","30 %"); NUMBERS(zone_n,0,5,12,20,30); LIST(onoff,"No","Sí"); LIST(layout,"Posición PlayStation","Letras de Nintendo","Personalizada"); LIST(overlay,"No","FPS","Completa");
+LIST(dog,"Nunca","10 s","20 s","60 s"); NUMBERS(dog_n,0,10,20,60); LIST(log,"Al detenerse","Siempre con JSON");
+const SettingInfo setting_info[SET_COUNT]={
+    {"ppu","Motor PPU","El intérprete sirve para comparar resultados",2,ppu,NULL,0},
+    {"spu","Motor SPU","El intérprete sirve para comparar resultados",2,spu,NULL,0},
+    {"graphics","Gráficos","Software es la referencia. Drako3D necesita la compilación con UAM2",2,gfx,NULL,0},
+    {"profile","Perfil","Ajusta la resolución interna y el filtro a la vez",4,profile,NULL,1},
+    {"resolution","Resolución interna","Relativa a un juego de 720p. Solo con Drako3D",5,res,res_n,3},
+    {"filter","Escalado de salida","Cómo se amplía la imagen a la pantalla",2,filter,NULL,1},
+    {"vram","Memoria local","256 MiB como la consola. Menos ahorra memoria",3,vram,vram_n,2},
+    {"volume","Volumen","",6,volume,volume_n,4},
+    {"latency","Latencia de audio","Más bloques evitan cortes a costa de retraso",3,latency,latency_n,1},
+    {"deadzone","Zona muerta","Recorrido de las palancas que se ignora",5,zone,zone_n,2},
+    {"rumble","Vibración","",2,onoff,NULL,1},
+    {"layout","Botones","Posición: B es Cruz y A es Círculo",3,layout,NULL,0},
+    {"overlay","Información en pantalla","Durante la ejecución",3,overlay,NULL,0},
+    {"watchdog","Detectar bloqueos","Detiene un título sin actividad y vuelve aquí",4,dog,dog_n,2},
+    {"log","Informe","last-run.txt y last-run.json",2,log,NULL,1},
+};
+const char *const setting_buttons[12]={"Cruz","Círculo","Cuadrado","Triángulo","L1","R1","L2","R2","L3","R3","Start","Select"};
+void settings_defaults(Settings *s) {
+    for (unsigned i=0;i<SET_COUNT;i++) s->value[i]=(uint8_t)setting_info[i].standard;
+    for (unsigned i=0;i<12;i++) s->map[i]=(uint8_t)i;
+}
+static void apply_profile(Settings *s) {
+    static const uint8_t resolution[]={2,3,4};
+    if (s->value[SET_PROFILE]<3) { s->value[SET_RESOLUTION]=resolution[s->value[SET_PROFILE]]; s->value[SET_FILTER]=1; }
+}
+void settings_step(Settings *s,unsigned which,int by) {
+    if (which>=SET_COUNT) return;
+    int n=(int)setting_info[which].count;
+    s->value[which]=(uint8_t)(((int)s->value[which]+by%n+n)%n);
+    if (which==SET_PROFILE) apply_profile(s);
+    else if (which==SET_RESOLUTION || which==SET_FILTER) s->value[SET_PROFILE]=3;
+}
+unsigned settings_number(const Settings *s,unsigned w) { return setting_info[w].numbers?setting_info[w].numbers[s->value[w]]:s->value[w]; }
+const char *settings_name(const Settings *s,unsigned w) { return setting_info[w].names[s->value[w]]; }
+int settings_load(Settings *s,const char *path) {
+    FILE *f=fopen(path,"r");
+    if (!f) return 0;
+    char line[96];
+    while (fgets(line,sizeof line,f)) {
+        char *eq=strchr(line,'=');
+        if (!eq) continue;
+        *eq=0;
+        char *end;
+        unsigned long v=strtoul(eq+1,&end,10);
+        if (end==eq+1) continue;
+        for (unsigned i=0;i<SET_COUNT;i++) if (!strcmp(line,setting_info[i].key) && v<setting_info[i].count) s->value[i]=(uint8_t)v;
+        unsigned b;
+        if (sscanf(line,"button%u",&b)==1 && b<12 && v<12) s->map[b]=(uint8_t)v;
+    }
+    fclose(f);
+    return 1;
+}
+int settings_save(const Settings *s,const Settings *base,const char *path) {
+    char part[512];
+    if (snprintf(part,sizeof part,"%s.tmp",path)>=(int)sizeof part) return 0;
+    FILE *f=fopen(part,"w");
+    if (!f) return 0;
+    for (unsigned i=0;i<SET_COUNT;i++) if (!base || base->value[i]!=s->value[i]) fprintf(f,"%s=%u\n",setting_info[i].key,s->value[i]);
+    for (unsigned i=0;i<12;i++) if (!base || base->map[i]!=s->map[i]) fprintf(f,"button%u=%u\n",i,s->map[i]);
+    int ok=!ferror(f);
+    ok=!fclose(f) && ok;
+    if (ok) { remove(path); ok=!rename(part,path); } // FAT has no replacing rename
+    if (!ok) remove(part);
+    return ok;
+}
+void settings_text(const Settings *s,char *out,size_t size) {
+    size_t n=0;
+    out[0]=0;
+    for (unsigned i=0;i<SET_COUNT && n<size;i++) { int w=snprintf(out+n,size-n,"%s%s=%u",i?" ":"",setting_info[i].key,settings_number(s,i)); if (w<0) return; n+=(size_t)w; }
+}

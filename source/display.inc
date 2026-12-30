@@ -42,6 +42,8 @@ static PpuStatus flip(Session *s,unsigned id) {
     if (id>=8 || !s->buffers[id].width) return PPU_UNSUPPORTED;
     if (!s->unbounded && r->frames>=600) return PPU_BUDGET;
     if (s->rsx->backend->sync) s->rsx->backend->sync(s->rsx);
+    live_report(s);
+    r->rsx=s->rsx->counters;
     r->width=s->buffers[id].width;
     r->height=s->buffers[id].height;
     unsigned fw=0,fh=0;

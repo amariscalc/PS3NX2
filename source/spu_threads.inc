@@ -267,7 +267,7 @@ static const SpuHooks raw_hooks={NULL,NULL,spu_remote,spu_timebase};
 static Spu *new_spu(Session *s,const SpuHooks *hooks) {
     Spu *spu=spu_create(NULL,0,s->map,&s->report->spu);
     if (!spu) return NULL;
-    if (!s->spu_jit) s->spu_jit=spu_jit_create();
+    if (!s->spu_jit && !(s->io && s->io->spu_interpreter)) s->spu_jit=spu_jit_create();
     spu->cache=spu_cache_create(s->spu_jit);
     spu->memory.user=s;
     spu->hooks=hooks;

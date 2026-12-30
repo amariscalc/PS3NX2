@@ -25,7 +25,8 @@ static void audio_mix(double out[512],const uint8_t *in,unsigned channels,double
 static int audio_submit(Session *s,const double mix[512]) {
     int16_t pcm[512];
     unsigned clipped=0;
-    for (unsigned i=0;i<512;i++) { double v=mix[i]; clipped+=v>1 || v<-1; pcm[i]=v>=1?32767:v<=-1?-32768:(int16_t)(v*32767); }
+    double volume=s->io && s->io->volume?s->io->volume/100.:1;
+    for (unsigned i=0;i<512;i++) { double v=mix[i]*volume; clipped+=v>1 || v<-1; pcm[i]=v>=1?32767:v<=-1?-32768:(int16_t)(v*32767); }
     s->report->audio_clipped+=clipped;
     if (s->io && s->io->audio && !s->io->audio(s->io->user,pcm)) return 0;
     ++s->report->audio_blocks;

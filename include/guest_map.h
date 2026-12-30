@@ -20,7 +20,7 @@ typedef struct {
     uint8_t *code;
     uint32_t *version;
     GuestRegion *regions;
-    uint64_t committed;
+    uint64_t committed,peak;
 } GuestMap;
 
 GuestMap *guest_map_create(void);

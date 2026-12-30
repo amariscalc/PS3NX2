@@ -171,6 +171,7 @@ static PpuStatus schedule(Session *s) {
     const unsigned quantum=s->unbounded?4096:256;
     uint64_t polled=0,spins=0;
     unsigned idle=0;
+    uint64_t seen=0,since=s->io && s->io->watchdog_us?guest_now(s):0,looked=0;
     while (r->steps<s->budget) {
         GuestThread *t=&s->threads[s->current];
         Ppu *c=&t->cpu;
@@ -200,6 +201,12 @@ static PpuStatus schedule(Session *s) {
         if (s->io && s->io->poll && r->steps-polled>=2000000) {
             polled=r->steps;
             if (!s->io->poll(s->io->user)) { r->cancelled=1; return PPU_STOP; }
+        }
+        // Activity: service calls, frames, SPU transfers and RSX packets. A guest that only computes for this long is taken for hung.
+        if (since && ++looked%512==0) {
+            uint64_t now=guest_now(s),mark=r->calls+r->frames+(uint64_t)r->spu.dma_commands+r->spu.sent+r->spu.received+(s->rsx?s->rsx->counters.methods:0);
+            if (mark!=seen) { seen=mark; since=now?now:1; }
+            else if (now-since>s->io->watchdog_us) { r->hung=1; return PPU_BUDGET; }
         }
         if (rsx_pending(s)) { PpuStatus rc=rsx_advance(s,4096,NULL); if (rc!=PPU_OK) return rc; }
         s->rsx_blocked=0; // a semaphore may have been released meanwhile

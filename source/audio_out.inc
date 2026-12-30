@@ -3,7 +3,7 @@
 enum { AUDIO_PAGES=8 };
 static _Alignas(4096) int16_t samples[AUDIO_PAGES][2048];
 static AudioOutBuffer output[AUDIO_PAGES];
-static unsigned pending;
+static unsigned pending,audio_pages=AUDIO_PAGES; // latency: pages in flight
 static int audio_started;
 
 static int release_audio_page(void) {
@@ -33,7 +33,7 @@ static int play_guest(void *unused,const int16_t *pcm) {
         if (R_FAILED(audoutStartAudioOut())) { audoutExit(); return 0; }
         audio_started=1;
     }
-    if (pending==(1u<<AUDIO_PAGES)-1 && !release_audio_page()) {
+    if ((unsigned)__builtin_popcount(pending)>=audio_pages && !release_audio_page()) {
         finish_audio(0);
         return 0;
     }

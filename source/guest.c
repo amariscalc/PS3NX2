@@ -4,6 +4,7 @@
 #include "iso9660.h"
 #include "loader.h"
 #include "platform.h"
+#include "gpu.h"
 #include "ppu_jit.h"
 #include "raw_spu.h"
 #include "spu_jit.h"
@@ -161,6 +162,7 @@ static PpuStatus io(Ppu *cpu,uint32_t addr,int write,uint32_t *word) {
     if (addr<0xe0000000u || slot>=s->limit || !s->raw[slot]) return PPU_BAD_ADDRESS;
     return result(raw_word(s->raw[slot],addr&0xfffffu,write,word));
 }
+static void live_report(Session *);
 #include "threads.inc"
 #include "memory.inc"
 #include "queue.inc"
@@ -333,6 +335,47 @@ static void push_arguments(Ppu *c,const char *name) {
     c->gpr[6]=0;
 }
 
+static void note_missing(Session *s) {
+    GuestReport *r=s->report;
+    r->missing_count=s->link.trap_count;
+    for (unsigned i=0;i<s->link.trap_count && i<MISSING;i++) {
+        const PrxFunction *f=s->link.traps+i;
+        snprintf(r->missing[i].module,sizeof r->missing[i].module,"%.27s",f->module);
+        r->missing[i].nid=f->nid; r->missing[i].level=(uint8_t)hle_level(f->module,f->nid,NULL);
+    }
+}
+// Counters that only the engines know. Also read by the overlay between frames.
+static void live_report(Session *s) {
+    GuestReport *r=s->report;
+    const PpuCacheStats *stats=ppu_cache_stats(s->cache);
+    const PpuJitInfo *jit=ppu_cache_jit(s->cache);
+    r->arena_size=(unsigned)s->map->committed; r->peak_bytes=s->map->peak;
+    r->blocks=stats->decoded; r->block_hits=stats->hits; r->blocks_retired=stats->retired;
+    r->jit_backend=s->io && s->io->ppu_interpreter?"blocks without translation":jit->backend; r->jit_failure=jit->failure; r->jit_result=jit->result;
+    r->jit_blocks=jit->blocks; r->jit_inlined=jit->inlined; r->jit_called=jit->called;
+    r->native_steps=stats->native;
+    if (s->spu_jit) {
+        const SpuJitInfo *sj=spu_jit_info(s->spu_jit);
+        r->spu_blocks=sj->blocks; r->spu_inlined=sj->inlined; r->spu_called=sj->called;
+    }
+    if (s->rsx) { r->vram_bytes=s->rsx->vram_size; if (rsx_gpu_stats(s->rsx)) { static GpuStats kept; kept=*(const GpuStats*)rsx_gpu_stats(s->rsx); r->gpu_stats=&kept; } }
+    r->spu_groups_running=0;
+    for (unsigned i=0;s->spus && i<GROUPS;i++) if (s->spus->group[i] && s->spus->group[i]->state==G_RUNNING) {
+        ++r->spu_groups_running;
+        for (unsigned k=0;k<s->spus->group[i]->count;k++) r->mfc_queued+=s->spus->group[i]->thread[k]->spu->queued;
+    }
+}
+static void thread_report(Session *s) {
+    GuestReport *r=s->report;
+    r->threads_alive=0;
+    for (unsigned i=0;i<THREADS && r->threads_alive<64;i++) {
+        const GuestThread *t=s->threads+i;
+        if (t->state==UNUSED) continue;
+        r->thread_state[r->threads_alive].id=t->id; r->thread_state[r->threads_alive].pc=t->cpu.pc; r->thread_state[r->threads_alive].lr=(uint32_t)t->cpu.lr;
+        r->thread_state[r->threads_alive].blocked=t->state==WAITING?t->blocked:0; r->thread_state[r->threads_alive].state=t->state; r->thread_state[r->threads_alive].priority=t->priority;
+        ++r->threads_alive;
+    }
+}
 const char *guest_run_io(const char *path,const char *disc,GuestReport *r,const GuestIO *io) {
     memset(r,0,sizeof *r);
     IsoExtent boot={0};
@@ -374,6 +417,7 @@ const char *guest_run_io(const char *path,const char *disc,GuestReport *r,const 
     session->fs.root=io?io->storage:NULL;
     session->map=guest_map_create();
     session->cache=ppu_cache_create();
+    if (session->cache && io && io->ppu_interpreter) ppu_cache_interpret(session->cache);
     session->threads=calloc(THREADS,sizeof *session->threads);
     if (!session->map || !session->cache || !session->threads ||
         !guest_map_add(session->map,VENEER_BASE,VENEER_SIZE)) goto done;
@@ -396,6 +440,7 @@ const char *guest_run_io(const char *path,const char *disc,GuestReport *r,const 
     r->imports=session->link.function_imports+session->link.variable_imports;
     r->deferred=session->link.trap_count;
     r->unresolved_variables=session->link.unresolved_variables;
+    note_missing(session);
     for (unsigned i=0;i<session->link.import_count;i++) if (!session->link.imports[i].variable) {
         if (!r->nid) { snprintf(r->module,sizeof r->module,"%s",session->link.imports[i].module); r->nid=session->link.imports[i].nid; }
         r->hle_imports+=session->link.imports[i].resolved;
@@ -439,25 +484,14 @@ const char *guest_run_io(const char *path,const char *disc,GuestReport *r,const 
         if (!main->tls) goto done;
         cpu->gpr[13]=main->tls+0x7030;
     }
+    uint64_t started=io && io->clock?io->clock(io->user):0;
+    r->started_us=started;
     r->status=schedule(session);
-    r->arena_size=(unsigned)session->map->committed;
+    if (started) r->elapsed_us=io->clock(io->user)-started;
     r->unresolved_variables=session->link.unresolved_variables;
-    const PpuCacheStats *stats=ppu_cache_stats(session->cache);
-    const PpuJitInfo *jit=ppu_cache_jit(session->cache);
-    r->blocks=stats->decoded;
-    r->block_hits=stats->hits;
-    r->blocks_retired=stats->retired;
-    r->jit_backend=jit->backend;
-    r->jit_failure=jit->failure;
-    r->jit_result=jit->result;
-    r->jit_blocks=jit->blocks;
-    r->jit_inlined=jit->inlined;
-    r->jit_called=jit->called;
-    r->native_steps=stats->native;
-    const SpuJitInfo *sj=spu_jit_info(session->spu_jit);
-    r->spu_blocks=sj->blocks;
-    r->spu_inlined=sj->inlined;
-    r->spu_called=sj->called;
+    note_missing(session);
+    live_report(session);
+    thread_report(session);
     if (session->rsx) {
         const RsxCounters *x=&session->rsx->counters;
         r->rsx=*x;
