@@ -10,11 +10,23 @@
 - Blocks chain through an in-code dispatcher indexed by program counter. Its entries carry the page version, so a store into guest code retires them.
 - A memory fault or a store into a watched page leaves through a slow path with the exact guest state.
 
+## Second tier: regions
+
+A block that stays hot is compiled again together with its surroundings (`source/ppu_region.inc`). The unit is the loop around it: the strongly connected part of the control flow inside its 4 KiB page, up to several blocks.
+
+- The registers used most keep one host register through the whole loop, not only through a block.
+- Condition fields are computed when something reads them. A compare followed by its branch becomes one host compare and branch.
+- Constants loaded by `li`, `lis`, `ori` and address arithmetic are folded.
+- Repeated accesses through the same base register check the page once per loop pass and then use a host pointer.
+- Direct branches inside the region cost no lookup. Calls through CTR and LR go through a table indexed by program counter.
+- Page versions are checked at every loop head, so code that modifies itself falls back at once. Budget, faults and stores into code leave with the exact state.
+
 ## Counters in a run report
 
 | Field | Meaning |
 | --- | --- |
 | `blocks` | decoded blocks |
+| `regions` | loops compiled by the second tier |
 | `native_blocks` | blocks with ARM64 code |
 | `inlined`, `called` | operations translated, operations that call their handler |
 | `translated` | share of executed instructions that ran as translated operations |
@@ -27,4 +39,4 @@
 
 ## Pending
 
-FPSCR exception and class flags, constant propagation across blocks, dead flag elimination across blocks, one host thread per guest thread.
+FPSCR exception and class flags, regions across page borders, inlining of short guest functions, two guest threads at the same time.

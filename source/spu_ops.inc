@@ -186,9 +186,10 @@ static inline uint32_t truncated(double v) {
     if (e>255) return sign|0x7fffffffu;
     return sign|(uint32_t)e<<23|(uint32_t)(d>>29&0x7fffff);
 }
+static inline uint32_t positive(uint32_t v) { return v&0x7fffffff?v:0; } // products that vanish are +0
 #define FLOATS(name,dst,expr) SOP(name) { Quad a=get(s,RA),b=get(s,RB),c=get(s,RT),t; (void)c; \
     for (unsigned i=0;i<4;i++) { double x=extended(a.w[i]),y=extended(b.w[i]),z=extended(c.w[i]); (void)z; t.w[i]=(expr); } set(s,dst,t); DONE; }
-FLOATS(fa,RT,truncated(x+y)) FLOATS(fs,RT,truncated(x-y)) FLOATS(fm,RT,truncated(x*y))
+FLOATS(fa,RT,truncated(x+y)) FLOATS(fs,RT,truncated(x-y)) FLOATS(fm,RT,positive(truncated(x*y)))
 FLOATS(fma,RT4,truncated(x*y+z)) FLOATS(fms,RT4,truncated(x*y-z)) FLOATS(fnms,RT4,truncated(z-x*y))
 FLOATS(fceq,RT,x==y?~0u:0) FLOATS(fcgt,RT,x>y?~0u:0) FLOATS(fcmeq,RT,fabs(x)==fabs(y)?~0u:0) FLOATS(fcmgt,RT,fabs(x)>fabs(y)?~0u:0)
 SOP(csflt) { Quad a=get(s,RA),t; for (unsigned i=0;i<4;i++) t.w[i]=truncated(ldexp((double)S32(a.w[i]),(int)I8-155)); set(s,RT,t); DONE; }

@@ -25,4 +25,19 @@ Depth and stencil with both faces, blending with every factor and equation, alph
 
 Point sprites, lines and draws that sample their own target use the software backend. Not implemented: multisampling, logic operations, polygon modes other than fill, depth comparison textures, indirect vertex branches, fragment subroutine calls and `cellResc`. They stop the title with the reason and the register values.
 
-Internal resolution scales the surfaces of the GPU backend from 50 to 150 % of the guest size. Output scaling is bilinear or nearest.
+## Presentation
+
+| Path | When | What happens |
+| --- | --- | --- |
+| Direct | GPU backend, *Presentación: Directa* | The render target itself is drawn to the swapchain image, with the overlay blended on top. No pixel passes through the CPU |
+| Copy | Software backend, FSR 1, or a frame the CPU changed | The finished frame is read from guest memory, scaled and uploaded |
+
+Two or three swapchain images. Up to two frames in flight, separated by fences. The report counts frames per path and the time spent in each.
+
+## Resolution
+
+Internal resolution scales the surfaces of the GPU backend from 50 to 150 % of the guest size (360p to 1080p for a 720p title). With *Resolución dinámica* it moves in steps towards 30 or 60 FPS: down after several slow frames, up only after a longer calm period, so it does not oscillate. Output scaling is nearest, bilinear or FSR 1 on the CPU with adjustable sharpening. FSR 1 costs about 30 ms per 720p frame on the test computer, too much for 60 FPS, and is meant for stills and slow titles until it runs on the GPU. No machine learning upscaler is used: homebrew has no documented interface to one.
+
+## Software renderer
+
+It evaluates 2x2 pixels at once with vector types: edges, depth, interpolation, 16-bit float registers and the most frequent instructions. Rows are cut to the span of the triangle, large vertex batches and screen bands are shared by the cores. The results are bit-identical to the version before.

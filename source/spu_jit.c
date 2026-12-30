@@ -253,7 +253,7 @@ static int floating(Block *b,uint32_t op,SpuFn fn,int kind) {
     switch (kind) {
     case 0: rrr(e,V_FADD,0,a,c); break;
     case 1: rrr(e,V_FSUB,0,a,c); break;
-    case 2: rrr(e,V_FMUL,0,a,c); break;
+    case 2: rrr(e,V_FMUL,0,a,c); vshl(e,2,1,0,1); rrr(e,V3(V_CMTST,2),1,1,1); rrr(e,V_AND,0,0,1); break; // a product that is zero has no sign
     case 3: vmov(e,0,t); rrr(e,V_FMLA,0,a,c); break;   // a*b+c
     case 4: rr(e,V_FNEG,0,t); rrr(e,V_FMLA,0,a,c); break; // a*b-c
     case 5: vmov(e,0,t); rrr(e,V_FMLS,0,a,c); break;   // c-a*b
