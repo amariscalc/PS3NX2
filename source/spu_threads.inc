@@ -42,6 +42,11 @@ struct SpuSystem {
     unsigned groups_made;
     uint64_t clock;
 };
+static void put16g(Ppu *,uint32_t,uint32_t);
+static int spurs_live(const Session *);
+static int spurs_ready(Session *);
+static PpuStatus spurs_slice(Session *,unsigned,unsigned *);
+static void spurs_release(Session *);
 static uint32_t flag_set(Session *s,uint32_t id,uint64_t bits);
 
 static EventQueue *find_queue(Session *s,uint32_t id) {
@@ -274,6 +279,7 @@ static void free_group(SpuGroup *g) {
     free(g);
 }
 static void spu_release(Session *s) {
+    spurs_release(s);
     for (unsigned i=0;i<5;i++) free_spu(s->raw[i]);
     if (s->spus) {
         for (unsigned i=0;i<GROUPS;i++) if (s->spus->group[i]) free_group(s->spus->group[i]);
@@ -315,7 +321,8 @@ static uint32_t start_group(Ppu *c,Session *s,SpuGroup *g) {
     if (g->run_queue) { QueueEvent e={{SPU_EVENT_RUN,g->id,0,0}}; queue_send(s,g->run_queue,&e); }
     return 0;
 }
-static int spu_live(const Session *s) {
+static int spu_live(Session *s) {
+    if (spurs_live(s) || spurs_ready(s)) return 1;
     for (unsigned i=0;i<s->limit;i++) if (raw_running(s->raw[i])) return 1;
     for (unsigned i=0;s->spus && i<GROUPS;i++) if (s->spus->group[i] && s->spus->group[i]->state==G_RUNNING) return 1;
     return 0;
@@ -332,6 +339,8 @@ static PpuStatus spu_slice(Session *s,unsigned budget,int *progress) {
         --room;
         if (raw_running(s->raw[i]) && (rc=raw_tick(s->raw[i],budget))) return result(rc);
     }
+    PpuStatus tasks=spurs_slice(s,budget,&room);
+    if (tasks) return tasks;
     int tried[GROUPS]={0};
     for (;s->spus;) {
         int pick=-1;

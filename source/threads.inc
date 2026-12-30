@@ -216,7 +216,7 @@ static PpuStatus schedule(Session *s) {
             if (!waiting) return PPU_STOP;
             if (rsx_pending(s) && !s->rsx_blocked) { if (++idle<100000) continue; }
             // Periodic devices alone must not hide a deadlock in virtual time.
-            if ((!s->io || !s->io->clock) && next_deadline(s)!=UINT64_MAX && ++idle<200000) continue;
+            if ((!s->io || !s->io->clock) && !spu_live(s) && next_deadline(s)!=UINT64_MAX && ++idle<200000) continue;
             // Parked PPU threads can still be released by a running SPU.
             if (spu_live(s)) {
                 int moved=0;

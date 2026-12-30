@@ -138,9 +138,10 @@ typedef struct {
     int initialized;
     struct SpuJit *spu_jit;
     struct SpuSystem *spus;
+    struct Spurs *spurs[4];
 } Session;
 
-static int spu_live(const Session *);
+static int spu_live(Session *);
 static PpuStatus spu_slice(Session *,unsigned,int *);
 static uint64_t spu_next_event(Session *);
 static uint64_t rsx_time(void *);
@@ -165,6 +166,7 @@ static PpuStatus io(Ppu *cpu,uint32_t addr,int write,uint32_t *word) {
 #include "queue.inc"
 #include "events.inc"
 #include "spu_threads.inc"
+#include "spurs.inc"
 #include "hle.inc"
 #include "display.inc"
 #include "pad.inc"
@@ -244,6 +246,7 @@ static PpuStatus library_call(Ppu *c,Session *s,unsigned id) {
     if (id<=GCM_CALLBACK || IN(CELLGCMSYS)) return display_call(c,s);
     if (IN(CELLGAME)) return game_call(c,s);
     if (IN(CELLRTC)) return rtc_call(c,s);
+    if (IN(CELLSPURS)) return spurs_call(c,s);
     if (IN(CELLNETCTL)) return network_call(c,s);
     if (id>=H_CELLVIDEOOUTGETCONFIGURATION && id<=H_CELLAUDIOOUTCONFIGURE) return output_call(c,s);
     if (id>=H_CELLMSGDIALOGOPEN2 && id<=H_CELLMSGDIALOGPROGRESSBARRESET) return dialog_call(c,s);
