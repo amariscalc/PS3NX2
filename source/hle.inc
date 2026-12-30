@@ -2,7 +2,8 @@
 // Host implementation of the runtime library (sysPrxForUser), cellSysmodule and
 // the parts of cellSysutil a title queries before it starts drawing. Semantics
 // follow RPCS3's sysPrxForUser modules at the pinned revision.
-enum { CB_ONCE=1, CB_MODULE, CB_SAVE };
+enum { CB_ONCE=1, CB_MODULE, CB_SAVE, CB_TROPHY };
+static PpuStatus trophy_registered(Ppu *,Session *,uint32_t context,uint32_t handle);
 static PpuStatus save_returned(Ppu *,Session *);
 
 static const char *guest_string(const Ppu *c,uint64_t a) {
@@ -453,6 +454,7 @@ static PpuStatus callback_return(Ppu *c,Session *s) {
     c->gpr[2]=f.toc;
     c->pc=(uint32_t)f.lr&~3u;
     if (f.kind==CB_SAVE) return save_returned(c,s);
+    if (f.kind==CB_TROPHY) return trophy_registered(c,s,f.arg,f.extra);
     if (f.kind==CB_ONCE) {
         ppu_write32(c,f.arg,1);
         GuestThread *w;

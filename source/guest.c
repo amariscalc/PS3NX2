@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+#include "trophy.h"
 #include "guest.h"
 #include "vfs.h"
 #include "iso9660.h"
@@ -40,9 +41,11 @@ typedef struct { uint32_t id,size,align,views; uint8_t *host; int window; } Shar
 typedef struct { uint8_t *host; uint8_t state[4096]; int failed; } Window;
 typedef struct { int state,ring; uint32_t channels,blocks,position; float level; uint64_t tag,stamp; } AudioPort; // 1 ready, 2 running
 typedef struct { uint32_t opd,argument; } Interrupt;
-typedef struct { uint32_t opd,argument[3]; } Posted;
+typedef struct { uint32_t opd,argument[5]; } Posted;
+typedef struct { char name[16]; int read_only; uint32_t callback,user; TrophySet *set; } TrophyContext;
+enum { TROPHY_CONTEXTS=4 };
 enum { MAX_FILE=64*1024*1024, THREADS=64, CALLBACKS=8, OBJECTS=2048, QUEUES=64, PORTS=64, FLAGS=64,
-       TIMERS=32, CONTAINERS=16, SHARED=512, INTERRUPTS=16, POSTED=16, INTERRUPT_THREAD=0x1fffffe };
+       TIMERS=32, CONTAINERS=16, SHARED=512, INTERRUPTS=16, POSTED=320, INTERRUPT_THREAD=0x1fffffe };
 enum { MUTEX=1, SEMAPHORE, CONDITION, RWLOCK };
 // Fixed windows of the guest address space, following the LV2 layout.
 enum { CONTEXT=0x40000000, VRAM=64*1024*1024 };
@@ -128,6 +131,8 @@ typedef struct {
     Interrupt interrupts[INTERRUPTS];
     unsigned interrupt_head,interrupt_count;
     Posted posted[POSTED];
+    TrophyContext trophy[TROPHY_CONTEXTS]; uint8_t trophy_handle[TROPHY_CONTEXTS]; int trophies; // handle: 1 open, 2 aborted
+    unsigned np; // 1 sceNp, 2 sceNp2, 4 message handler
     unsigned posted_count;
     uint32_t pad_setting[7];
     unsigned pad_seen,keyboard_ready,mouse_ready,network;
@@ -240,6 +245,7 @@ static void live_report(Session *);
 #include "net.inc"
 #include "media.inc"
 #include "savedata.inc"
+#include "trophy.inc"
 #include "sync_library.inc"
 #include "images.inc"
 #include "unicode.inc"
@@ -337,6 +343,8 @@ static PpuStatus library_call(Ppu *c,Session *s,unsigned id) {
     if (IN(CELLSPURS)) { crew_hold(s); PpuStatus rc=spurs_call(c,s); if (s->crew) crew_alert(s->crew); crew_release(s); return rc; }
     if (IN(CELLSYNC)) return sync_library(c,s);
     if (IN(CELLSAVEDATA)) return save_call(c,s);
+    if (IN(SCENPTROPHY)) return trophy_call(c,s);
+    if (IN(SCENP) || IN(SCENP2)) return np_call(c,s);
     if (IN(CELLL10N)) return text_call(c);
     if (IN(MEMPOOL)) return pool_call(c,s);
     if (IN(CELLUSERINFO) || IN(BGM)) return user_call(c,s);
@@ -642,7 +650,7 @@ done:
         spu_release(session);
         images_release(session);
         rsx_destroy(session->rsx);
-        net_free(session); media_free(session);
+        net_free(session); media_free(session); trophy_reset(session);
         free(session->sfo);
         for (unsigned i=0;i<QUEUES;i++) free(session->queues[i].items);
         vfs_close(&session->fs);

@@ -78,7 +78,7 @@ static PpuStatus game_call(Ppu *c,Session *s) {
 
 // Callbacks that cellSysutilCheckCallback delivers on the calling thread.
 static void sysutil_post(Session *s,uint32_t opd,uint32_t a,uint32_t b,uint32_t d) {
-    if (opd && s->posted_count<POSTED) s->posted[s->posted_count++]=(Posted){opd,{a,b,d}};
+    if (opd && s->posted_count<POSTED) s->posted[s->posted_count++]=(Posted){opd,{a,b,d,0,0}};
 }
 static void dialog_ask(Session *s) {
     if (!s->dialog || s->dialog_type&0x3000 || !s->io || !s->io->dialog) return; // progress bars have no buttons
@@ -90,7 +90,7 @@ static PpuStatus sysutil_deliver(Ppu *c,Session *s) {
     if (!s->posted_count) return reply(c,0);
     Posted p=s->posted[0];
     memmove(s->posted,s->posted+1,--s->posted_count*sizeof *s->posted);
-    for (unsigned i=0;i<3;i++) c->gpr[3+i]=p.argument[i];
+    for (unsigned i=0;i<5;i++) c->gpr[3+i]=p.argument[i];
     return guest_call(c,s,p.opd,CB_MODULE,0,0);
 }
 static PpuStatus dialog_call(Ppu *c,Session *s) {

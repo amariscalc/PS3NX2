@@ -17,6 +17,8 @@ lab SPURSJOBS tests/guests/jobs.c job="$out/obj/job.bin"
 lab SAVEDATA tests/guests/savedata.c
 python3 -B tools/picture.py "$out/obj/picture.png"
 lab FILESYSTEM tests/guests/files.c picture_png="$out/obj/picture.png" picture_jpg=tests/guests/picture.jpg
+python3 -B tools/trophy_pack.py "$out/obj/picture.png" "$out/obj/trophy.trp"
+lab TROPHIES tests/guests/trophies.c pack="$out/obj/trophy.trp"
 lab BENCH tests/guests/bench.c
 lab MEMSTRESS tests/guests/memory.c
 lab SHADER tests/guests/shader.c

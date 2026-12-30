@@ -211,6 +211,8 @@ if [[ ${SANITIZE:-1} == 1 ]] && compgen -G "$tmp/labs/*.elf" >/dev/null; then
     }
     checked "$tmp/asan" "-fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-sanitize=alignment" test_fuzz
     ROUNDS=${FUZZ_ROUNDS:-25} "$tmp/asan/test_fuzz" "$tmp/asan" "$tmp"/labs/{SPURSJOBS,TEXTURELAB,SAVEDATA,CELL}.elf "$tmp/labs/obj/picture.png" tests/guests/picture.jpg $(compgen -G "$tmp/ppc/*.iso" || true)
+    "${CC:-cc}" -std=c11 -D_DEFAULT_SOURCE -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -Iinclude tests/test_trophy.c source/trophy.c -o "$tmp/asan/test_trophy"
+    "$tmp/asan/test_trophy" "$tmp/labs/obj/trophy.trp"
     checked "$tmp/tsan" "-fsanitize=thread" test_threads
     ROUNDS=2 LIMIT=4 TSAN_OPTIONS="suppressions=tests/tsan.supp halt_on_error=1" "$tmp/tsan/test_threads" "$tmp"/labs/{CELL,SPURS,SPURSJOBS,SHADER}.elf
 else echo "SKIP: sanitizers"; fi

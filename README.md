@@ -160,6 +160,7 @@ These are expected results for bundled deterministic programs, not a claim that 
 | AUDIOVIDEO.ELF | 42 | Metronome through eight channels. Prints the distance between sound and picture |
 | MEMORYPRESSURE.ELF | 42 | Containers, shared blocks at two addresses, code that is rewritten, SPUs on short-lived memory, no leak |
 | FILESYSTEM.ELF, SAVEDATA.ELF | 42 | Files, PNG, JPEG, cellSync. Automatic, listed and fixed saves |
+| TROPHIES.ELF | 42 | A trophy pack installed, read, unlocked up to the platinum and found again. sceNp without an account |
 | LIBRARIES.ELF, MODULES.ELF | 42 | Unicode, memory pools, user. System modules and where they come from |
 | SPURS.ELF | 42 | Vector tasks, signals with context switches, yields, event flags and error codes |
 | CELL.ELF | 42 | SPU thread groups, DMA, lists, atomics, events, signals |
