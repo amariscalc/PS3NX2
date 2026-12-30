@@ -9,7 +9,7 @@ typedef struct Engine {
     Session *session;
     PlatformThread *thread;
     Ppu cpu;                                // the RSX as an observer of guest memory
-    uint32_t hold,busy,quit,blocked,cancel,wait;
+    uint32_t hold,busy,quit,blocked,cancel,wait,immediate;
     unsigned held,flips;                    // flips the title queued and has not seen
     uint64_t passes,work,presented,idle_us,busy_us,present_us;
     EngineNote note[ENGINE_NOTES];
@@ -75,7 +75,9 @@ static void engine_work(void *user) {
             int queued=__atomic_load_n(&e->flip_tail,__ATOMIC_ACQUIRE)!=e->flip_head;
             x->put=queued?e->flip[e->flip_head%4].offset:control_word(e,0);
             uint32_t from=x->get; uint64_t methods=x->counters.methods;
-            RsxStatus rc=rsx_run(x,ENGINE_PACKETS);
+            uint32_t now=__atomic_exchange_n(&e->immediate,0,__ATOMIC_ACQ_REL); // a flip that does not wait for the FIFO
+            if (now) { x->flip_buffer=now-1; queued=0; }
+            RsxStatus rc=now?RSX_FLIP:rsx_run(x,ENGINE_PACKETS);
             if (rc==RSX_IDLE && queued) { x->flip_buffer=e->flip[e->flip_head%4].id; __atomic_store_n(&e->flip_head,e->flip_head+1,__ATOMIC_RELEASE); rc=RSX_FLIP; }
             ran=x->get!=from || x->counters.methods!=methods || rc==RSX_FLIP || rc==RSX_USER;
             if (rc==RSX_FLIP) {

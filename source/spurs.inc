@@ -451,7 +451,11 @@ static PpuStatus spurs_call(Ppu *c,Session *s) {
     case H_CELLSPURSINITIALIZEWITHATTRIBUTE: case H_CELLSPURSINITIALIZEWITHATTRIBUTE2:
         if (!pointer(c,b,512,8)) return reply(c,0x80410711u);
         if (get32(c,b)>2) return reply(c,0x80410702u);
-        return reply(c,spurs_initialize(c,s,a,(int32_t)get32(c,b+8),(int32_t)get32(c,b+12),(int32_t)get32(c,b+16),get32(c,b+0x28)|ts8(c,b+0x14)|(id==H_CELLSPURSINITIALIZEWITHATTRIBUTE2?4u:0)));
+        {
+            uint32_t rc=spurs_initialize(c,s,a,(int32_t)get32(c,b+8),(int32_t)get32(c,b+12),(int32_t)get32(c,b+16),get32(c,b+0x28)|ts8(c,b+0x14)|(id==H_CELLSPURSINITIALIZEWITHATTRIBUTE2?4u:0)),n=get32(c,b+0x24);
+            if (!rc && n<16) { for (uint32_t i=0;i<n;i++) set8(c,a+0xd8c+i,ts8(c,b+0x15+i)); set8(c,a+0xd9b,n); }
+            return reply(c,rc);
+        }
     // Tasksets and tasks
     case H_CELLSPURSCREATETASKSET: return reply(c,create_taskset(c,s,a,b,g[5],(uint32_t)g[6],(uint32_t)g[7],TS_BYTES,0));
     case H_CELLSPURSTASKSETATTRIBUTEINITIALIZE: // attribute, revision, sdk, args, priority, contention
@@ -548,6 +552,19 @@ static PpuStatus spurs_call(Ppu *c,Session *s) {
         for (unsigned i=0;i<SPURS;i++) if (s->spurs[i]==o) s->spurs[i]=NULL;
         free_spurs(o);
         return reply(c,0);
+    case H_CELLSPURSGETINFO: { // see CellSpursInfo in RPCS3
+        if (!b) return reply(c,0x80410711u);
+        if (!pointer(c,b,280,8)) return PPU_BAD_ADDRESS;
+        memset(ppu_at(c,b,280),0,280); ppu_dirty(c,b,280);
+        uint32_t flags=get32(c,a+0xd80),n=ts8(c,a+0xd9b);
+        ppu_write32(c,b,o->count); ppu_write32(c,b+4,get32(c,a+0xd84)); ppu_write32(c,b+8,get32(c,a+0xd88));
+        set8(c,b+12,flags&1); set8(c,b+13,flags>>2&1);
+        ppu_write32(c,b+0x24,o->group);
+        for (unsigned i=0;i<o->count;i++) ppu_write32(c,b+0x28+4*i,o->spu[i].thread);
+        for (uint32_t i=0;i<n && i<15;i++) set8(c,b+0x58+i,ts8(c,a+0xd8c+i));
+        ppu_write32(c,b+0x68,n);
+        return reply(c,0);
+    }
     case H_CELLSPURSGETNUMSPUTHREAD: if (!b) return reply(c,0x80410711u); ppu_write32(c,b,o->count); return reply(c,0);
     case H_CELLSPURSGETSPUTHREADGROUPID: if (!b) return reply(c,0x80410711u); ppu_write32(c,b,o->group); return reply(c,0);
     case H_CELLSPURSGETSPUTHREADID: { // spurs, thread*, in/out count*

@@ -49,6 +49,25 @@ static PpuStatus gem_call(Ppu *c,Session *s) {
     case H_CELLGEMUPDATEFINISH: if (!(s->gem_busy&1)) return reply(c,GEM_ERROR+7); s->gem_busy&=~1u; return reply(c,6); // no video
     case H_CELLGEMPREPARECAMERA: return (int32_t)g[3]<40 || (int32_t)g[3]>511?reply(c,GEM_ERROR+4):reply(c,0);
     case H_CELLGEMENABLECAMERAPITCHANGLECORRECTION: return reply(c,0);
+    case H_CELLGEMPREPAREVIDEOCONVERT: return reply(c,g[3]?0:GEM_ERROR+4);
+    case H_CELLGEMCONVERTVIDEOSTART: if (s->gem_busy&2) return reply(c,GEM_ERROR+8); if (!g[3]) return reply(c,GEM_ERROR+4); s->gem_busy|=2; return reply(c,0);
+    case H_CELLGEMCONVERTVIDEOFINISH: if (!(s->gem_busy&2)) return reply(c,GEM_ERROR+9); s->gem_busy&=~2u; return reply(c,0);
+    case H_CELLGEMGETCAMERASTATE: return reply(c,g[3]?6:GEM_ERROR+4); // no video
+    case H_CELLGEMGETALLTRACKABLEHUES: {
+        uint8_t *p=ppu_at(c,g[3],360);
+        if (!g[3]) return reply(c,GEM_ERROR+4);
+        if (!p) return PPU_BAD_ADDRESS;
+        memset(p,0,360); ppu_dirty(c,g[3],360); // nothing can be tracked without a picture
+        return reply(c,0);
+    }
+    case H_CELLGEMHSVTORGB: { // degrees, saturation, value
+        double h=c->fpr[1],sat=c->fpr[2],v=c->fpr[3];
+        if (!(h>=0 && h<360) || !(sat>=0 && sat<=1) || !(v>=0 && v<=1) || !pointer(c,g[6],4,4) || !pointer(c,g[7],4,4) || !pointer(c,g[8],4,4)) return reply(c,GEM_ERROR+4);
+        double x=h/60,f=x-(int)x,p=v*(1-sat),q=v*(1-sat*f),t=v*(1-sat*(1-f));
+        const double out[6][3]={{v,t,p},{q,v,p},{p,v,t},{p,q,v},{t,p,v},{v,p,q}};
+        for (unsigned i=0;i<3;i++) { float r=(float)out[(int)x][i]; uint32_t w; memcpy(&w,&r,4); ppu_write32(c,g[6+i],w); }
+        return reply(c,0);
+    }
     case H_CELLGEMTRACKHUES:
         if (!g[3]) return reply(c,GEM_ERROR+4);
         if (!pointer(c,g[3],16,4) || (g[4] && !pointer(c,g[4],16,4))) return PPU_BAD_ADDRESS;

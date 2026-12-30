@@ -58,7 +58,9 @@ static PpuStatus rsx_result(Session *s,RsxStatus rc) {
     s->report->rsx=s->rsx->counters;
     switch (rc) {
     case RSX_OK: case RSX_IDLE: case RSX_WAIT: return PPU_OK;
-    case RSX_FAULT: case RSX_STARVED: return PPU_BAD_ADDRESS;
+    case RSX_FAULT: case RSX_STARVED:
+        snprintf(s->report->rsx_error,sizeof s->report->rsx_error,"%s, GET %08X, method %04X",rc==RSX_FAULT?"address outside the memory the RSX can see":"packet longer than the FIFO",(unsigned)s->rsx->get,(unsigned)s->rsx->counters.last_method);
+        return PPU_BAD_ADDRESS;
     case RSX_LIMIT: return PPU_BUDGET;
     default:
         snprintf(s->report->rsx_error,sizeof s->report->rsx_error,"%s",s->rsx->error);
@@ -160,6 +162,7 @@ static PpuStatus gcm_init(Ppu *c,Session *s) {
     for (unsigned i=0;i<2048;i++) { put64(c,GCM_REPORTS+16*i,UINT64_MAX); ppu_write32(c,GCM_REPORTS+16*i+8,0); ppu_write32(c,GCM_REPORTS+16*i+12,0xffffffff); }
     s->flip_status=1;
     ppu_write32(c,a,CONTEXT);
+    s->gcm_pointer=(uint32_t)a;
     engine_start(s);
     return reply(c,0);
 }
@@ -184,7 +187,15 @@ static PpuStatus display_call(Ppu *c,Session *s) {
         g[3]=v; return PPU_OK;
     }
     if (id==H_CELLGCMSETDEBUGOUTPUTLEVEL) return PPU_OK;
-    if (id==H_CELLGCMGETMAXIOMAPSIZE) { g[3]=256u<<20; return PPU_OK; }
+    if (id==H_CELLGCMGETMAXIOMAPSIZE) { g[3]=(256u<<20)-s->io_reserved; return PPU_OK; }
+    if (id==H_CELLGCMINITDEFAULTFIFOMODE || id==H_CELLGCMSETDEFAULTFIFOSIZE || id==H_CELLGCMTERMINATE || id==H_CELLGCMSORTREMAPEAIOADDRESS || id==H_CELLGCMGETCURRENTFIELD) return reply(c,0);
+    if (id==H_CELLGCMRESERVEIOMAPSIZE || id==H_CELLGCMUNRESERVEIOMAPSIZE) {
+        int give=id==H_CELLGCMUNRESERVEIOMAPSIZE;
+        if ((uint32_t)a&0xfffff) return reply(c,GCM_ALIGNMENT);
+        if ((uint32_t)a>(give?s->io_reserved:(256u<<20)-s->io_reserved)) return reply(c,GCM_INVALID_VALUE);
+        s->io_reserved+=give?-(uint32_t)a:(uint32_t)a;
+        return reply(c,0);
+    }
     if (!s->io_size) return PPU_UNSUPPORTED;
     Rsx *x=s->rsx;
     uint32_t v;
@@ -224,9 +235,10 @@ static PpuStatus display_call(Ppu *c,Session *s) {
     case H_CELLGCMSETFLIPSTATUS: s->flip_status=0; return reply(c,0);
     case GCM_WAIT: return reply(c,0); // flips happen in command order already
     case H_CELLGCMSETPREPAREFLIP:
-        if (b>7 || !gcm_append(c,(uint32_t)a,0xfeac,(uint32_t)b)) return reply(c,GCM_FAILURE);
-        if (a==CONTEXT) ppu_write32(c,GCM_CONTROL,get32(c,GCM_CONTROL)+8);
-        return reply(c,(uint32_t)b);
+        // Only queues the buffer. cellGcmSetFlipImmediate shows the entry whose number this returns.
+        if (b>7 || !s->buffers[b].width || !gcm_append(c,(uint32_t)a,0x100,0)) return reply(c,GCM_FAILURE);
+        s->prepared[s->prepared_next&7]=(uint8_t)b;
+        return reply(c,s->prepared_next++&7);
     case GCM_FLIP: { // queue everything written so far, then the flip
         if (b>=8 || !s->buffers[b].width || !to_offset(s,get32(c,a+8),&v)) return PPU_UNSUPPORTED;
         if (a!=CONTEXT) { gcm_append(c,(uint32_t)a,0xfeac,(uint32_t)b); return reply(c,0); }
@@ -280,6 +292,25 @@ static PpuStatus display_call(Ppu *c,Session *s) {
     case H_CELLGCMGETREPORTDATAADDRESSLOCATION:
         if (b==0) return reply(c,GCM_REPORTS+16*((uint32_t)a&2047));
         return reply(c,rsx_io_address(x,0x0e000000+16*(uint32_t)a));
+    case H_CELLGCMSETFLIPIMMEDIATE:
+        if (a>7) return reply(c,GCM_FAILURE);
+        a=s->prepared[a];
+        if (!s->buffers[a].width) return PPU_UNSUPPORTED;
+        if (s->engine) { __atomic_store_n(&s->engine->immediate,(uint32_t)a+1,__ATOMIC_RELEASE); return reply(c,0); }
+        { PpuStatus rc=flip(s,(unsigned)a); return rc?rc:reply(c,0); }
+    case H_CELLGCMGETDEFAULTCOMMANDWORDSIZE: return reply(c,s->cmd_size/4);
+    case H_CELLGCMGETDEFAULTSEGMENTWORDSIZE: return reply(c,s->cmd_size/4); // one segment
+    case H_CELLGCMGETREPORTDATALOCATION: case H_CELLGCMGETTIMESTAMPLOCATION: {
+        uint64_t at=b?rsx_io_address(x,0x0e000000+16*(uint32_t)a):GCM_REPORTS+16*(uint64_t)(a&2047);
+        if (!at || !pointer(c,at,16,16)) return PPU_BAD_ADDRESS;
+        g[3]=id==H_CELLGCMGETREPORTDATALOCATION?get32(c,at+8):(uint64_t)get32(c,at)<<32|get32(c,at+4);
+        return PPU_OK;
+    }
+    case H_CELLGCMGETNOTIFYDATAADDRESS: { uint32_t at=rsx_io_address(x,0x0f100000); g[3]=at?at+64*(uint32_t)a:0; return PPU_OK; }
+    case H_CELLGCMSETUSERCOMMAND: return gcm_append(c,(uint32_t)a,0xeb00,(uint32_t)b)?PPU_OK:PPU_BAD_ADDRESS;
+    case H_CELLGCMSETFLIPCOMMANDWITHWAITLABEL: // context, buffer, label, value
+        if (b>7 || !gcm_append(c,(uint32_t)a,0x64,16*((uint32_t)g[5]&255)) || !gcm_append(c,(uint32_t)a,0x68,(uint32_t)g[6]) || !gcm_append(c,(uint32_t)a,0xfeac,(uint32_t)b)) return PPU_BAD_ADDRESS;
+        return PPU_OK;
     case H_CELLGCMGETREPORT: return reply(c,get32(c,GCM_REPORTS+16*(uint64_t)(b&2047)+8));
     case H_CELLGCMGETTIMESTAMP: {
         uint64_t at=GCM_REPORTS+16*(uint64_t)(a&2047);
@@ -317,7 +348,7 @@ static PpuStatus display_call(Ppu *c,Session *s) {
         ppu_write32(c,a,GCM_IO_TABLE); ppu_write32(c,a+4,GCM_EA_TABLE);
         return reply(c,0);
     case H_CELLGCMSETDEFAULTCOMMANDBUFFER:
-        ppu_write32(c,CONTEXT,s->io_base); ppu_write32(c,CONTEXT+4,s->io_base+s->cmd_size-4); ppu_write32(c,CONTEXT+8,s->io_base); ppu_write32(c,CONTEXT+12,GCM_CALLBACK_OPD);
+        ppu_write32(c,s->gcm_pointer,CONTEXT); // the title goes back to the context of the library, which kept its place
         return PPU_OK;
     case H_CELLGCMSETUPCONTEXTDATA:
         if (!pointer(c,a,16,4)) return PPU_BAD_ADDRESS;

@@ -201,6 +201,8 @@ static RsxStatus inline_array(Rsx *s) { // vertices packed in the command stream
     }
     return RSX_OK;
 }
+// Before a title sets a surface its clip area is empty and nothing can be drawn.
+static int no_surface(const Rsx *s) { return !(R(0x200)>>16) || !(R(0x204)>>16); }
 static RsxStatus begin_end(Rsx *s,uint32_t value,uint32_t before) {
     static const uint32_t none[4];
     if (value) {
@@ -217,6 +219,7 @@ static RsxStatus begin_end(Rsx *s,uint32_t value,uint32_t before) {
         const uint8_t *r=guest_map_at(s->map,at,16);
         if (r && !be32(r+8)) return RSX_OK;
     }
+    if (no_surface(s)) return RSX_OK;
     if (!rsx_program(s)) return RSX_UNSUPPORTED;
     ++s->counters.draws;
     RsxDraw d={before,s->batch_count,(const float (*)[16][4])s->batch,s->restarts,s->restart_count};
@@ -398,7 +401,7 @@ RsxStatus rsx_method(Rsx *s,uint32_t m,uint32_t v) {
     case 0x110: order(s,0); return RSX_OK;
     case 0x1d70: return release(s,R(0x1a4),R(0x1d6c),(v&0xff00ff00)|(v&0xff)<<16|(v>>16&0xff));
     case 0x1d74: return release(s,R(0x1a4),R(0x1d6c),v);
-    case 0x1d94: { ++s->counters.clears; return s->backend->clear(s,v); }
+    case 0x1d94: { ++s->counters.clears; return no_surface(s)?RSX_OK:s->backend->clear(s,v); }
     case 0x1808: return begin_end(s,v,before);
     case 0x1814: return draw_range(s,v,0);
     case 0x1824: return draw_range(s,v,1);

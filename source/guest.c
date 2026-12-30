@@ -148,7 +148,8 @@ typedef struct {
     int slice,unbounded;
     struct { uint32_t offset,pitch,width,height; } buffers[8];
     uint32_t current_display,io_base,io_size,pad_ready,flip_status;
-    uint32_t cmd_size;
+    uint8_t prepared[8]; unsigned prepared_next;
+    uint32_t cmd_size,io_reserved,gcm_pointer;
     GuestThread *threads;
     unsigned current,yielded;
     unsigned active; // live RawSPU contexts
@@ -171,6 +172,7 @@ typedef struct {
 } Session;
 
 static int spu_live(Session *);
+static PpuStatus lv2(Ppu *);
 static PpuStatus spu_slice(Session *,unsigned,int *);
 static uint64_t spu_next_event(Session *);
 static int crew_probe(Session *);

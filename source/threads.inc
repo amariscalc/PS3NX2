@@ -58,7 +58,7 @@ static uint32_t create_thread(Ppu *c,Session *s,uint32_t opd,uint32_t tls,uint64
     ppu_init(&t->cpu,NULL,0,entry);
     t->cpu.map=s->map;
     t->cpu.user=s;
-    t->cpu.syscall_fn=c->syscall_fn;
+    t->cpu.syscall_fn=lv2;
     t->cpu.timebase=guest_timebase;
     t->cpu.gpr[1]=t->base+t->size-512;
     t->cpu.gpr[2]=toc;
