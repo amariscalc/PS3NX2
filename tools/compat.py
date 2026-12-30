@@ -27,10 +27,10 @@ for p in sorted(Path(a.programs).iterdir()):
         said=(out/(p.stem+".tty")).read_text(errors="replace") if (out/(p.stem+".tty")).exists() else ""
         heard=(out/(p.stem+".net")).read_text(errors="replace") if (out/(p.stem+".net")).exists() else ""
         missing=[t for t in texts if t.removeprefix("net:") not in (heard if t.startswith("net:") else said)]
-        ok=None if verdict is None else r["verdict"]==verdict and r["frames"]>=frames and not missing and "FAIL" not in said
+        ok=None if verdict is None else r["verdict"] in verdict.split("/") and r["frames"]>=frames and not missing and "FAIL" not in said
         if ok or ok is None: break
         time.sleep(2)
-    note="" if ok or ok is None else (f"expected {verdict!r}" if r["verdict"]!=verdict else f"missing text {missing[0]!r}" if missing else f"{r['frames']} frames" if r["frames"]<frames else "the program reports a failure")
+    note="" if ok or ok is None else (f"expected {verdict!r}" if r["verdict"] not in verdict.split("/") else f"missing text {missing[0]!r}" if missing else f"{r['frames']} frames" if r["frames"]<frames else "the program reports a failure")
     rows.append((p.stem,ok,r,note,time.time()-started,attempt))
     print(f"{'OK  ' if ok else '--  ' if ok is None else 'FAIL'} {p.stem:18} {r['verdict']:22} {r['frames']:5} frames {r.get('audible_blocks',0):5} audible  {note or r.get('reason','')}{' (second attempt)' if attempt and ok else ''}",flush=True)
 good=sum(1 for x in rows if x[1]); known=sum(1 for x in rows if x[1] is not None)

@@ -3,7 +3,8 @@
 adectest|finishes|12|0||adectest done: PASS
 audiomixtest|keeps running|60|0||one buffer: ;;streamed 29 chunks
 audiosync|finishes|40|0||
-audiotest|keeps running|8|0||playOneBlock: 0, 8
+# audiotest reads the index of the hardware once: GCC moves its plain u64 load out of the loop. It stops after seven blocks by itself.
+audiotest|keeps running|8|0||playOneBlock: 0, 7
 avconftest|finishes|6|0||gamma set to 1.10: ok;;avconftest done
 blitting|finishes|10|60||blitting finished
 camera|finishes|8|30||cameraInit() returned 0
@@ -38,7 +39,9 @@ rsxtimestamp|finishes|40|900||
 spuchain|finishes|8|0||
 spudma|finishes|8|0||ABCDEFGHIJKLMNOP
 spumars|finishes|20|0||
-spuparallel|finishes|8|0||
+# spuparallel waits for a plain memory word with an empty loop, which GCC turns into a loop without a load. It ends only when
+# the SPUs answer before the PPU looks, so both outcomes are the program's own.
+spuparallel|finishes/keeps running|8|0||
 spurs|finishes|8|0||SpursInfo;;Finalize spurs
 sputest|finishes|8|0||SPU Mailbox return value: 1337baad
 sputhread|finishes|8|0||output values: 33 55

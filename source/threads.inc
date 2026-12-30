@@ -217,9 +217,11 @@ static PpuStatus schedule(Session *s) {
         if (s->engine) {
             PpuStatus rc=engine_poll(s);
             if (rc!=PPU_OK) return rc;
-            // Nothing else polls the applet and the controllers while the RSX presents by itself.
+        }
+        // Nothing else polls the applet and the controllers while the RSX presents by itself, or while every thread sleeps.
+        if (s->clock && s->io->poll) {
             uint64_t t0=platform_microseconds();
-            if (s->io->poll && t0-looked_at>8000) { looked_at=t0; if (!s->io->poll(s->io->user)) { r->cancelled=1; return PPU_STOP; } }
+            if (t0-looked_at>8000) { looked_at=t0; if (!s->io->poll(s->io->user)) { r->cancelled=1; return PPU_STOP; } }
         }
         if (rsx_pending(s)) { PpuStatus rc=rsx_advance(s,4096,NULL); if (rc!=PPU_OK) return rc; }
         s->rsx_blocked=0; // a semaphore may have been released meanwhile
