@@ -2,7 +2,7 @@
 // SPUPARALLEL and DMATEST: one SPU program shared by a varying number of threads.
 // The rows of a fractal are handed out by an atomic counter, so the image must not depend on who drew what.
 #ifndef TRANSFERS
-#include "gcm.h"
+#include "tiles.h"
 #else
 #include "guest.h"
 #endif
@@ -71,13 +71,13 @@ int main(void) {
             texture(0,PICTURE+n*0x20000,0xa5,POINTS,ROWS,POINTS*4,3,2); fp_use(SHADERS,0x40);
             attribute(0,ASSETS,32,4); attribute(1,ASSETS+16,32,4); draw(8,0,4);
             for (u32 i=0;i<n;i++) bar(128,610+16*i,out[i]*8,12,0xff68e2ff);
-            show();
+            if (again<19) show(); else CHECK(settled()>=0); // the next measurement starts with an idle RSX
         }
     }
     if (first!=0x2b8b4331u) _sys_printf("hash %08x\n",first);
     CHECK(first==0x2b8b4331u);
     CHECK(!sys_spu_image_close(&image));
-    _sys_printf("SPUPARALLEL %d rows by 1 to 6 SPUs, hash %08x, %d us with one, %d us with four",ROWS,first,(int)took[1],(int)took[4]);
+    _sys_printf("SPUPARALLEL %d rows by 1 to 6 SPUs, hash %08x, us by number of SPUs: %d %d %d %d %d %d",ROWS,first,(int)took[1],(int)took[2],(int)took[3],(int)took[4],(int)took[5],(int)took[6]);
     return 42;
 }
 #endif

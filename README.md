@@ -196,15 +196,16 @@ After the opening, `intro.txt` records mean CPU rendering and framebuffer submis
 
 ### Benchmarks
 
-BENCH.ELF (integer, floating point, AltiVec, memory, calls; 59.1 million instructions) and MESH.ELF on the development machine, two x86-64 cores. ARM64 figures run under QEMU, so only the ratio is meaningful.
+Same computer, same programs, both versions measured on the same day. ARM64 figures run under QEMU, so only the ratio is meaningful. [All results and how to repeat them](docs/BENCHMARKS.md), including the case where threads are slower.
 
-| Measurement | alpha.15 | alpha.16 |
+| Measurement | alpha.16 | alpha.17 |
 | --- | ---: | ---: |
-| PPU recompiler, ARM64 under QEMU | 57.9 MIPS | 171.3 MIPS |
-| PPU block cache without recompiler, x86-64 | 236.9 MIPS | 234.3 MIPS |
-| MESH.ELF, software RSX, x86-64 | 1,902 fps | 789 fps |
+| BENCH.ELF, PPU recompiler, ARM64 under QEMU | 171.7 MIPS | 218.4 MIPS |
+| Integer loops and calls, same conditions | 238 to 341 MIPS | 475 to 761 MIPS |
+| MESH.ELF, software RSX, x86-64 | 795 fps | 1,421 fps |
+| ARENA.ELF at 720p, software RSX, x86-64 | 13.0 fps | 23.7 fps |
 
-The software renderer became general and lost speed on the simplest scene. Run `BENCH.ELF` on the console and read `ppu_mips` in the report for real numbers.
+Run `BENCH.ELF` on the console and read `ppu_mips` in the report for real numbers.
 
 A `DEADLOCK` stop means every guest thread waits for an event that cannot arrive. GPU diagnostics use sdmc:/PS3NX2-gpu.log.
 
