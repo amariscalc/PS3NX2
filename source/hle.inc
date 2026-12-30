@@ -347,6 +347,8 @@ static void module_note(GuestReport *r,const char *name,const char *from) {
     size_t n=strlen(r->system_modules);
     snprintf(r->system_modules+n,sizeof r->system_modules-n,"%s%s=%s",n?" ":"",name,from);
 }
+// Decoder modules exist only in builds with decoders.
+static int decoder_missing(unsigned id) { return (id==0x05 || id==0x24 || id==0x25 || id==0x2b || (id>=0x27 && id<=0x29) || (id>=0xf01c && id<=0xf01e)) && !codec_available(CODEC_H264); }
 static PpuStatus sysmodule_call(Ppu *c,Session *s) {
     uint64_t *g=c->gpr;
     if (g[11]==H_CELLSYSMODULEINITIALIZE || g[11]==H_CELLSYSMODULEFINALIZE) return reply(c,0);
@@ -364,6 +366,7 @@ static PpuStatus sysmodule_call(Ppu *c,Session *s) {
         char path[96],name[12];
         snprintf(name,sizeof name,"0x%02x",system_modules[i].id);
         const char *label=system_modules[i].file?system_modules[i].file:name;
+        if (decoder_missing(system_modules[i].id)) { module_note(s->report,label,"missing"); if (!s->report->module_error) s->report->module_error="this build has no decoders"; return reply(c,SYSMODULE_FATAL); }
         if (!system_modules[i].file || (system_modules[i].host && !(s->io && s->io->firmware))) { *loaded=1; module_note(s->report,label,"host"); return reply(c,0); }
         snprintf(path,sizeof path,"/dev_flash/sys/external/%s.sprx",system_modules[i].file);
         uint32_t id=load_module(c,s,path);

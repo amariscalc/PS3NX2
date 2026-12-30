@@ -143,7 +143,7 @@ static VkPipeline pipeline(Vk *v,const GpuDraw *d) {
     k.a=d->vertex; k.b=d->fragment;
     for (unsigned i=0;i<4;i++) k.f[i]=d->color[i]?d->color[i]->format:0;
     k.f[4]=d->depth?d->depth->format:0;
-    memcpy(k.s,&d->depth_test,offsetof(GpuDraw,count_samples)-offsetof(GpuDraw,depth_test)); k.s[15]=(uint8_t)d->topology;
+    memcpy(k.s,&d->depth_test,offsetof(GpuDraw,count_samples)-offsetof(GpuDraw,depth_test)); k.s[15]=(uint8_t)(d->topology|(unsigned)d->logic<<3);
     memcpy(k.st,d->stencil,sizeof k.st); memcpy(k.bl,d->blend,sizeof k.bl); memcpy(k.c,d->constant,16); k.c[4]=d->bias_factor; k.c[5]=d->bias_units; k.at=d->attributes;
     uint64_t h=1469598103934665603u;
     for (size_t i=0;i<sizeof k;i++) h=(h^((uint8_t*)&k)[i])*1099511628211u;
@@ -160,7 +160,7 @@ static VkPipeline pipeline(Vk *v,const GpuDraw *d) {
     static const VkDynamicState dynamic[]={VK_DYNAMIC_STATE_VIEWPORT,VK_DYNAMIC_STATE_SCISSOR};
     VkFormat zf=k.f[4];
     VkPipelineRenderingCreateInfo ri={.sType=VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO,.colorAttachmentCount=colors,.pColorAttachmentFormats=cf,.depthAttachmentFormat=zf,.stencilAttachmentFormat=zf};
-    VkPipelineColorBlendStateCreateInfo cb={.sType=VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO,.attachmentCount=colors,.pAttachments=ba};
+    VkPipelineColorBlendStateCreateInfo cb={.sType=VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO,.logicOpEnable=d->logic!=0,.logicOp=d->logic?(VkLogicOp)(d->logic-1):VK_LOGIC_OP_COPY,.attachmentCount=colors,.pAttachments=ba};
     memcpy(cb.blendConstants,d->constant,16);
     VkPipeline p=0;
     V(vkCreateGraphicsPipelines(v->device,0,1,&(VkGraphicsPipelineCreateInfo){.sType=VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO,.pNext=&ri,.stageCount=2,.pStages=stage,
@@ -285,7 +285,7 @@ GpuDevice *gpu_vulkan_create(void) {
     VkPhysicalDeviceCustomBorderColorFeaturesEXT bc={.sType=VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_CUSTOM_BORDER_COLOR_FEATURES_EXT,.customBorderColors=1,.customBorderColorWithoutFormat=1};
     VkPhysicalDeviceVulkan12Features f12={.sType=VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES,.pNext=&bc,.samplerMirrorClampToEdge=1};
     VkPhysicalDeviceVulkan13Features f13={.sType=VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES,.pNext=&f12,.dynamicRendering=1};
-    VkPhysicalDeviceFeatures f={.independentBlend=1,.depthClamp=1,.occlusionQueryPrecise=1,.textureCompressionBC=1,.largePoints=1};
+    VkPhysicalDeviceFeatures f={.independentBlend=1,.depthClamp=1,.occlusionQueryPrecise=1,.textureCompressionBC=1,.largePoints=1,.logicOp=1};
     const char *de="VK_EXT_custom_border_color";
     V(vkCreateDevice(v->physical,&(VkDeviceCreateInfo){.sType=VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO,.pNext=&f13,.queueCreateInfoCount=1,.pQueueCreateInfos=&(VkDeviceQueueCreateInfo){.sType=VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO,.queueCount=1,.pQueuePriorities=&one},.pEnabledFeatures=&f,.enabledExtensionCount=1,.ppEnabledExtensionNames=&de},0,&v->device));
     if (v->failed) { free(v); return NULL; }

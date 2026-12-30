@@ -232,6 +232,12 @@ static void fixed_function(Side s[2]) {
         check(s,"blend",3,160); ++cases;
     }
     M(0x310,0); M(0x324,0x01010101); M(0x1d90,0xff203040);
+    for (unsigned k=0;k<32;k++) { // logic operations, which win over blending
+        M(0x1d94,0xf0); M(0x374,1); M(0x378,0x1500+k%16); M(0x310,k>>4); M(0x324,k%5?0x01010101:0x01000100);
+        triangle(s,a,0xffc05a81); triangle(s,b,0xff10e0f0);
+        check(s,"logic operation",1,0); ++cases;
+    }
+    M(0x374,0); M(0x310,0); M(0x324,0x01010101);
     for (unsigned k=0;k<12;k++) { // culling
         M(0x1d94,0xf0); M(0x183c,1); M(0x1830,k%3==0?0x404:k%3==1?0x405:0x408); M(0x1834,0x900+(k/3&1));
         triangle(s,a,0xff80ff00); triangle(s,((const float[3][3]){{.9f,-.8f,0},{.7f,.9f,0},{-.8f,.1f,0}}),0xff0080ff);

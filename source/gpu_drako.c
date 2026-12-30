@@ -292,9 +292,10 @@ static int draw(GpuDevice *g,const GpuDraw *d) {
     for (unsigned i=0;i<4;i++) {
         const GpuBlend *k=d->blend+i;
         dkBlendStateDefaults(bs+i);
-        dkColorStateSetBlendEnable(&cs,i,k->enable && d->color[i]); dkColorWriteStateSetMask(&cw,i,k->mask);
+        dkColorStateSetBlendEnable(&cs,i,k->enable && !d->logic && d->color[i]); dkColorWriteStateSetMask(&cw,i,k->mask);
         if (k->enable) { dkBlendStateSetOps(bs+i,(DkBlendOp)(k->color_op+1),(DkBlendOp)(k->alpha_op+1)); dkBlendStateSetFactors(bs+i,bf[k->source],bf[k->destination],bf[k->source_alpha],bf[k->destination_alpha]); }
     }
+    if (d->logic) cs.logicOp=(DkLogicOp)(d->logic-1);
     dkCmdBufBindColorState(v->cb,&cs); dkCmdBufBindColorWriteState(v->cb,&cw); dkCmdBufBindBlendStates(v->cb,0,bs,4);
     dkCmdBufSetBlendConst(v->cb,d->constant[0],d->constant[1],d->constant[2],d->constant[3]);
     DkVtxAttribState at[16];

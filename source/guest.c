@@ -230,6 +230,7 @@ static void live_report(Session *);
 #include "events.inc"
 #include "spu_threads.inc"
 #include "spurs.inc"
+#include "codec.h"
 #include "hle.inc"
 #include "display.inc"
 #include "pad.inc"

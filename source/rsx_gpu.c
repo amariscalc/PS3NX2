@@ -343,7 +343,6 @@ static RsxStatus draw(Rsx *s,const RsxDraw *in) {
     RsxSurface t;
     RsxStatus rc=rsx_surface(s,&t);
     if (rc) return rc;
-    if (R(0x374)&1) return rsx_unsupported(s,"logic operations",NULL);
     if (R(0x1828)!=0x1b02 || R(0x182c)!=0x1b02) return rsx_unsupported(s,"polygon mode",(uint32_t[]){R(0x1828),R(0x182c),0,0});
     if (!t.targets && !((R(0xa74)|R(0x328))&1)) return RSX_OK;
     if (in->primitive==1 && R(0x1ee8)&1) return software(s,in,"point sprites");
@@ -376,6 +375,7 @@ static RsxStatus draw(Rsx *s,const RsxDraw *in) {
     }
     if (!(d.vertex=program(s,s->vertex,&vk))) return software(s,in,"vertex program");
     if (!(d.fragment=program(s,s->fragment,&fk))) return software(s,in,"fragment program");
+    if (R(0x374)&1 && t.format!=11 && t.format!=12 && t.format!=13) d.logic=(uint8_t)(1+(R(0x378)&15));
     // Blending
     for (unsigned i=0;i<4;i++) if (t.targets>>i&1) {
         GpuBlend *b=d.blend+i;

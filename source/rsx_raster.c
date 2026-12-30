@@ -259,6 +259,21 @@ static void store_color(Draw *d,unsigned target,unsigned x,unsigned y,const floa
     float c[4];
     int normalized=t->format!=11 && t->format!=12 && t->format!=13;
     for (unsigned i=0;i<4;i++) c[i]=normalized?clamp01(in[i]):in[i];
+    if (R(0x374)&1 && normalized) { // glLogicOp on the stored bits, which replaces blending
+        uint8_t in_bits[16],old_bits[16];
+        blend=0;
+        rsx_pack_color(t->format,c,in_bits); memcpy(old_bits,p,t->bytes);
+        for (unsigned i=0;i<t->bytes;i++) {
+            unsigned a=in_bits[i],b=old_bits[i],op=R(0x378)&15,v=0;
+            if (op&1) v|=a&b;
+            if (op&2) v|=a&~b;
+            if (op&4) v|=~a&b;
+            if (op&8) v|=~a&~b;
+            in_bits[i]=(uint8_t)v;
+        }
+        if (mask==15) { memcpy(p,in_bits,t->bytes); if (t->format==5) p[0]=255; if (t->format==4) p[0]=0; return; }
+        rsx_unpack_color(t->format,in_bits,c);
+    }
     if (blend || mask!=15) {
         float old[4];
         rsx_unpack_color(t->format,p,old);
@@ -326,7 +341,7 @@ static RsxStatus triangle(Draw *d,const RsxVertex *v0,const RsxVertex *v1,const 
     if ((unsigned)top<d->rows[0]) d->rows[0]=(unsigned)top;
     if ((unsigned)bottom>d->rows[1]) d->rows[1]=(unsigned)bottom;
     const RsxSurface *t=&d->surface;
-    int opaque=t->targets==1 && !t->swizzled && (t->format==8 || t->format==5) && !(R(0x310)&1) && (R(0x324)&0x01010101)==0x01010101;
+    int opaque=t->targets==1 && !t->swizzled && (t->format==8 || t->format==5) && !((R(0x310)|R(0x374))&1) && (R(0x324)&0x01010101)==0x01010101;
     size_t registers=program->registers*sizeof(uint32_t[4]);
     // Interpolants as doubles, vertex by vertex
     D4 color[3][2],tex[3][10];
@@ -599,7 +614,6 @@ static RsxStatus draw(Rsx *s,const RsxDraw *in) {
     d->s=s;
     RsxStatus rc=rsx_surface(s,&d->surface);
     if (rc) return rc;
-    if (R(0x374)&1) return rsx_unsupported(s,"logic operations",NULL);
     if ((R(0x310)&1 || R(0x36c)&14) && !blend_supported(s)) return rsx_unsupported(s,"blend function",(uint32_t[]){R(0x314),R(0x318),R(0x320),0});
     if (R(0x1828)!=0x1b02 || R(0x182c)!=0x1b02) return rsx_unsupported(s,"polygon mode",(uint32_t[]){R(0x1828),R(0x182c),0,0});
     rsx_scissor(s,&d->surface,d->box);

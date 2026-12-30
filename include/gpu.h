@@ -27,6 +27,7 @@ typedef struct {
     uint8_t depth_test,depth_write,depth_function,depth_clamp,stencil_test,cull_front,cull_back,front_ccw,bias,count_samples;
     GpuStencil stencil[2];              // front, back
     GpuBlend blend[4];
+    uint8_t logic;                      // 0 off, otherwise 1 + operation in the order of glLogicOp, instead of blending
     float constant[4],bias_factor,bias_units,line_width;
 } GpuDraw;
 // One frame for the screen: a rendered image, or pixels in memory, scaled into a rectangle.
