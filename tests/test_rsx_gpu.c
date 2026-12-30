@@ -318,7 +318,7 @@ static int more(void *u) { (void)u; return direct_frames<110; }
 static void title(const char *path) {
     static GuestReport r[2];
     for (which=0;which<2;which++) {
-        GuestIO io={.present=present,.unbounded=1,.budget=2000000000,.gpu=which?vulkan:NULL};
+        GuestIO io={.storage="/tmp/ps3nx2-labs",.present=present,.unbounded=1,.budget=2000000000,.gpu=which?vulkan:NULL};
         shown[which]=0;
         guest_run_io(path,NULL,r+which,&io);
         if (r[which].rsx_error[0]) printf("  %s: %s\n",path,r[which].rsx_error);
@@ -326,10 +326,11 @@ static void title(const char *path) {
     }
     static GuestReport straight;
     for (int threads=0;threads<2;threads++) {
-        GuestIO io={.present=present,.frame=options,.poll=more,.unbounded=1,.budget=2000000000,.gpu=vulkan_screen,.rsx_thread=threads};
+        GuestIO io={.storage="/tmp/ps3nx2-labs",.present=present,.frame=options,.poll=more,.unbounded=1,.budget=2000000000,.gpu=vulkan_screen,.rsx_thread=threads};
         direct_frames=0; which=1; unsigned copies=shown[1];
         guest_run_io(path,NULL,&straight,&io);
         gpu_vulkan_screen=NULL;
+        if (direct_frames<=100 || shown[1]!=copies || straight.rsx_error[0]) printf("  %s (threads %d): %u direct, %u copied, %s %s\n",path,threads,direct_frames,shown[1]-copies,straight.rsx_error,straight.tty);
         assert(!straight.rsx_error[0] && direct_frames>100 && shown[1]==copies && screen_w==kept_w+16);
         for (unsigned i=0;i<8;i++) if (direct[i] && kept[1][i]) {
             unsigned over=0;
@@ -340,7 +341,7 @@ static void title(const char *path) {
         for (unsigned i=0;i<8;i++) { free(direct[i]); direct[i]=NULL; }
     }
     // Dynamic resolution under an impossible target: it has to go down and keep presenting
-    GuestIO io={.frame=options,.poll=more,.unbounded=1,.budget=2000000000,.gpu=vulkan_screen,.rsx_thread=1,.gpu_scale=100,.gpu_fps=20000};
+    GuestIO io={.storage="/tmp/ps3nx2-labs",.frame=options,.poll=more,.unbounded=1,.budget=2000000000,.gpu=vulkan_screen,.rsx_thread=1,.gpu_scale=100,.gpu_fps=20000};
     direct_frames=0; guest_run_io(path,NULL,&straight,&io); gpu_vulkan_screen=NULL;
     for (unsigned i=0;i<8;i++) { free(direct[i]); direct[i]=NULL; }
     assert(!straight.rsx_error[0] && direct_frames>100 && straight.scale_now<100 && straight.scale_changes>=2);

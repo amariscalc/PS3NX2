@@ -317,7 +317,7 @@ static void library(const Aurora *ui) {
     snprintf(shown,sizeof shown,"%s%s%s%s%s%s   %u / %u","Orden: ",library_sorts[ui->sort%SORTS],ui->favorites?"   Favoritos":"",ui->search[0]?"   Busca: ":"",ui->search,"",sel+1,n);
     text_right(RIGHT,122,620,shown,F_TEXT,QUIET);
     const Title *t=ui->titles+at[sel]; char line[640]; uint32_t color; const char *state=stage_name(ui->record+at[sel],&color);
-    soft(LEFT,516,RIGHT-LEFT,120,18,0);
+    soft(LEFT,500,RIGHT-LEFT,132,18,0);
     text(LEFT+24,526,600,t->title,F_HEAD,WHITE);
     text_right(RIGHT-24,526,260,state,F_BOLD,color);
     const Record *k=ui->record+at[sel];

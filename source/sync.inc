@@ -100,7 +100,7 @@ static void advance_idle(Session *s) {
     for (unsigned i=0;i<THREADS;i++) ready|=s->threads[i].state==READY;
     if (!ready && !spu_live(s)) {
         uint64_t first=next_deadline(s),now=guest_now(s);
-        if (first!=UINT64_MAX && first>now) {
+        if (first!=UINT64_MAX && first>now && (s->clock || !engine_active(s))) { // virtual time stands still while the RSX draws
             if (!s->clock) s->skipped_us+=first-now;
             else if (s->io->idle) s->io->idle(s->io->user,first-now>2000?2000:(uint32_t)(first-now));
         }

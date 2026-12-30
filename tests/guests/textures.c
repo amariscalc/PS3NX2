@@ -3,7 +3,7 @@
 // the color every tile must have, reads the screen back and compares.
 #include "tiles.h"
 enum { TEX=ASSETS+0x10000, SPACE=0x4000 };
-static u32 count,wrong; static struct { u32 color; const char *name; } expect[40];
+static u32 count,wrong,checked; static struct { u32 color; const char *name; } expect[40];
 static void load(u32 unit,u32 slot,u32 format,u32 dimension,u32 cube,u32 levels,u32 w,u32 h,u32 depth,u32 pitch,u32 wrap,u32 filter,u32 remap,u32 lod) {
     u32 v[8]={TEX+slot*SPACE,1|cube<<2|1<<3|dimension<<4|format<<8|levels<<16,wrap|wrap<<8|wrap<<16,1u<<31|lod<<19|0xfffu<<7,remap,filter<<16|(filter>2?2:filter)<<24,w<<16|h,0xff204060}; putn(0x1a00+32*unit,v,8); put1(0x1840+4*unit,depth<<20|pitch);
 }
@@ -33,7 +33,7 @@ int main(void) {
     { float *f=(float*)data(11); for (u32 i=0;i<16;i++) { f[4*i]=1; f[4*i+1]=.25f; f[4*i+2]=.5f; f[4*i+3]=2; } }                                                                         // four floats, alpha first
     { h=(u16*)data(12); for (u32 i=0;i<16;i++) { h[4*i]=0x3c00; h[4*i+1]=0x3400; h[4*i+2]=0x3800; h[4*i+3]=0x3a00; } }                                                                    // four halves
     t=(u32*)data(13); for (u32 z=0;z<4;z++) for (u32 i=0;i<16;i++) t[16*z+i]=0xff000000|(z*0x40)<<16|0x55;                                                                                  // volume
-    for (u32 frame=0;frame<30;frame++) {
+    for (u32 frame=0;frame<120;frame++) {
         count=0; frame_begin(0xff102030); tiles_program(); fp_use(SHADERS,0x40); attribute(0,ASSETS,32,4); attribute(1,ASSETS+16,32,4);
         const float u=5.5f/8,v=2.5f/8; const u32 plain=0xaae4;
         #define LINEAR(slot,format,bytes) load(0,slot,0xa0|(format),2,0,1,8,8,0,8*(bytes),3,1,plain,0)
@@ -61,10 +61,12 @@ int main(void) {
         load(0,12,0xba,2,0,1,4,4,0,32,3,1,plain,0); check("4 halves",0xbf8040,.4f,.4f,0);
         load(0,13,0xa5,3,0,1,4,4,4,16,3,1,plain,0); check("volume",0x800055,.4f,.4f,.6f);
         int buffer=settled(); CHECK(buffer>=0);
-        if (screen_at(buffer,4,4)!=0xff102030) { _sys_printf("TEXTURELAB %d tiles drawn, no access to the finished picture",(int)count); return 42; }
-        if (!frame) for (u32 k=0;k<count;k++) { u32 c=screen_at(buffer,140+(k%8)*142,125+(k/8)*152); if (!close_to(c,expect[k].color,2)) { ++wrong; _sys_printf("%s: %06x, expected %06x\n",expect[k].name,c&0xffffff,expect[k].color); } }
+        u32 seen=screen_at(buffer,4,4)==0xff102030; // the GPU may keep the picture to itself
+        if (!frame && seen) checked=1;
+        if (!frame && seen) for (u32 k=0;k<count;k++) { u32 c=screen_at(buffer,140+(k%8)*142,125+(k/8)*152); if (!close_to(c,expect[k].color,2)) { ++wrong; _sys_printf("%s: %06x, expected %06x\n",expect[k].name,c&0xffffff,expect[k].color); } }
     }
     CHECK(!wrong);
+    if (!checked) { _sys_printf("TEXTURELAB %d tiles drawn, no access to the finished picture",(int)count); return 42; }
     _sys_printf("TEXTURELAB %d tiles with the right color",(int)count);
     return 42;
 }

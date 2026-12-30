@@ -3,7 +3,7 @@
 // targets, blending, derivatives, projection, precision, loops, condition codes and the depth a program writes.
 #include "tiles.h"
 enum { TILES=28, SPOT=ASSETS+0x10000, TARGETS=0xe00000 };
-static u32 count,wrong; static struct { u32 color; const char *name; s32 most; } expect[TILES];
+static u32 count,wrong,checked; static struct { u32 color; const char *name; s32 most; } expect[TILES];
 static void check(const char *name,u32 color,const float *e) {
     u32 k=count++; expect[k].color=color; expect[k].name=name; expect[k].most=2; tile(60+(float)(k%7)*166,40+(float)(k/7)*165,150,150,e);
 }
@@ -14,7 +14,7 @@ static void use(void) { fp_use(SHADERS+at,0x40); }
 int main(void) {
     CHECK(graphics_start()); tiles_start();
     u32 *t=(u32*)local(SPOT); for (u32 i=0;i<64;i++) t[i]=i%8<4?0xff204060:0xffa0c0e0;
-    for (u32 frame=0;frame<30;frame++) {
+    for (u32 frame=0;frame<120;frame++) {
         count=0; at=0;
         // Three targets in one pass, later shown as textures
         target(TARGETS,64,64,256); put1(0x220,0x17); put1(0x218,TARGETS+0x4000); put1(0x21c,256); put1(0x18c,0xfeed0000); put1(0x288,TARGETS+0x8000); put1(0x280,256); put1(0x1b4,0xfeed0000); put1(0x284,256); put1(0x370,0xfff0);
@@ -62,10 +62,12 @@ int main(void) {
         begin(); fp(FEX2,1,1,0,0,0,FC,0,0); K(-1,0,0,0); fp(FLG2,1,2,0,0,0,FC,0,0); K(1.189207f,0,0,0); fp(FPOW,1,4,0,0,0,FC,SW(FC,YYYY),0); K(.5f,3,0,0); fp(FMOV,0,7,0,0,0,FT(1),0,0); ALPHA1; use(); check("ex2 lg2 pow",0x804020,0);
         begin(); fp(FSIN,1,1,0,0,0,FC,0,0); K(.5235988f,0,0,0); fp(FCOS,1,2,0,0,0,FC,0,0); K(1.0471976f,0,0,0); fp(FFRC,1,4,0,0,0,SW(FC,0),0,0); K(-1.75f,0,0,0); fp(FMOV,0,7,0,0,0,FT(1),0,0); ALPHA1; use(); check("sin cos frc",0x808040,0);
         int buffer=settled(); CHECK(buffer>=0 && count<=TILES);
-        if (screen_at(buffer,4,4)!=0xff102030) { _sys_printf("SHADERADVANCED %d tiles drawn, no access to the finished picture",(int)count); return 42; }
-        if (!frame) for (u32 k=0;k<count;k++) { u32 c=screen_at(buffer,136+(k%7)*166,116+(k/7)*165); if (!close_to(c,expect[k].color,expect[k].most)) { ++wrong; _sys_printf("%s: %06x, expected %06x\n",expect[k].name,c&0xffffff,expect[k].color); } }
+        u32 seen=screen_at(buffer,4,4)==0xff102030; // the GPU may keep the picture to itself
+        if (!frame && seen) checked=1;
+        if (!frame && seen) for (u32 k=0;k<count;k++) { u32 c=screen_at(buffer,136+(k%7)*166,116+(k/7)*165); if (!close_to(c,expect[k].color,expect[k].most)) { ++wrong; _sys_printf("%s: %06x, expected %06x\n",expect[k].name,c&0xffffff,expect[k].color); } }
     }
     CHECK(!wrong);
+    if (!checked) { _sys_printf("SHADERADVANCED %d tiles drawn, no access to the finished picture",(int)count); return 42; }
     _sys_printf("SHADERADVANCED %d results as computed by hand",(int)count);
     return 42;
 }

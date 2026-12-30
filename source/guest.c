@@ -169,6 +169,7 @@ static int audio_running(const Session *);
 static uint64_t audio_due(const Session *);
 static void rsx_events(Session *);
 static int rsx_pending(Session *);
+static int engine_active(Session *);
 static PpuStatus engine_poll(Session *);
 static int engine_active(Session *);
 static void engine_hold(Session *);
