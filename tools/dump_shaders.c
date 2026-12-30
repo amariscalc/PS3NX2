@@ -27,7 +27,7 @@ static int clear(GpuDevice *d,GpuImage *m,const unsigned b[4],unsigned k,const f
 static int draw(GpuDevice *d,const GpuDraw *x) { (void)d; (void)x; return 1; }
 static int finish(GpuDevice *d,uint64_t *s) { (void)d; (void)s; return 1; }
 static void destroy(GpuDevice *d) { (void)d; }
-static GpuDevice recorder={"recorder",0,image,image_free,upload,download,program,program_free,clear,draw,finish,destroy};
+static GpuDevice recorder={"recorder",0,image,image_free,upload,download,program,program_free,clear,draw,finish,.destroy=destroy};
 static GpuDevice *create(void) { return &recorder; }
 static int present(void *u,const uint8_t *p,unsigned w,unsigned h,unsigned pitch) { (void)u; (void)p; (void)w; (void)h; (void)pitch; return ++frames<most; }
 int main(int argc,char **argv) {
@@ -35,7 +35,7 @@ int main(int argc,char **argv) {
     folder=argv[1]; most=(unsigned)atoi(argv[2]);
     for (int i=3;i<argc;i++) {
         static GuestReport r;
-        GuestIO io={.present=present,.unbounded=1,.budget=2000000000,.gpu=create};
+        GuestIO io={.present=present,.unbounded=1,.budget=2000000000,.gpu=create,.storage="/tmp"};
         frames=0;
         const char *error=guest_run_io(argv[i],NULL,&r,&io);
         if (error || (!r.exited && !r.cancelled)) { fprintf(stderr,"%s: %s %s\n",argv[i],error?error:ppu_status(r.status),r.rsx_error); return 1; }

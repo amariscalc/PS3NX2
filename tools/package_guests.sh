@@ -41,5 +41,5 @@ gcc -std=c11 -D_DEFAULT_SOURCE -O2 -Iinclude tests/test_labs.c source/report.c $
 "$work/labs-test" "$work"/labs/*.elf
 gcc -std=c11 -D_DEFAULT_SOURCE -O2 -Iinclude tests/test_core40.c $core -lm -pthread -o "$work/verify"
 for file in CDEMO MEMORY LIBC; do "$work/verify" "$out/$file.ELF"; done
-gcc -std=c11 -D_DEFAULT_SOURCE -O2 -Iinclude tools/dump_shaders.c $core -lm -pthread -o "$work/dump"
+gcc -std=c11 -D_DEFAULT_SOURCE -O2 -Wall -Werror -Iinclude tools/dump_shaders.c $core -lm -pthread -o "$work/dump"
 "$work/dump" "$spirv" 45 "$out"/{SHADER,ARENA,PADS,MESH,TRIANGLE,PULSE,WIDE,QUADS,GAMEENGINE,GPUSTRESS,TEXTURELAB,SHADERADVANCED,SPUPARALLEL,AUDIOVIDEO}.ELF

@@ -179,6 +179,14 @@ if [[ ${ARM64:-1} == 1 ]] && command -v aarch64-linux-gnu-gcc >/dev/null && comm
     fi
 else echo "SKIP: AArch64 pass (install gcc/g++-aarch64-linux-gnu and qemu-user)"; fi
 
+# The tool that lists the shaders of the package
+if compgen -G "$tmp/labs/*.elf" >/dev/null; then
+    mkdir -p "$tmp/shaders"
+    "${CC:-cc}" "${cflags[@]}" tools/dump_shaders.c $(sed "s,[^ ]*,$tmp/portable/&.o,g" source/core.list) -lm -o "$tmp/dump-shaders"
+    "$tmp/dump-shaders" "$tmp/shaders" 20 "$tmp"/labs/{SHADER,GAMEENGINE,TEXTURELAB}.elf
+    compgen -G "$tmp/shaders/*.frag.spv" >/dev/null
+fi
+
 # The GPU backend against the reference rasterizer, on any Vulkan 1.3 driver such as lavapipe.
 if [[ -f /usr/include/vulkan/vulkan.h ]]; then
     objects=(); for unit in "${core[@]}"; do objects+=("$tmp/portable/$unit.o"); done
