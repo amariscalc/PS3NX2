@@ -180,7 +180,7 @@ static PpuStatus schedule(Session *s) {
         c->io=s->active?io:NULL;
         kernel_breathe(s);
         if (s->lanes && s->lanes->failure) { s->current=s->lanes->failed; return s->lanes->failure; }
-        s->yielded=0;
+        s->yielded=0; s->keeper=s->current;
         if (t->state==READY && !t->lane) for (uint64_t q=0;q<quantum && r->steps<s->budget;) {
             uint64_t left=quantum-q;
             if (left>s->budget-r->steps) left=s->budget-r->steps;
@@ -191,7 +191,7 @@ static PpuStatus schedule(Session *s) {
             s->slice_base=before;
             kernel_leave(s,1);
             PpuStatus rc=ppu_cache_run(s->cache,c,left);
-            kernel_enter(s);
+            kernel_enter(s); s->current=s->keeper;
             uint64_t ran=c->steps-before;
             s->slice=0;
             r->steps+=ran;
@@ -288,7 +288,7 @@ static PpuStatus schedule(Session *s) {
             c->reserved_bytes=0;
             ++r->switches;
         }
-        s->current=next;
+        s->current=s->keeper=next;
     }
     return PPU_BUDGET;
 }

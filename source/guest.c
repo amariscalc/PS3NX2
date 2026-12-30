@@ -151,7 +151,7 @@ typedef struct {
     uint8_t prepared[8]; unsigned prepared_next;
     uint32_t cmd_size,io_reserved,gcm_pointer;
     GuestThread *threads;
-    unsigned current,yielded;
+    unsigned current,yielded,keeper; // keeper: the thread of the emulation thread, current changes while lanes call services
     unsigned active; // live RawSPU contexts
     GuestReport *report;
     ExecImage image;
@@ -393,7 +393,7 @@ static PpuStatus lv2(Ppu *cpu) {
     // The handlers know the calling thread as s->current.
     kernel_enter(s);
     GuestThread *self=(GuestThread*)(void*)((char*)cpu-offsetof(GuestThread,cpu));
-    unsigned current=s->current; int yielded=s->yielded;
+    int yielded=s->yielded;
     if (s->lanes) { s->current=(unsigned)(self-s->threads); s->yielded=0; }
     uint32_t id=(uint32_t)cpu->gpr[11];
     GuestCall *t=r->trace+(r->calls++%TRACE);
@@ -403,7 +403,7 @@ static PpuStatus lv2(Ppu *cpu) {
     t->result=(uint32_t)cpu->gpr[3];
     if (s->lanes) {
         self->yield=s->yielded || self->state!=READY; // a lane then comes back under the lock
-        if (s->current==(unsigned)(self-s->threads)) s->current=current;
+        if (lane_self) s->current=s->keeper;
         if (lane_self) s->yielded=yielded;
     }
     kernel_leave(s,1);
@@ -472,6 +472,12 @@ static void live_report(Session *s) {
     r->spu_groups_running=0;
     for (unsigned i=0;s->spus && i<GROUPS;i++) if (s->spus->group[i] && s->spus->group[i]->state==G_RUNNING) {
         ++r->spu_groups_running;
+    }
+}
+static void thread_report(Session *s) {
+    GuestReport *r=s->report;
+    r->threads_alive=0; r->mfc_queued=0; r->spus_alive=0; // after everything stopped
+    for (unsigned i=0;s->spus && i<GROUPS;i++) if (s->spus->group[i] && s->spus->group[i]->state==G_RUNNING)
         for (unsigned k=0;k<s->spus->group[i]->count;k++) {
             Spu *u=s->spus->group[i]->thread[k]->spu;
             r->mfc_queued+=u->queued;
@@ -481,11 +487,6 @@ static void live_report(Session *s) {
             r->spu_state[n].events=u->event_ack_lr|u->event_tm; r->spu_state[n].mask=u->event_mask; r->spu_state[n].reservation=u->reserved?(uint32_t)u->reservation:0;
             r->spu_state[n].mail=u->in_count|u->out_full<<8|u->intr_full<<9; r->spu_state[n].queued=u->queued;
         }
-    }
-}
-static void thread_report(Session *s) {
-    GuestReport *r=s->report;
-    r->threads_alive=0;
     for (unsigned i=0;i<THREADS && r->threads_alive<64;i++) {
         const GuestThread *t=s->threads+i;
         if (t->state==UNUSED) continue;

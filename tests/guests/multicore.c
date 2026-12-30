@@ -9,7 +9,7 @@ extern s32 cellAudioCreateNotifyEventQueue(u32 *,u64 *),cellAudioSetNotifyEventQ
 enum { ITEMS=600, ROWS=128, POINTS=256, FRAMES=48 };
 static u32 lock[6] ALIGN(8),filled[2] ALIGN(8),emptied[2] ALIGN(8),ring[8]; static volatile u32 head,tail,stop,blocks;
 static u32 taken[2],sum[2]; static volatile u32 atomic_word ALIGN(128); static u32 pixels[ROWS*POINTS] ALIGN(128),job[32] ALIGN(128);
-static u32 semaphore,phases[4],barrier_count; static volatile u32 generation;
+static u32 semaphore[2],phases[4],barrier_count; static volatile u32 generation;
 // A bounded queue between two producers and two consumers
 static void producer(u64 k) {
     for (u32 i=0;i<ITEMS;i++) {
@@ -31,6 +31,7 @@ static void consumer(u64 k) {
     }
     sys_ppu_thread_exit(0);
 }
+// Two semaphores in turn: with one, a thread that is a round ahead could take the token of a slower one.
 // Four threads advance in step: nobody may see another phase than its own or the next
 static u32 torn;
 static void stepper(u64 k) {
@@ -40,8 +41,8 @@ static void stepper(u64 k) {
         u32 g=generation;
         if (__sync_add_and_fetch(&barrier_count,1)==4) {
             for (u32 q=0;q<4;q++) torn+=phases[q]!=i;
-            barrier_count=0; __asm__ volatile("lwsync":::"memory"); ++generation; lv2(94,semaphore,3,0,0,0,0);
-        } else { lv2(92,semaphore,0,0,0,0,0); torn+=generation==g; }
+            barrier_count=0; __asm__ volatile("lwsync":::"memory"); ++generation; lv2(94,semaphore[i&1],3,0,0,0,0);
+        } else { lv2(92,semaphore[i&1],0,0,0,0,0); torn+=generation==g; }
         __asm__ volatile("isync":::"memory");
     }
     sys_ppu_thread_exit(0);
@@ -59,7 +60,7 @@ int main(void) {
     for (u32 i=0;i<4;i++) descriptor(opd[i],body[i]);
     CHECK(graphics_start() && !lv2(169,6,0,0,0,0,0) && !sys_spu_image_import(&image,crunch,1));
     u32 mutex[4]={2,16,0,0}; CHECK(!sys_lwmutex_create(lock,mutex) && !sys_lwcond_create(filled,lock,mutex+2) && !sys_lwcond_create(emptied,lock,mutex+2));
-    static u32 sem_attr[8]={2,0x200}; CHECK(!lv2(90,(u64)&semaphore,(u64)sem_attr,0,8,0,0));
+    static u32 sem_attr[8]={2,0x200}; CHECK(!lv2(90,(u64)semaphore,(u64)sem_attr,0,8,0,0) && !lv2(90,(u64)(semaphore+1),(u64)sem_attr,0,8,0,0));
     // Everything starts together
     u64 id[9],v; u32 group,spu[4];
     struct { u32 size,name,type,container; } ga={sizeof name,EA(name),0,0}; struct { u32 name,length,option; } ta={EA(name),sizeof name,0};
@@ -82,7 +83,7 @@ int main(void) {
     stop=1; for (u32 i=2;i<9;i++) CHECK(!lv2(44,id[i],(u64)&v,0,0,0,0) && !v);
     CHECK(taken[0]+taken[1]==2*ITEMS && sum[0]+sum[1]==100000u*ITEMS+ITEMS*(ITEMS+1)); // nothing lost or doubled
     CHECK(atomic_word==800 && generation==200 && !torn);
-    CHECK(!lv2(91,semaphore,0,0,0,0,0) && !sys_lwcond_destroy(filled) && !sys_lwcond_destroy(emptied) && !sys_lwmutex_destroy(lock) && blocks);
+    CHECK(!lv2(91,semaphore[0],0,0,0,0,0) && !lv2(91,semaphore[1],0,0,0,0,0) && !sys_lwcond_destroy(filled) && !sys_lwcond_destroy(emptied) && !sys_lwmutex_destroy(lock) && blocks);
     _sys_printf("MULTICORE 9 PPU threads, 4 SPUs, %d frames, %d audio blocks, %d + %d items, 200 barriers",(int)frame,(int)blocks,(int)taken[0],(int)taken[1]);
     return 42;
 }

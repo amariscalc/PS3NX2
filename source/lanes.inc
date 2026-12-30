@@ -35,12 +35,14 @@ static void kernel_breathe(Session *s) { // lets waiting lanes in
     host_unlock(&l->kernel);
     for (unsigned n=0;n<200 && !__atomic_load_n(&l->kernel.owner,__ATOMIC_RELAXED) && __atomic_load_n(&l->kernel.want,__ATOMIC_RELAXED);n++) host_relax();
     host_lock(&l->kernel,LANE_TAG+lane_self);
+    s->current=s->keeper;
 }
 static void kernel_sleep(Session *s,uint32_t us,int idle) { // idle: the front end may do its own work meanwhile
     Lanes *l=s->lanes;
+    unsigned current=s->current; int yielded=s->yielded; // others run services meanwhile
     if (l) host_unlock(&l->kernel);
     if (idle && s->io && s->io->idle) s->io->idle(s->io->user,us); else platform_sleep(us);
-    if (l) host_lock(&l->kernel,LANE_TAG+lane_self);
+    if (l) { host_lock(&l->kernel,LANE_TAG+lane_self); s->current=current; s->yielded=yielded; }
 }
 // Guest memory is about to go away. The caller holds the kernel lock, so lanes inside of a service are harmless.
 static void lanes_hold(Session *s) {
@@ -59,7 +61,7 @@ static GuestThread *lane_pick(Session *s) {
     GuestThread *best=NULL;
     for (unsigned i=0;i<THREADS;i++) {
         GuestThread *t=s->threads+i;
-        if (t->state!=READY || t->lane || i==s->current) continue; // the emulation thread keeps the one it has
+        if (t->state!=READY || t->lane || i==s->keeper) continue; // the emulation thread keeps the one it has
         if (!best || t->priority<best->priority || (t->priority==best->priority && t->turn_at<best->turn_at)) best=t;
     }
     return best;
@@ -80,7 +82,7 @@ static void lane_work(void *user) {
             kernel_leave(s,1);
             PpuStatus rc=PPU_OK;
             // A thread keeps its lane while it computes. Services return here, so a parked one leaves at once.
-            for (unsigned q=0;q<4 && !rc && t->state==READY && !t->yield && !__atomic_load_n(&l->hold,__ATOMIC_SEQ_CST) && !__atomic_load_n(&l->quit,__ATOMIC_RELAXED);q++)
+            for (unsigned q=0;q<4 && !rc && !t->yield && !__atomic_load_n(&l->hold,__ATOMIC_SEQ_CST) && !__atomic_load_n(&l->quit,__ATOMIC_RELAXED);q++)
                 rc=ppu_cache_run(self->cache,&t->cpu,LANE_QUANTUM);
             kernel_enter(s);
             t->lane=0; t->cpu.reserved_bytes=0;

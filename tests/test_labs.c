@@ -35,7 +35,7 @@ int main(int argc,char **argv) {
     unsigned workers=getenv("SPU_WORKERS")?(unsigned)atoi(getenv("SPU_WORKERS")):0;
     for (int i=1;i<argc;i++) {
         static GuestReport r;
-        GuestIO io={.spu_workers=workers,.budget=400000000,.unbounded=1,.audio=audio,.present=present,.pad=strstr(argv[i],"PADS") || strstr(argv[i],"ARENA") || strstr(argv[i],"ENGINE")?pad:NULL,.rumble=rumble,.clock=strstr(argv[i],"AUDIO") || getenv("THREADS")?wall:NULL,.idle=nap,.storage="/tmp/ps3nx2-labs",.rsx_thread=getenv("THREADS")!=NULL,.audio_thread=getenv("THREADS")!=NULL,.firmware=getenv("FIRMWARE")!=NULL,.ppu_lanes=getenv("LANES")?(unsigned)atoi(getenv("LANES")):0};
+        GuestIO io={.spu_workers=workers,.budget=getenv("LANES")?UINT64_C(20000000000):400000000,.unbounded=1,.audio=audio,.present=present,.pad=strstr(argv[i],"PADS") || strstr(argv[i],"ARENA") || strstr(argv[i],"ENGINE")?pad:NULL,.rumble=rumble,.clock=strstr(argv[i],"AUDIO") || getenv("THREADS")?wall:NULL,.idle=nap,.storage="/tmp/ps3nx2-labs",.rsx_thread=getenv("THREADS")!=NULL,.audio_thread=getenv("THREADS")!=NULL,.firmware=getenv("FIRMWARE")!=NULL,.ppu_lanes=getenv("LANES")?(unsigned)atoi(getenv("LANES")):0};
         polls=0; last=strstr(argv[i],"ENGINE")?110:40; game=last==110 || strstr(argv[i],"ARENA");
         const char *error=guest_run_io(argv[i],"/tmp",&r,&io);
         // Programs that measure real time fail when the computer that runs the test is busy
