@@ -68,6 +68,12 @@ TABLE = {
     cellSpursGetTasksetId cellSpursLookUpTasksetAddress cellSpursCreateTask _cellSpursSendSignal
     _cellSpursEventFlagInitialize cellSpursEventFlagAttachLv2EventQueue cellSpursEventFlagDetachLv2EventQueue cellSpursEventFlagSet cellSpursEventFlagClear cellSpursEventFlagWait cellSpursEventFlagTryWait
     cellSpursEventFlagGetDirection cellSpursEventFlagGetClearMode"""),
+"mempool@sysPrxForUser": auto("sys_mempool_create sys_mempool_destroy sys_mempool_free_block sys_mempool_get_count sys_mempool_allocate_block sys_mempool_try_allocate_block"),
+"cellL10n": auto("""UTF8stoUTF16s UTF8stoUTF32s UTF8stoUCS2s UTF16stoUTF8s UTF16stoUTF32s UTF16stoUCS2s UTF32stoUTF8s UTF32stoUTF16s UTF32stoUCS2s UCS2stoUTF8s UCS2stoUTF16s UCS2stoUTF32s
+    UTF8toUTF16 UTF8toUTF32 UTF8toUCS2 UTF16toUTF8 UTF16toUTF32 UTF16toUCS2 UTF32toUTF8 UTF32toUTF16 UTF32toUCS2 UCS2toUTF8 UCS2toUTF16 UCS2toUTF32"""),
+"cellUserInfo": auto("cellUserInfoGetStat cellUserInfoGetList"),
+"bgm@cellSysutil": auto("""cellSysutilGetSystemParamString cellSysutilEnableBgmPlayback cellSysutilEnableBgmPlaybackEx cellSysutilDisableBgmPlayback cellSysutilDisableBgmPlaybackEx
+    cellSysutilGetBgmPlaybackStatus cellSysutilGetBgmPlaybackStatus2 cellSysutilSetBgmPlaybackExtraParam"""),
 "cellNetCtl": auto("cellNetCtlInit cellNetCtlTerm cellNetCtlGetState cellNetCtlGetInfo cellNetCtlAddHandler cellNetCtlDelHandler"),
 }
 # Entries that existed before the generator. They pin the algorithm and the names.
@@ -84,6 +90,8 @@ PARTIAL = {
 **{n:"disc titles only, no installed data or patches" for n in ("cellGameBootCheck","cellGamePatchCheck","cellGameDataCheck","cellGameContentPermit","cellGameGetSizeKB")},
 **{n:"the console always reports offline" for n in ("cellNetCtlGetState","cellNetCtlGetInfo","cellNetCtlAddHandler","cellNetCtlDelHandler")},
 **{n:"progress is accepted but not drawn" for n in ("cellMsgDialogProgressBarSetMsg","cellMsgDialogProgressBarInc","cellMsgDialogProgressBarReset")},
+**{n:"one user, named PS3NX2" for n in ("cellUserInfoGetStat","cellUserInfoGetList","cellSysutilGetSystemParamString")},
+**{n:"no music player runs behind the title" for n in "cellSysutilEnableBgmPlayback cellSysutilEnableBgmPlaybackEx cellSysutilDisableBgmPlayback cellSysutilDisableBgmPlaybackEx cellSysutilGetBgmPlaybackStatus cellSysutilGetBgmPlaybackStatus2 cellSysutilSetBgmPlaybackExtraParam".split()},
 **{n:"devices are reported as absent" for n in ("cellKbGetInfo","cellMouseGetInfo")},
 "cellPngDecOpen":"allocation callbacks are not called","cellJpgDecOpen":"allocation callbacks are not called","cellPngDecSetParameter":"8 bits per channel","cellJpgDecSetParameter":"no reduced decoding",
 "cellSpursJobGuardInitialize":"requestSpuCount is recorded only","cellSpursJobSetMaxGrab":"jobs are taken one at a time","cellSpursCreateJobChain":"host job manager with its own local store layout, no label commands","cellSpursCreateJobChainWithAttribute":"host job manager with its own local store layout, no label commands",
@@ -143,7 +151,7 @@ if __name__ == "__main__":
     (include/"hle_ids.inc").write_text("\n".join(ids) + "\n")
     extra,total = list(head),0
     for module,items in names().items():
-        have={n for n,_ in TABLE.get(module,[])}
+        have={n for rows in TABLE.values() for n,_ in rows}
         rows=[n for n in items if n not in have]
         if not rows: continue
         extra.append(f'MODULE("{module}")')

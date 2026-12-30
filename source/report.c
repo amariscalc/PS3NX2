@@ -37,6 +37,7 @@ void report_write(FILE *f,const GuestReport *r,const char *error) {
     fprintf(f,"imports=%u host=%u deferred=%u unresolved_variables=%u prx_loaded=%u\n",
         r->imports,r->hle_imports,r->deferred,r->unresolved_variables,r->modules);
     fprintf(f,"prx_path=%s prx_error=%s\n",or_none(r->module_path),or_none(r->module_error));
+    if (*r->system_modules) fprintf(f,"system_modules: %s\n",r->system_modules);
     fprintf(f,"missing_module=%s missing_nid=%08X missing_name=%s return_pc=%08X\n",or_none(r->missing_module),(unsigned)r->missing_nid,
         r->missing_nid?or_none(hle_name(r->missing_module,r->missing_nid)):"none",(unsigned)r->missing_lr);
     if (r->missing_count) fprintf(f,"unprovided imports: %u\n",r->missing_count);
@@ -103,7 +104,7 @@ void report_json(FILE *f,const GuestReport *r,const char *error,const ReportCont
     fprintf(f,"\"exited\":%s,\"cancelled\":%s,\"hung\":%s,",r->exited?"true":"false",r->cancelled?"true":"false",r->hung?"true":"false");
     N("exit_code",r->exit_code); N("elapsed_us",r->elapsed_us);
     fputs("\n\"loader\":{",f); N("entry",r->entry); N("toc",r->toc); N("sdk",r->sdk); N("imports",r->imports); N("host_functions",r->hle_imports); N("modules",r->modules); N("unresolved_variables",r->unresolved_variables);
-    field(f,"module_error",r->module_error);
+    field(f,"module_error",r->module_error); field(f,"system_modules",r->system_modules);
     fputs("\"missing\":[",f);
     for (unsigned i=0;i<r->missing_count && i<MISSING;i++) {
         fprintf(f,"%s\n{",i?",":""); field(f,"module",r->missing[i].module); fprintf(f,"\"nid\":\"%08X\",",(unsigned)r->missing[i].nid); field(f,"name",hle_name(r->missing[i].module,r->missing[i].nid));

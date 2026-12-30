@@ -34,5 +34,7 @@ lab GPUSTRESS tests/guests/gpustress.c
 lab AUDIOVIDEO tests/guests/av.c
 lab MEMORYPRESSURE tests/guests/pressure.c crunch="$out/obj/crunch.bin"
 lab AUDIOSYNC tests/guests/audio.c
+lab LIBRARIES tests/guests/library.c
+lab MODULES tests/guests/modules.c
 lab PADS tests/guests/pad.c
 echo "Built $(ls "$out"/*.elf | wc -l) guest laboratories"

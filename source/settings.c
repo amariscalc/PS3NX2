@@ -11,7 +11,7 @@ LIST(sharp,"0 %","25 %","50 %","75 %","100 %"); NUMBERS(sharp_n,0,25,50,75,100);
 LIST(res,"360p","480p","540p","720p","900p","1080p"); NUMBERS(res_n,50,67,75,100,125,150); LIST(filter,"Sin filtro","Bilineal","FSR 1 por CPU"); LIST(vram,"64 MiB","128 MiB","256 MiB"); NUMBERS(vram_n,64,128,256);
 LIST(volume,"Silencio","25 %","50 %","75 %","100 %","125 %"); NUMBERS(volume_n,1,25,50,75,100,125); LIST(latency,"Baja (3 bloques)","Media (5 bloques)","Alta (8 bloques)"); NUMBERS(latency_n,3,5,8);
 LIST(zone,"0 %","5 %","12 %","20 %","30 %"); NUMBERS(zone_n,0,5,12,20,30); LIST(onoff,"No","Sí"); LIST(layout,"Posición PlayStation","Letras de Nintendo","Personalizada"); LIST(overlay,"No","FPS","Completa");
-LIST(dog,"Nunca","10 s","20 s","60 s"); NUMBERS(dog_n,0,10,20,60); LIST(log,"Al detenerse","Siempre con JSON");
+LIST(modules,"Propios","Tu firmware"); LIST(dog,"Nunca","10 s","20 s","60 s"); NUMBERS(dog_n,0,10,20,60); LIST(log,"Al detenerse","Siempre con JSON");
 const SettingInfo setting_info[SET_COUNT]={
     {"mode","Perfil","Ajusta hilos, resolución, presentación e información a la vez",5,profile,NULL,1},
     {"ppu","Motor PPU","El intérprete sirve para comparar resultados",2,ppu,NULL,0},
@@ -31,6 +31,7 @@ const SettingInfo setting_info[SET_COUNT]={
     {"rumble","Vibración","",2,onoff,NULL,1},
     {"layout","Botones","Posición: B es Cruz y A es Círculo",3,layout,NULL,0},
     {"overlay","Información en pantalla","Durante la ejecución",3,overlay,NULL,0},
+    {"modules","Módulos de sistema","Tu firmware: usa las PRX descifradas de tu consola que haya en dev_flash",2,modules,NULL,0},
     {"watchdog","Detectar bloqueos","Detiene un título sin actividad y vuelve aquí",4,dog,dog_n,2},
     {"log","Informe","last-run.txt y last-run.json",2,log,NULL,1},
 };

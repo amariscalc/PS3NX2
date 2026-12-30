@@ -9,7 +9,7 @@ static uint32_t twenty(void) { return 20; }
 static uint32_t (*const functions[])(void)={ten,twenty};
 static const char *const names[]={"PS3","NX2","ABC"};
 int start_body(uint32_t args,const uint32_t *argp) {
-    module_counter=args+*argp+1;
+    module_counter=args+(argp?*argp:0)+1;
     for (unsigned i=0;i<2;i++) base+=functions[i]();
     return 0;
 }

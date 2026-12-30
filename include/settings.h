@@ -3,7 +3,7 @@
 #pragma once
 #include <stddef.h>
 #include <stdint.h>
-enum { SET_PROFILE, SET_PPU, SET_SPU, SET_THREADS, SET_GRAPHICS, SET_PRESENT, SET_BUFFERS, SET_RESOLUTION, SET_DYNAMIC, SET_FILTER, SET_SHARPNESS, SET_VRAM, SET_VOLUME, SET_LATENCY, SET_DEADZONE, SET_RUMBLE, SET_LAYOUT, SET_OVERLAY, SET_WATCHDOG, SET_LOG, SET_COUNT };
+enum { SET_PROFILE, SET_PPU, SET_SPU, SET_THREADS, SET_GRAPHICS, SET_PRESENT, SET_BUFFERS, SET_RESOLUTION, SET_DYNAMIC, SET_FILTER, SET_SHARPNESS, SET_VRAM, SET_VOLUME, SET_LATENCY, SET_DEADZONE, SET_RUMBLE, SET_LAYOUT, SET_OVERLAY, SET_MODULES, SET_WATCHDOG, SET_LOG, SET_COUNT };
 typedef struct { uint8_t value[SET_COUNT]; uint8_t map[12]; } Settings; // map: source button of each PS3 button
 typedef struct { const char *key,*label,*help; unsigned count; const char *const *names; const uint16_t *numbers; unsigned standard; } SettingInfo;
 extern const SettingInfo setting_info[SET_COUNT];

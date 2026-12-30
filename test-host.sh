@@ -4,6 +4,7 @@
 #   ARM64=0        skip the AArch64 pass (needs a cross compiler and qemu-aarch64)
 #   SPU_ORACLE=dir RPCS3 tree with 3rdparty/asmjit, to compare the SPU with RPCS3's interpreter
 #   VK_ICD_FILENAMES=json  Vulkan driver for the GPU backend comparison
+#   SANITIZE=0     skip the runs under AddressSanitizer, UBSan and ThreadSanitizer
 #   ORACLE=0       skip the PowerPC differential (needs a cross compiler and qemu-ppc64)
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")"
@@ -46,13 +47,20 @@ program() {
         "$cxx" "${objects[@]}" "$@" -lm -o "$dir/$name"
     else "$cc" "${objects[@]}" "$@" -lm -o "$dir/$name"; fi
 }
+threads_check() { # empty variables would count as zero
+    local run=$1 dir=$2; shift 2
+    [[ -n $ROUNDS ]] || unset ROUNDS
+    [[ -n $LIMIT ]] || unset LIMIT
+    ${ROUNDS:+env ROUNDS=$ROUNDS LIMIT=$LIMIT} $run "$dir/test_threads" "$@"
+}
 # suite <directory> <cc> <c++> <rpcs3 0/1> <runner or ""> [extra flags]
 suite() {
     local dir=$1 cc=$2 cxx=$3 full=$4 run=$5; shift 5
     local b=("$dir" "$cc" "$cxx" "$full")
     build "${b[@]}" "$@"
     for name in test_ppu test_platform test_jit test_ppu_jit test_labs test_guest test_core40 test_catalog test_iso test_imports test_display \
-                test_triangle test_audio test_sync test_pulse test_mesh test_layout test_runtime; do
+                test_triangle test_audio test_sync test_pulse test_mesh test_layout test_runtime \
+                test_threads test_half test_audio_sink test_upscale test_library; do
         program "${b[@]}" "$name" "$@"
     done
     local g="$dir/guest" ; mkdir -p "$g"
@@ -116,9 +124,21 @@ suite() {
     $run "$dir/test_spu_jit"
     if compgen -G "$tmp/labs/*.elf" >/dev/null; then
         local labs=("$tmp"/labs/*.elf)
-        if [[ -n $run ]]; then labs=("${labs[@]/*AUDIOSYNC.elf/}"); fi # real time, too slow under QEMU
+        if [[ -n $run ]]; then for slow in AUDIOSYNC AUDIOVIDEO GPUSTRESS; do labs=("${labs[@]/*$slow.elf/}"); done; fi # real time or long, too slow under QEMU
         $run "$dir/test_labs" ${labs[@]}
+        if [[ -f "$tmp/ppc/disc/PS3_GAME/USRDIR/MODULE.PRX" ]]; then # a module in the user's dev_flash takes the place of the host's
+            mkdir -p /tmp/ps3nx2-labs/dev_flash/sys/external
+            python3 -B tools/fake_module.py "$tmp/ppc/disc/PS3_GAME/USRDIR/MODULE.PRX" /tmp/ps3nx2-labs/dev_flash/sys/external/libl10n.sprx cellL10n UCS2toUTF8
+            FIRMWARE=1 $run "$dir/test_labs" "$tmp/labs/MODULES.elf" | tee "$tmp/modules"; grep -q "text from the firmware" "$tmp/modules"
+        fi
+        # The same programs with workers, RSX thread and audio thread: every frame and every result as in the serial run
+        if [[ -z $run ]]; then SPU_WORKERS=3 THREADS=1 "$dir/test_labs" ${labs[@]}; fi
+        ROUNDS=${run:+1} LIMIT=${run:+12} threads_check "$run" "$dir" "$tmp"/labs/{CELL,SPURS,SPURSJOBS,SHADER,MEMSTRESS}.elf "$g"/{mesh,DISPLAY,QUADS,PULSE}.*
     fi
+    $run "$dir/test_half"
+    $run "$dir/test_audio_sink"
+    $run "$dir/test_upscale"
+    $run "$dir/test_library" "$g"
     if [[ $full == 1 ]]; then
         python3 -B tests/check_opcodes.py "$upstream"
         "$cxx" -std=gnu++23 -O2 -Iinclude "$@" tests/test_rpcs3_fields.cpp \
@@ -166,9 +186,24 @@ if [[ -f /usr/include/vulkan/vulkan.h ]]; then
     g="$tmp/portable/guest" rc=0
     if command -v spirv-val >/dev/null; then mkdir -p "$tmp/spirv"; export SPIRV_VAL="$tmp/spirv"; fi
     python3 tools/display_demo.py "$g/triangle.elf" --triangle
-    "$tmp/rsx-gpu" "$g"/{triangle,mesh}.elf "$g"/{PULSE,QUADS}.ELF $(compgen -G "$tmp/labs/[AS][RH]*.elf") || rc=$?
+    "$tmp/rsx-gpu" "$g"/{triangle,mesh}.elf "$g"/{PULSE,QUADS}.ELF $(compgen -G "$tmp/labs/[AS][RH]*.elf") "$tmp"/labs/TEXTURELAB.elf || rc=$?
     [[ $rc == 0 || $rc == 77 ]] || exit "$rc"
 else echo "SKIP: GPU backend comparison (install libvulkan-dev and a Vulkan driver)"; fi
+
+# Sanitizers: damaged input of every format, and the threads of the emulator. Races between threads of a guest
+# program on its own memory are part of what is emulated and listed in tests/tsan.supp.
+if [[ ${SANITIZE:-1} == 1 ]] && compgen -G "$tmp/labs/*.elf" >/dev/null; then
+    checked() { # <directory> <flags> <test>
+        mkdir -p "$1"
+        local objects=()
+        for unit in "${core[@]}" catalog report library platform_probe; do "${CC:-cc}" -std=c11 -ffp-contract=off -D_DEFAULT_SOURCE -O1 -g -w -Iinclude $2 -c "source/$unit.c" -o "$1/$unit.o"; objects+=("$1/$unit.o"); done
+        "${CC:-cc}" -std=c11 -D_DEFAULT_SOURCE -O1 -g -w -Iinclude -Itests $2 "tests/$3.c" "${objects[@]}" -lm -o "$1/$3"
+    }
+    checked "$tmp/asan" "-fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-sanitize=alignment" test_fuzz
+    ROUNDS=${FUZZ_ROUNDS:-25} "$tmp/asan/test_fuzz" "$tmp/asan" "$tmp"/labs/{SPURSJOBS,TEXTURELAB,SAVEDATA,CELL}.elf "$tmp/labs/obj/picture.png" tests/guests/picture.jpg $(compgen -G "$tmp/ppc/*.iso" || true)
+    checked "$tmp/tsan" "-fsanitize=thread" test_threads
+    ROUNDS=2 LIMIT=4 TSAN_OPTIONS="suppressions=tests/tsan.supp halt_on_error=1" "$tmp/tsan/test_threads" "$tmp"/labs/{CELL,SPURS,SPURSJOBS,SHADER}.elf
+else echo "SKIP: sanitizers"; fi
 
 # Host-only pieces: adapters, UI previews and mocked services.
 if [[ -f third_party/drako3d/include/drako3d.h ]]; then
@@ -187,7 +222,7 @@ else echo "SKIP: UAM2 source not initialized"; fi
 python3 -B tests/test_pack.py
 "${CC:-cc}" "${cflags[@]}" -DPS3NX2_VERSION='"preview"' -DPS3NX2_DRAKO3D -DPS3NX2_SHADERS \
     source/aurora.c tests/preview_aurora.c $(sed "s,[^ ]*,$tmp/portable/&.o,g" source/core.list) "$tmp"/portable/{catalog,report,library}.o -lm -o "$tmp/preview"
-for frame in "1 0" "2.2 0" "2.9 0" "4 0" "4 1" "4 101" "4 72" "4 3" "4 13" "4 23" "4 33" "4 43" "4 53" "4 4" "4 5"; do
+for frame in "1 0" "2.2 0" "2.9 0" "4 0" "4 1" "4 101" "4 72" "4 3" "4 13" "4 23" "4 33" "4 43" "4 53" "4 63" "4 4" "4 5"; do
     "$tmp/preview" $frame "" "$tmp/portable/guest/MEMORY.ELF" > "$tmp/frame"
     test "$(wc -c < "$tmp/frame")" -eq 8294400
 done

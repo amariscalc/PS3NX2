@@ -65,7 +65,11 @@ int main(int argc, char **argv) {
         step(&a,0x7d0039ad);
         assert(a.cr==0x02345678 && mem[256]==0x81);
         step(&a,0x7d003828); // lwarx
-        step(&a,0x90070008); // stw into same reservation line
+        step(&a,0x90070008); // stw into the same line: a processor's own stores do not end its reservation
+        step(&a,0x7d00392d);
+        assert(a.cr==0x22345678);
+        step(&a,0x7d003828);
+        mem[259]^=1;           // another agent changes the word
         step(&a,0x7d00392d);
         assert(a.cr==0x02345678);
         step(&a,0x7d003828);

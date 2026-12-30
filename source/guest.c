@@ -32,6 +32,8 @@ typedef struct { uint64_t lr,sp,toc; unsigned kind; uint32_t arg,extra; } Callba
 typedef struct { uint32_t base,size; int used,first; } HeapBlock;
 typedef struct { uint32_t base,size,container; } Allocation;
 typedef struct { uint32_t id,size,used; } Container;
+enum { POOLS=32, SYSTEM_MODULES=64 };
+typedef struct { uint32_t id,chunk,size,block,count,available; uint32_t *list; } MemoryPool;
 typedef struct { uint32_t id,size,align,views; uint8_t *host; } SharedBlock;
 typedef struct { int state,ring; uint32_t channels,blocks,position; float level; uint64_t tag,stamp; } AudioPort; // 1 ready, 2 running
 typedef struct { uint32_t opd,argument; } Interrupt;
@@ -96,6 +98,8 @@ typedef struct {
     GuestTimer timers[TIMERS];
     Container containers[CONTAINERS];
     SharedBlock shared[SHARED];
+    MemoryPool pools[POOLS];
+    int music_allowed;
     uint8_t area[16];
     HeapBlock *heap;
     unsigned heap_count,heap_capacity;
@@ -125,7 +129,7 @@ typedef struct {
     size_t sfo_size;
     uint32_t return_veneer,exit_veneer;
     uint32_t tls_address,tls_file,tls_size;
-    uint32_t system_module[32],sysutil[4];
+    uint32_t system_module[SYSTEM_MODULES],sysutil[4];
     uint8_t video_mode;
     const GuestIO *io;
     uint64_t (*clock)(void *);        // NULL: virtual time
@@ -210,6 +214,7 @@ static void live_report(Session *);
 #include "savedata.inc"
 #include "sync_library.inc"
 #include "images.inc"
+#include "unicode.inc"
 
 static PpuStatus process_call(Ppu *c,Session *s) {
     uint64_t *g=c->gpr,a=g[3],b=g[4];
@@ -296,6 +301,9 @@ static PpuStatus library_call(Ppu *c,Session *s,unsigned id) {
     if (IN(CELLSPURS)) { crew_hold(s); PpuStatus rc=spurs_call(c,s); if (s->crew) crew_alert(s->crew); crew_release(s); return rc; }
     if (IN(CELLSYNC)) return sync_library(c,s);
     if (IN(CELLSAVEDATA)) return save_call(c,s);
+    if (IN(CELLL10N)) return text_call(c);
+    if (IN(MEMPOOL)) return pool_call(c,s);
+    if (IN(CELLUSERINFO) || IN(BGM)) return user_call(c,s);
     if (IN(CELLPNGDEC) || IN(CELLJPGDEC)) return picture_call(c,s);
     if (IN(CELLNETCTL)) return network_call(c,s);
     if (id>=H_CELLVIDEOOUTGETCONFIGURATION && id<=H_CELLAUDIOOUTCONFIGURE) return output_call(c,s);
@@ -580,6 +588,7 @@ done:
         loader_release(&session->link);
         ppu_cache_destroy(session->cache);
         for (unsigned i=0;i<SHARED;i++) free(session->shared[i].host);
+        for (unsigned i=0;i<POOLS;i++) free(session->pools[i].list);
         guest_map_destroy(session->map);
         free(session->threads);
         free(session->heap);

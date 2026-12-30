@@ -48,6 +48,7 @@ typedef struct {
     uint32_t sdk;
     char module_path[128];
     const char *module_error;
+    char system_modules[400]; // what each requested system module came from
     // State at the stop, plus the last service calls
     int cancelled;
     int hung;                      // stopped by the watchdog

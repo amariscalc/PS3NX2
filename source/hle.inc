@@ -332,13 +332,20 @@ static PpuStatus module_call(Ppu *c,Session *s) {
     return guest_call(c,s,entry,CB_MODULE,result,m->id);
 }
 
-// cellSysmodule identifiers whose services PS3NX2 provides on the host. Other
-// libraries are real PRX files and must exist under dev_flash.
-static const struct { uint16_t id; const char *file; } system_modules[]={
-    {0x0e,NULL},{0x10,NULL},{0x11,NULL},{0x15,NULL},{0x17,NULL},
-    {0x00,"libnet"},{0x09,"librtc"},{0x0a,"libsre"},{0x0b,"libovis"},{0x0c,"libsheap"},{0x0d,"libsync"},
-    {0x0f,"libjpgdec"},{0x16,"libsysutil_np"},{0x18,"libpngdec"},{0x19,"libfont"},{0x1a,"libfontFT"},
-    {0x1d,"libsail"},{0x1e,"libl10n"},{0x1f,"libresc"},{0x43,"libfiber"},{0x55,"libsync2"}};
+// cellSysmodule identifiers. PS3NX2 provides the ones marked host itself. The others are real PRX files, and
+// the user's own decrypted copy under dev_flash may also replace a host one. Nothing pretends to be loaded.
+static const struct { uint8_t id,host; const char *file; } system_modules[]={
+    {0x0e,1,NULL},{0x10,1,NULL},{0x11,1,NULL},{0x14,1,NULL},{0x15,1,NULL},{0x17,1,NULL},{0x32,1,NULL},{0x33,1,NULL},{0x3e,1,NULL},
+    {0x09,1,"librtc"},{0x0a,1,"libsre"},{0x0d,1,"libsync"},{0x0f,1,"libjpgdec"},{0x18,1,"libpngdec"},{0x1e,1,"libl10n"},
+    {0x00,0,"libnet"},{0x01,0,"libhttp"},{0x03,0,"libssl"},{0x05,0,"libvdec"},{0x06,0,"libadec"},{0x07,0,"libdmux"},{0x08,0,"libvpost"},{0x0b,0,"libovis"},{0x0c,0,"libsheap"},
+    {0x12,0,"libpamf"},{0x13,0,"libatrac3plus"},{0x16,0,"libsysutil_np"},{0x19,0,"libfont"},{0x1a,0,"libfontFT"},{0x1b,0,"libfreetype"},{0x1c,0,"libusbd"},{0x1d,0,"libsail"},{0x1f,0,"libresc"},
+    {0x20,0,"libdaisy"},{0x21,0,"libkey2char"},{0x22,0,"libmic"},{0x23,0,"libcamera"},{0x3d,0,"libjpgenc"},{0x43,0,"libfiber"},{0x46,0,"libvoice"},{0x50,0,"libspurs_jq"},{0x52,0,"libpngenc"},
+    {0x55,0,"libsync2"},{0x57,0,"librudp"},{0x5a,0,"libgem"}};
+_Static_assert(sizeof system_modules/sizeof *system_modules<=SYSTEM_MODULES,"room for the state of every module");
+static void module_note(GuestReport *r,const char *name,const char *from) {
+    size_t n=strlen(r->system_modules);
+    snprintf(r->system_modules+n,sizeof r->system_modules-n,"%s%s=%s",n?" ":"",name,from);
+}
 static PpuStatus sysmodule_call(Ppu *c,Session *s) {
     uint64_t *g=c->gpr;
     if (g[11]==H_CELLSYSMODULEINITIALIZE || g[11]==H_CELLSYSMODULEFINALIZE) return reply(c,0);
@@ -353,10 +360,14 @@ static PpuStatus sysmodule_call(Ppu *c,Session *s) {
             return reply(c,0);
         }
         if (*loaded) return reply(c,SYSMODULE_DUPLICATED);
-        if (!system_modules[i].file) { *loaded=1; return reply(c,0); }
-        char path[96];
+        char path[96],name[12];
+        snprintf(name,sizeof name,"0x%02x",system_modules[i].id);
+        const char *label=system_modules[i].file?system_modules[i].file:name;
+        if (!system_modules[i].file || (system_modules[i].host && !(s->io && s->io->firmware))) { *loaded=1; module_note(s->report,label,"host"); return reply(c,0); }
         snprintf(path,sizeof path,"/dev_flash/sys/external/%s.sprx",system_modules[i].file);
         uint32_t id=load_module(c,s,path);
+        if (id>>31 && system_modules[i].host) { *loaded=1; module_note(s->report,label,"host"); s->report->module_error=NULL; return reply(c,0); }
+        module_note(s->report,label,id>>31?"missing":"firmware");
         if (id>>31) {
             // Name the library a title needs instead of pretending it loaded.
             snprintf(s->report->module_path,sizeof s->report->module_path,"%s",path);

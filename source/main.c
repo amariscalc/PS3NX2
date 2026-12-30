@@ -381,7 +381,7 @@ static void boot_title(void) {
         .gpu=active.value[SET_GRAPHICS]?NULL:make_gpu,.frame=active.value[SET_GRAPHICS] || active.value[SET_PRESENT] || active.value[SET_FILTER]==2?NULL:next_frame,
         .spu_workers=settings_workers(&active,platform_cores()),.rsx_thread=active.value[SET_THREADS]!=0,.audio_thread=active.value[SET_THREADS]!=0,.gpu_fps=settings_number(&active,SET_DYNAMIC),.gpu_scale=settings_number(&active,SET_RESOLUTION),
         .ppu_interpreter=active.value[SET_PPU],.spu_interpreter=active.value[SET_SPU],.watchdog_us=(uint64_t)settings_number(&active,SET_WATCHDOG)*1000000,
-        .volume=settings_number(&active,SET_VOLUME),.vram=settings_number(&active,SET_VRAM)<<20};
+        .volume=settings_number(&active,SET_VOLUME),.vram=settings_number(&active,SET_VRAM)<<20,.firmware=active.value[SET_MODULES]};
     audio_pages=settings_number(&active,SET_LATENCY);
     activity("En ejecución. Mantén  -  y  +  para volver a Aurora.");
     show(4.0);
