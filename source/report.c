@@ -73,7 +73,7 @@ void report_write(FILE *f,const GuestReport *r,const char *error) {
     }
     fprintf(f,"frames=%u size=%ux%u pad_reads=%u audio_blocks=%u files=%u file_bytes=%u\n",
         r->frames,r->width,r->height,r->polls,r->audio_blocks,r->opens,r->bytes);
-    fprintf(f,"audio_dropped_blocks=%u audio_clipped=%u rumbles=%u dialogs=%u socket_calls=%u\n",r->audio_underruns,r->audio_clipped,r->rumbles,r->dialogs,r->net_calls);
+    fprintf(f,"audio_dropped_blocks=%u audio_clipped=%u rumbles=%u dialogs=%u socket_calls=%u media_units=%u pictures=%u decode_us=%llu\n",r->audio_underruns,r->audio_clipped,r->rumbles,r->dialogs,r->net_calls,r->media_units,r->media_pictures,(unsigned long long)r->media_us);
     fprintf(f,"lr=%08X ctr=%08X cr=%08X\n",(unsigned)r->lr,(unsigned)r->ctr,(unsigned)r->cr);
     for (unsigned i=0;i<32;i++) fprintf(f,"r%u=%016llX%c",i,(unsigned long long)r->gpr[i],i%4==3?'\n':' ');
     uint64_t first=r->calls>TRACE?r->calls-TRACE:0;

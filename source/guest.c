@@ -42,7 +42,7 @@ typedef struct { int state,ring; uint32_t channels,blocks,position; float level;
 typedef struct { uint32_t opd,argument; } Interrupt;
 typedef struct { uint32_t opd,argument[3]; } Posted;
 enum { MAX_FILE=64*1024*1024, THREADS=64, CALLBACKS=8, OBJECTS=2048, QUEUES=64, PORTS=64, FLAGS=64,
-       TIMERS=32, CONTAINERS=16, SHARED=64, INTERRUPTS=16, POSTED=16, INTERRUPT_THREAD=0x1fffffe };
+       TIMERS=32, CONTAINERS=16, SHARED=512, INTERRUPTS=16, POSTED=16, INTERRUPT_THREAD=0x1fffffe };
 enum { MUTEX=1, SEMAPHORE, CONDITION, RWLOCK };
 // Fixed windows of the guest address space, following the LV2 layout.
 enum { CONTEXT=0x40000000, VRAM=64*1024*1024 };
@@ -138,7 +138,7 @@ typedef struct {
     uint32_t return_veneer,exit_veneer;
     uint32_t tls_address,tls_file,tls_size;
     uint32_t system_module[SYSTEM_MODULES],sysutil[4],sysutil_data[4];
-    struct Net *net;
+    struct Net *net; struct Media *media;
     unsigned camera,gem,gem_busy; float gamma;
     struct { int open; uint32_t result; unsigned length; uint16_t text[OSK_TEXT+1]; } osk;
     uint8_t video_mode;
@@ -172,6 +172,8 @@ typedef struct {
 } Session;
 
 static int spu_live(Session *);
+static int media_active(Session *);
+static void media_events(Session *);
 static PpuStatus lv2(Ppu *);
 static PpuStatus spu_slice(Session *,unsigned,int *);
 static uint64_t spu_next_event(Session *);
@@ -235,6 +237,7 @@ static void live_report(Session *);
 #include "modules.inc"
 #include "devices.inc"
 #include "net.inc"
+#include "media.inc"
 #include "savedata.inc"
 #include "sync_library.inc"
 #include "images.inc"
@@ -314,6 +317,8 @@ static PpuStatus library_call(Ppu *c,Session *s,unsigned id) {
     if (IN(CELLSYSUTILAVCONFEXT)) return avconf_call(c,s);
     if (IN(CELLCAMERA)) return camera_call(c,s);
     if (IN(LIBGEM)) return gem_call(c,s);
+    if (IN(CELLADEC)) return adec_call(c,s);
+    if (IN(LIBVDEC)) return vdec_call(c,s);
     if (IN(SYS_NET)) return net_library(c,s);
     if (id>=H_CELLKBINIT && id<=H_CELLMOUSEEND) return input_call(c,s);
     if (IN(SYS_IO)) return pad_call(c,s);
@@ -635,7 +640,7 @@ done:
         spu_release(session);
         images_release(session);
         rsx_destroy(session->rsx);
-        net_free(session);
+        net_free(session); media_free(session);
         free(session->sfo);
         for (unsigned i=0;i<QUEUES;i++) free(session->queues[i].items);
         vfs_close(&session->fs);

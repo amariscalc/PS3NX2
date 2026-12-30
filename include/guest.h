@@ -28,6 +28,7 @@ typedef struct {
     uint32_t rsx_words[4];
     const char *graphics;          // backend that drew the frames
     int gpu;
+    unsigned media_units,media_pictures; uint64_t media_us;
     unsigned net_calls,rumbles,dialogs,lost_interrupts,audio_underruns,audio_clipped;
     unsigned methods, clears, last_method;
     unsigned triangles,fragments,audio_blocks;

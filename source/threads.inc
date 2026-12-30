@@ -247,6 +247,7 @@ static PpuStatus schedule(Session *s) {
                 kernel_sleep(s,20,0); idle=waits=0; continue;
             }
             if (!waiting) return PPU_STOP;
+            if (media_active(s)) { waits=0; if (s->io->poll && ++spins%256==0 && !s->io->poll(s->io->user)) { r->cancelled=1; return PPU_STOP; } kernel_sleep(s,100,0); continue; }
             if (rsx_pending(s) && !s->rsx_blocked) { if (++idle<100000) continue; }
             if (s->engine) {
                 // Time does not pass for a title that waits for drawing in virtual time.

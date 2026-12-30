@@ -93,6 +93,7 @@ static PpuStatus rsx_advance(Session *s,unsigned budget,RsxStatus *last) {
 static int rsx_pending(Session *s) { return !s->engine && s->rsx && s->io_size && !s->rsx_blocked && get32(&s->threads[0].cpu,GCM_CONTROL)!=s->rsx->get; }
 // Vertical blank and deferred callbacks. Called between thread slices.
 static void rsx_events(Session *s) {
+    media_events(s);
     Ppu *c=&s->threads[s->current].cpu;
     if (s->io_size) {
         uint64_t now=guest_now(s);
