@@ -20,7 +20,8 @@ void platform_float_leave(uint64_t saved);
 // Long lived threads. spare picks one of the cores the caller does not use, in turn.
 typedef enum { PLATFORM_AUDIO, PLATFORM_DEVICE, PLATFORM_COMPUTE } PlatformPriority;
 typedef struct PlatformThread PlatformThread;
-PlatformThread *platform_thread(void (*fn)(void *),void *arg,unsigned spare,PlatformPriority);
+PlatformThread *platform_thread_stack(void (*fn)(void *),void *arg,unsigned spare,PlatformPriority,size_t stack);
+static inline PlatformThread *platform_thread(void (*fn)(void *),void *arg,unsigned spare,PlatformPriority p) { return platform_thread_stack(fn,arg,spare,p,1u<<20); }
 void platform_join(PlatformThread *);
 unsigned platform_cores(void);           // cores this process may use, at least 1
 // Runs fn(arg, 0 .. count-1) on the calling thread and helpers on other cores, and waits.

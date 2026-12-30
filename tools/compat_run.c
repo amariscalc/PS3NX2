@@ -34,7 +34,7 @@ static int pad(void *u,unsigned port,GuestPad *p) {
     if (at>limit*.7) p->buttons=(int)(at*4)&1?0x0800:0x40; // Start, Cross
     return 1;
 }
-static int dialog(void *u,uint32_t kind,const char *text) { (void)u; (void)kind; printf("  dialog: %.120s\n",text); return 1; }
+static int dialog(void *u,uint32_t kind,const char *text) { (void)u; (void)kind; printf("  dialog: %.120s\n",text); return strstr(text,"error")?-1:1; } // error messages stay until the title closes them
 static int keyboard(void *u,const uint16_t *say,uint16_t *text,unsigned longest) {
     (void)u; (void)say; static const char typed[]="PS3NX2 typed this"; unsigned n=0;
     for (;typed[n] && n<longest;n++) text[n]=(uint8_t)typed[n];
@@ -63,7 +63,7 @@ int main(int argc,char **argv) {
     limit=argc>3?atof(argv[3]):5;
     const char *name=strrchr(argv[1],'/'); name=name?name+1:argv[1];
     char base[700],path[900],folder[700]; snprintf(base,sizeof base,"%s/%.*s",argv[2],(int)(strcspn(name,".")),name);
-    snprintf(folder,sizeof folder,"%s/disc/%.*s",argv[2],(int)strcspn(name,"."),name);
+    snprintf(folder,sizeof folder,"%s/disc/%.*s/PS3_GAME",argv[2],(int)strcspn(name,"."),name);
     snprintf(path,sizeof path,"%s/storage",argv[2]); mkdir(path,0777);
     char storage[600]; snprintf(storage,sizeof storage,"%s/storage",argv[2]); snprintf(path,sizeof path,"%s/dev_hdd0",storage); mkdir(path,0777);
     unsigned lanes=getenv("LANES")?(unsigned)atoi(getenv("LANES")):1,threads=getenv("SERIAL")==NULL;

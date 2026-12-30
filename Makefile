@@ -23,7 +23,10 @@ KAIHEN_LIB := $(DEVKITPRO)/portlibs/switch2/lib/libkaihen.a
 WITH_KAIHEN ?= $(if $(wildcard $(KAIHEN_LIB)),1,0)
 UAM2_LOCAL_ARCHIVE := $(TOPDIR)/third_party/uam2/build-switch2/source/libuam2rt.a
 UAM2_ARCHIVE ?= $(if $(wildcard $(UAM2_LOCAL_ARCHIVE)),$(UAM2_LOCAL_ARCHIVE),$(DEVKITPRO)/portlibs/switch2/lib/libuam2rt.a)
-BUILD_CONFIG := version=$(APP_VERSION);commit=$(COMMIT);rpcs3=$(WITH_RPCS3);drako3d=$(WITH_DRAKO3D);uam2=$(WITH_UAM2);kaihen=$(WITH_KAIHEN);archive=$(if $(filter 1,$(WITH_UAM2)),$(UAM2_ARCHIVE))
+# Decoders for cellAdec and cellVdec, built by tools/build_ffmpeg.sh. Without them only LPCM sound is decoded.
+FFMPEG_DIR ?= $(TOPDIR)/third_party/ffmpeg-switch2
+WITH_FFMPEG ?= $(if $(wildcard $(FFMPEG_DIR)/lib/libavcodec.a),1,0)
+BUILD_CONFIG := version=$(APP_VERSION);commit=$(COMMIT);rpcs3=$(WITH_RPCS3);drako3d=$(WITH_DRAKO3D);uam2=$(WITH_UAM2);kaihen=$(WITH_KAIHEN);ffmpeg=$(WITH_FFMPEG);archive=$(if $(filter 1,$(WITH_UAM2)),$(UAM2_ARCHIVE))
 ifeq ($(WITH_RPCS3),1)
 INCLUDES += third_party/rpcs3 third_party/rpcs3/rpcs3
 DEFINES += -DPS3NX2_RPCS3
@@ -40,6 +43,9 @@ endif
 ifeq ($(WITH_UAM2),1)
 INCLUDES += third_party/uam2/include
 DEFINES += -DPS3NX2_UAM2
+endif
+ifeq ($(WITH_FFMPEG),1)
+DEFINES += -DPS3NX2_FFMPEG -I$(FFMPEG_DIR)/include
 endif
 ARCH := $(SWITCH2_CPU) -mtp=soft -fPIE
 # Guest rounding must not depend on host contraction.
@@ -58,6 +64,9 @@ endif
 ifeq ($(WITH_UAM2),1)
 LIBS := $(UAM2_ARCHIVE) $(LIBS)
 UAM2_LINK_DEP := $(UAM2_ARCHIVE)
+endif
+ifeq ($(WITH_FFMPEG),1)
+LIBS := $(FFMPEG_DIR)/lib/libavcodec.a $(FFMPEG_DIR)/lib/libavutil.a $(LIBS)
 endif
 ifeq ($(WITH_KAIHEN),1)
 # Named before libounce, whose weak hooks it implements.

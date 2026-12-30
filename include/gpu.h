@@ -55,5 +55,7 @@ struct GpuDevice {
     int (*present)(GpuDevice *,const GpuPresent *);
     void (*destroy)(GpuDevice *);
 };
+extern const char gpu_pending[];         // the error of program() while a shader compiles in the background: ask again later
 GpuDevice *gpu_drako_create(void);      // NULL when this build has no Drako3D or no shader compiler
-typedef struct { uint64_t draws,fallbacks,uploads,upload_bytes,downloads,compiled,compile_us,surface_hits,direct_frames,copied_frames,write_backs,write_back_bytes; unsigned programs,textures,surfaces; char last_fallback[64]; } GpuStats;
+extern char gpu_title[48];                // names the list of shaders that are loaded ahead
+typedef struct { uint64_t waited,draws,fallbacks,uploads,upload_bytes,downloads,compiled,compile_us,surface_hits,direct_frames,copied_frames,write_backs,write_back_bytes; unsigned programs,textures,surfaces; char last_fallback[64]; } GpuStats;

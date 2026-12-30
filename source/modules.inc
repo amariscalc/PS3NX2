@@ -111,7 +111,7 @@ static PpuStatus dialog_call(Ppu *c,Session *s) {
     case H_CELLMSGDIALOGCLOSE: case H_CELLMSGDIALOGABORT:
         if (!s->dialog) return reply(c,0x8002b302u);
         s->dialog=0;
-        if (g[11]==H_CELLMSGDIALOGCLOSE) sysutil_post(s,s->dialog_callback,0,s->dialog_argument,0);
+        if (g[11]==H_CELLMSGDIALOGCLOSE) sysutil_post(s,s->dialog_callback,0xffffffffu,s->dialog_argument,0); // no button
         return reply(c,0);
     default: return s->dialog?reply(c,0):reply(c,0x8002b302u); // progress bar text and position
     }

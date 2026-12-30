@@ -75,7 +75,7 @@ struct PlatformThread { Thread thread; void (*fn)(void *); void *arg; };
 static void run_thread(void *user) { PlatformThread *t=user; t->fn(t->arg); }
 static u64 allowed_cores(void) { u64 mask=0; svcGetInfo(&mask,InfoType_CoreMask,CUR_PROCESS_HANDLE,0); return mask; }
 unsigned platform_cores(void) { unsigned n=(unsigned)__builtin_popcountll(allowed_cores()); return n?n:1; }
-PlatformThread *platform_thread(void (*fn)(void *),void *arg,unsigned spare,PlatformPriority priority) {
+PlatformThread *platform_thread_stack(void (*fn)(void *),void *arg,unsigned spare,PlatformPriority priority,size_t stack) {
     // 0x3b is the priority Horizon slices preemptively, so compute threads may share a core.
     static const int level[]={0x2a,0x2c,0x3b};
     u64 mask=allowed_cores()&~(UINT64_C(1)<<svcGetCurrentProcessorNumber());
@@ -85,7 +85,7 @@ PlatformThread *platform_thread(void (*fn)(void *),void *arg,unsigned spare,Plat
     PlatformThread *t=calloc(1,sizeof *t);
     if (!t) return NULL;
     t->fn=fn; t->arg=arg;
-    if (R_SUCCEEDED(threadCreate(&t->thread,run_thread,t,NULL,1<<20,level[priority],core)) || R_SUCCEEDED(threadCreate(&t->thread,run_thread,t,NULL,1<<20,0x2c,core))) {
+    if (R_SUCCEEDED(threadCreate(&t->thread,run_thread,t,NULL,stack,level[priority],core)) || R_SUCCEEDED(threadCreate(&t->thread,run_thread,t,NULL,stack,0x2c,core))) {
         if (R_SUCCEEDED(threadStart(&t->thread))) return t;
         threadClose(&t->thread);
     }
@@ -97,12 +97,16 @@ void platform_join(PlatformThread *t) { if (t) { threadWaitForExit(&t->thread); 
 struct PlatformThread { pthread_t thread; void (*fn)(void *); void *arg; };
 static void *run_thread(void *user) { PlatformThread *t=user; t->fn(t->arg); return NULL; }
 unsigned platform_cores(void) { long n=sysconf(_SC_NPROCESSORS_ONLN); return n<1?1:(unsigned)n; }
-PlatformThread *platform_thread(void (*fn)(void *),void *arg,unsigned spare,PlatformPriority priority) {
+PlatformThread *platform_thread_stack(void (*fn)(void *),void *arg,unsigned spare,PlatformPriority priority,size_t stack) {
     (void)spare; (void)priority;
     PlatformThread *t=calloc(1,sizeof *t);
     if (!t) return NULL;
     t->fn=fn; t->arg=arg;
-    if (pthread_create(&t->thread,NULL,run_thread,t)) { free(t); return NULL; }
+    pthread_attr_t a;
+    pthread_attr_init(&a); pthread_attr_setstacksize(&a,stack<8u<<20?8u<<20:stack);
+    int failed=pthread_create(&t->thread,&a,run_thread,t);
+    pthread_attr_destroy(&a);
+    if (failed) { free(t); return NULL; }
     return t;
 }
 void platform_join(PlatformThread *t) { if (t) { pthread_join(t->thread,NULL); free(t); } }

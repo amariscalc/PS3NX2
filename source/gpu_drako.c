@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: MIT
 // GPU device on Drako3D, built with WITH_DRAKO3D=1. Compiled shaders come from the
-// SD card. New ones are compiled by libuam2rt when WITH_UAM2=1; without it their
+// SD card. New ones are compiled in the background by libuam2rt when WITH_UAM2=1; without it their
 // SPIR-V is written to shaders/pending for tools/compile_shaders.sh on a computer.
 #include "gpu.h"
 #ifdef PS3NX2_DRAKO3D
 #include "rsx_spirv.h"
+#include "shader_store.h"
 #include <switch.h>
 #include <drako3d.h>
 #ifdef PS3NX2_UAM2
@@ -31,6 +32,7 @@ typedef struct {
     DkSwapchain swapchain; GpuImage *screen[SWAP_MOST],*overlay,*frame; unsigned screens,interval;
     uint64_t samples;
     int failed,compiler;
+    ShaderStore *store;
 } Drako;
 static void debug(void *u,const char *context,DkResult rc,const char *text) {
     if (rc!=DkResult_Success) ((Drako*)u)->failed=1;
@@ -149,18 +151,7 @@ static int download(GpuDevice *d,GpuImage *m,void *data,size_t n) {
     memcpy(data,p,n); // the next segment has its own arena
     return 1;
 }
-static void *cached(uint64_t key,size_t *size) {
-    char path[96];
-    snprintf(path,sizeof path,SHADERS "/%016llx.dksh",(unsigned long long)key);
-    FILE *f=fopen(path,"rb");
-    if (!f) return NULL;
-    void *p=NULL;
-    long n=fseek(f,0,SEEK_END)?-1:ftell(f);
-    if (n>=64 && n<=16<<20 && !fseek(f,0,SEEK_SET) && (p=malloc((size_t)n)) && fread(p,1,(size_t)n,f)!=(size_t)n) { free(p); p=NULL; }
-    fclose(f);
-    *size=p?(size_t)n:0;
-    return p;
-}
+#ifndef PS3NX2_UAM2 // modules for tools/compile_shaders.sh
 static void keep(uint64_t key,const char *end,const void *p,size_t n) {
     char path[96],part[96];
     mkdir(SHADERS,0777); mkdir(SHADERS "/pending",0777);
@@ -172,37 +163,24 @@ static void keep(uint64_t key,const char *end,const void *p,size_t n) {
     ok=!fclose(f) && ok;
     if (!ok || rename(part,path)) remove(part);
 }
+#endif
 #ifdef PS3NX2_UAM2
-// The compiler recurses deeply, so it gets a stack of its own.
-typedef struct { Drako *device; const uint32_t *words; size_t count,size; int fragment; void *data; char *log; } Compile;
-static void compile_thread(void *user) {
-    Compile *c=user;
-    if (!c->device->compiler) c->device->compiler=uam2rt_init();
-    if (c->device->compiler) c->data=uam2rt_compile_spirv(c->words,c->count,c->fragment?Uam2rtStage_Fragment:Uam2rtStage_Vertex,"main",NULL,0,&c->size,&c->log);
+static void *compile(void *user,const uint32_t *w,size_t words,int fragment,size_t *size,char **log) { // on the thread of the store
+    Drako *v=user;
+    if (!v->compiler) v->compiler=uam2rt_init();
+    return v->compiler?uam2rt_compile_spirv(w,words,fragment?Uam2rtStage_Fragment:Uam2rtStage_Vertex,"main",NULL,0,size,log):NULL;
 }
 #endif
 static GpuProgram *program(GpuDevice *d,int fragment,const uint32_t *w,size_t words,const char **error) {
     Drako *v=(Drako*)d;
     uint64_t key=rsx_spirv_key(w,words,fragment);
     size_t size=0;
-    uint8_t *data=cached(key,&size);
-    if (!data) {
-#ifdef PS3NX2_UAM2
-        Compile c={v,w,words,0,fragment,NULL,NULL};
-        Thread t;
-        if (R_FAILED(threadCreate(&t,compile_thread,&c,NULL,8<<20,0x2c,-2))) { *error="shader compiler thread"; return NULL; }
-        if (R_SUCCEEDED(threadStart(&t))) threadWaitForExit(&t);
-        threadClose(&t);
-        data=c.data; size=c.size;
-        if (c.log) ps3_trace(c.log,0);
-        free(c.log);
-        if (data) keep(key,".dksh",data,size);
-#else
-        keep(key,fragment?"-.frag.spv":"-.vert.spv",w,words*4);
-        *error="shader not compiled yet";
-        return NULL;
+    uint8_t *data=NULL;
+    int rc=shader_store_get(v->store,key,w,words,fragment,&data,&size);
+    if (!rc) { *error=gpu_pending; return NULL; }
+#ifndef PS3NX2_UAM2
+    if (rc<0) { keep(key,fragment?"-.frag.spv":"-.vert.spv",w,words*4); *error="shader not compiled yet"; return NULL; }
 #endif
-    }
     *error="shader compiler";
     if (!data) return NULL;
     // DKSH: magic, header size, control size, code size, programs offset, program count
@@ -432,6 +410,7 @@ static void destroy(GpuDevice *d) {
     DkMemBlock all[]={v->commands,v->arena,v->tables,v->counters};
     for (unsigned i=0;i<4;i++) if (all[i]) dkMemBlockDestroy(all[i]);
     if (v->device) dkDeviceDestroy(v->device);
+    shader_store_close(v->store);
 #ifdef PS3NX2_UAM2
     if (v->compiler) uam2rt_exit();
 #endif
@@ -456,6 +435,12 @@ GpuDevice *gpu_drako_create(void) {
     dkCmdBufMakerDefaults(&cm,v->device);
     v->cb=dkCmdBufCreate(&cm);
     if (v->failed || !v->commands || !v->arena || !v->tables || !v->counters || !v->cb) goto fail;
+#ifdef PS3NX2_UAM2
+    v->store=shader_store_open(SHADERS,gpu_title,compile,v,0);
+#else
+    v->store=shader_store_open(SHADERS,gpu_title,NULL,v,1); // only stored shaders exist, reading one is quick
+#endif
+    if (!v->store) goto fail;
     start(v);
     return &v->api;
 fail:

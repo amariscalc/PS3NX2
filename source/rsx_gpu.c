@@ -19,7 +19,9 @@ typedef struct {
     uint64_t used,hash,checked;   // guest memory after the last transfer
 } Surface;
 typedef struct { GpuImage *image; uint32_t reg[HEAD/4]; unsigned location,vertex; uint32_t offset; size_t size; uint64_t hash,checked,used; } Texture;
-typedef struct { GpuProgram *program; uint64_t hash; RsxShaderKey key; int fragment,bad; } Program;
+const char gpu_pending[]="shader still compiling";
+char gpu_title[48];
+typedef struct { GpuProgram *program; uint64_t hash; RsxShaderKey key; int fragment,bad; uint32_t *words; size_t word_count; } Program;
 typedef struct {
     GpuDevice *device;
     unsigned scale;
@@ -253,7 +255,16 @@ static GpuProgram *program(Rsx *s,const RsxProgram *p,const RsxShaderKey *key) {
     unsigned slot=(unsigned)(hash((const uint8_t*)key,sizeof *key)^p->code_hash)%PROGRAMS;
     for (unsigned n=0;n<PROGRAMS;n++,slot=(slot+1)%PROGRAMS) {
         Program *e=g->program+slot;
-        if (e->hash && e->hash==p->code_hash && e->fragment==p->fragment && !memcmp(&e->key,key,sizeof *key)) return e->program;
+        if (e->hash && e->hash==p->code_hash && e->fragment==p->fragment && !memcmp(&e->key,key,sizeof *key)) {
+            if (e->words) { // compiling in the background
+                const char *why=NULL;
+                e->program=g->device->program(g->device,p->fragment,e->words,e->word_count,&why);
+                if (!e->program && why==gpu_pending) { ++g->stats.waited; return NULL; }
+                free(e->words); e->words=NULL;
+                if (e->program) ++g->stats.compiled; else { strncpy(g->stats.last_fallback,why?why:"shader compiler",sizeof g->stats.last_fallback-1); e->bad=1; }
+            }
+            return e->program;
+        }
         if (e->hash) continue;
         if (g->programs>=PROGRAMS*3/4) break;
         size_t words=0;
@@ -262,15 +273,18 @@ static GpuProgram *program(Rsx *s,const RsxProgram *p,const RsxShaderKey *key) {
         uint32_t *w=(p->fragment?rsx_spirv_fragment:rsx_spirv_vertex)(p,key,&words,&error);
         e->hash=p->code_hash; e->fragment=p->fragment; e->key=*key;
         e->program=w?g->device->program(g->device,p->fragment,w,words,&error):NULL;
-        free(w);
+        int later=w && !e->program && error==gpu_pending;
+        if (later) { e->words=w; e->word_count=words; } else free(w);
         ++g->programs; ++g->stats.programs;
         g->stats.compile_us+=platform_microseconds()-start;
         if (e->program) ++g->stats.compiled;
+        else if (later) { ++g->stats.waited; strncpy(g->stats.last_fallback,error,sizeof g->stats.last_fallback-1); }
         else { strncpy(g->stats.last_fallback,error?error:"shader compiler",sizeof g->stats.last_fallback-1); e->bad=1; }
         return e->program;
     }
     // Full: start again. Titles with that many programs are rare.
     g->device->finish(g->device,&(uint64_t){0});
+    for (unsigned i=0;i<PROGRAMS;i++) free(g->program[i].words);
     for (unsigned i=0;i<PROGRAMS;i++) if (g->program[i].program) g->device->program_free(g->device,g->program[i].program);
     memset(g->program,0,sizeof g->program); g->programs=0;
     return program(s,p,key);
@@ -483,6 +497,7 @@ static void destroy(Rsx *s) {
     d->finish(d,&(uint64_t){0});
     for (unsigned i=0;i<SURFACES;i++) if (g->surface[i].image) d->image_free(d,g->surface[i].image);
     for (unsigned i=0;i<TEXTURES;i++) if (g->texture[i].image) d->image_free(d,g->texture[i].image);
+    for (unsigned i=0;i<PROGRAMS;i++) free(g->program[i].words);
     for (unsigned i=0;i<PROGRAMS;i++) if (g->program[i].program) d->program_free(d,g->program[i].program);
     d->destroy(d);
     free(g->buffer); free(g->indices); free(g->frame); free(g);
