@@ -314,8 +314,11 @@ static void compute(const RsxInst *n,const RsxVec a[3],RsxVec *d) {
     case RSX_RCP: ALL(1/x[0]);
     case RSX_RCC: ALL(clampf(1/x[0],5.42101e-20f,1.884467e19f));
     case RSX_RSQ: ALL(1/sqrtf(fabsf(x[0])));
-    case RSX_EXP: case RSX_EX2: ALL(exp2f(x[0]));
-    case RSX_LOG: case RSX_LG2: ALL(log2f(x[0]));
+    // The partial forms of vertex programs return four different values, see NV_vertex_program.
+    case RSX_EXP: s=floorf(x[0]); o[1]=x[0]-s; o[2]=exp2f(x[0]); o[0]=exp2f(s); o[3]=1; return;
+    case RSX_LOG: { float m=fabsf(x[0]),l; if (!(m>0x1p-126f)) m=0x1p-126f; l=log2f(m); s=floorf(l); o[0]=s; o[1]=m*exp2f(-s); o[2]=l; o[3]=1; return; }
+    case RSX_EX2: ALL(exp2f(x[0]));
+    case RSX_LG2: ALL(log2f(x[0]));
     case RSX_SIN: ALL(sinf(x[0]));
     case RSX_COS: ALL(cosf(x[0]));
     case RSX_POW: ALL(x[0]==0 && y[0]==0?1:exp2f(y[0]*log2f(x[0])));  // no real power of a negative base
@@ -375,14 +378,16 @@ int rsx_run_vertex(const RsxProgram *p,const RsxVertexEnv *e,RsxVec output[16]) 
                 for (unsigned i=0;i<4;i++) { float v=from->v[s->swizzle[i]]; if (s->absolute) v=fabsf(v); a[k].v[i]=s->negate?-v:v; }
             }
             if (q->op==RSX_TXL) { result[g]=(RsxVec){{0,0,0,0}}; if (e->sample) e->sample(e->user,q->unit,a,a[0].v[3],result+g); }
-            else if (q->op<RSX_KIL) compute(q,a,result+g);
+            else if (q->op<RSX_KIL) { if (q->op==RSX_LG2 && !(a[0].v[0]>1e-10f)) a[0].v[0]=1e-10f; compute(q,a,result+g); } // as RPCS3: no logarithm of zero or less
         }
         unsigned next=pc+group;
-        int stop=0;
+        int stop=0,allowed[2][4];
+        // Both halves of an instruction test the condition as it was before either writes it.
+        for (unsigned g=0;g<group;g++) for (unsigned i=0;i<4;i++) { const RsxInst *q=n+g; allowed[g][i]=q->test==7 || passes(q->test,cc[q->test_reg].v[q->test_swizzle[i]]); }
         for (unsigned g=0;g<group;g++) {
             const RsxInst *q=n+g;
-            int lane[4],any=0;
-            for (unsigned i=0;i<4;i++) any|=lane[i]=q->test==7 || passes(q->test,cc[q->test_reg].v[q->test_swizzle[i]]);
+            const int *lane=allowed[g];
+            int any=lane[0]|lane[1]|lane[2]|lane[3];
             stop|=q->end;
             if (q->op==RSX_BRA || q->op==RSX_CAL || q->op==RSX_RET) {
                 if (q->boolean) any=((e->booleans>>(q->boolean-1))&1)==q->when;

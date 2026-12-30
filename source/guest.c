@@ -557,10 +557,8 @@ const char *guest_run_io(const char *path,const char *disc,GuestReport *r,const 
     cpu->gpr[10]=x->tls_size;
     cpu->gpr[11]=x->entry_descriptor;
     cpu->gpr[12]=x->malloc_page;
-    // Programs with the standard startup code call sys_initialize_tls themselves.
-    int own=0;
-    for (unsigned i=0;i<session->link.import_count;i++) own|=session->link.imports[i].nid==0x744680a2u;
-    if (x->tls_size && !own) {
+    // As the system does before the entry point. A program that calls sys_initialize_tls again finds it done.
+    if (x->tls_size) {
         session->tls_address=x->tls_address;
         session->tls_file=x->tls_file;
         session->tls_size=x->tls_size;

@@ -20,6 +20,7 @@ typedef struct {
     uint8_t full_used[48],half_used[48]; // register pairs seen through each view
     uint32_t address[2],texarray,counter,killed,frag_coord,front;
     const char *error;
+    int vertex;
 } B;
 static void put(Words *o,uint32_t v) {
     if (o->n==o->cap) {
@@ -137,8 +138,13 @@ static uint32_t compute(B *b,const RsxInst *n,const uint32_t a[3]) {
     case RSX_RCP: return splat(b,fdiv(b,cf(b,1),part(b,x,0)));
     case RSX_RCC: return splat(b,fclamp(b,fdiv(b,cf(b,1),part(b,x,0)),5.42101e-20f,1.884467e19f));
     case RSX_RSQ: return splat(b,F1(b,G_ISQRT,F1(b,G_FABS,part(b,x,0))));
-    case RSX_EXP: case RSX_EX2: return splat(b,F1(b,G_EXP2,part(b,x,0)));
-    case RSX_LOG: case RSX_LG2: return splat(b,F1(b,G_LOG2,part(b,x,0)));
+    case RSX_EXP: { uint32_t p=part(b,x,0),f=F1(b,G_FLOOR,p); return make(b,F1(b,G_EXP2,f),def(b,131,b->t_float,2,p,f),F1(b,G_EXP2,p),cf(b,1)); }
+    case RSX_LOG: {
+        uint32_t m=ext(b,b->t_float,G_FMAX,2,F1(b,G_FABS,part(b,x,0)),cf(b,0x1p-126f),0),l=F1(b,G_LOG2,m),f=F1(b,G_FLOOR,l);
+        return make(b,f,def(b,133,b->t_float,2,m,F1(b,G_EXP2,def(b,127,b->t_float,1,f))),l,cf(b,1));
+    }
+    case RSX_EX2: return splat(b,F1(b,G_EXP2,part(b,x,0)));
+    case RSX_LG2: { uint32_t p=part(b,x,0); return splat(b,F1(b,G_LOG2,b->vertex?ext(b,b->t_float,G_FMAX,2,p,cf(b,1e-10f),0):p)); }
     case RSX_SIN: return splat(b,F1(b,G_SIN,part(b,x,0)));
     case RSX_COS: return splat(b,F1(b,G_COS,part(b,x,0)));
     case RSX_POW: {
@@ -413,6 +419,7 @@ uint32_t *rsx_spirv_vertex(const RsxProgram *p,const RsxShaderKey *key,size_t *w
     static B state;
     B *b=&state;
     common(b,p,key);
+    b->vertex=1;
     int vk=key->flags&RSX_FLAG_VULKAN;
     uint32_t t_const=array(b,b->t_v4,512,16),t_block=global(b,30,0,4,b->t_v4,b->t_v4,b->t_uint,t_const);
     static const unsigned offset[]={0,16,32,48};
