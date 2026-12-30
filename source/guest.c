@@ -85,6 +85,7 @@ typedef struct {
     uint64_t bits;
     unsigned mode;
     unsigned blocked,ticket;
+    unsigned lane,yield; uint64_t turn_at; // host thread that runs it, its last call asked for a switch, when it ran
     uint32_t sync_at,turn;        // cellSync mutex ticket
     unsigned rejoin,rejoin_count; // mutex to reacquire after a condition wait
     Callback frames[CALLBACKS];
@@ -111,6 +112,7 @@ typedef struct {
     uint64_t libc_bytes;
     struct { int ready,queues; unsigned keys; uint64_t start,blocks; AudioPort port[8]; } audio;
     PpuCache *cache;
+    struct Lanes *lanes; uint64_t turn_clock; int stopping;
     GuestMap *map;
     Linker link;
     Rsx *rsx;
@@ -184,9 +186,10 @@ static PpuStatus result(SpuStatus rc) {
     return rc==SPU_OK?PPU_OK:rc==SPU_LIMIT?PPU_BUDGET:rc==SPU_INVALID?PPU_BAD_ADDRESS:PPU_UNSUPPORTED;
 }
 #include "crew.inc"
-static void quiesce(Session *s) { engine_hold(s); crew_hold(s); } // before guest memory goes away
-static void resume(Session *s) { crew_release(s); engine_release(s); }
-static PpuStatus io(Ppu *cpu,uint32_t addr,int write,uint32_t *word) {
+#include "lanes.inc"
+static void quiesce(Session *s) { lanes_hold(s); engine_hold(s); crew_hold(s); } // before guest memory goes away
+static void resume(Session *s) { crew_release(s); engine_release(s); lanes_release(s); }
+static PpuStatus io_locked(Ppu *cpu,uint32_t addr,int write,uint32_t *word) {
     Session *s=cpu->user;
     unsigned slot=(addr-0xe0000000u)>>20;
     if (addr<0xe0000000u || slot>=s->limit || !s->raw[slot]) return PPU_BAD_ADDRESS;
@@ -199,6 +202,12 @@ static PpuStatus io(Ppu *cpu,uint32_t addr,int write,uint32_t *word) {
     if (raw_running(spu)!=running) crew_alert(s->crew);
     host_unlock(spu_lock(spu));
     return result(rc);
+}
+static PpuStatus io(Ppu *cpu,uint32_t addr,int write,uint32_t *word) {
+    kernel_enter(cpu->user);
+    PpuStatus rc=io_locked(cpu,addr,write,word);
+    kernel_leave(cpu->user,1);
+    return rc;
 }
 static void live_report(Session *);
 #include "threads.inc"
@@ -354,12 +363,23 @@ static PpuStatus dispatch(Ppu *cpu,Session *session) {
 static PpuStatus lv2(Ppu *cpu) {
     Session *s=cpu->user;
     GuestReport *r=s->report;
+    // The handlers know the calling thread as s->current.
+    kernel_enter(s);
+    GuestThread *self=(GuestThread*)(void*)((char*)cpu-offsetof(GuestThread,cpu));
+    unsigned current=s->current; int yielded=s->yielded;
+    if (s->lanes) { s->current=(unsigned)(self-s->threads); s->yielded=0; }
     uint32_t id=(uint32_t)cpu->gpr[11];
     GuestCall *t=r->trace+(r->calls++%TRACE);
     *t=(GuestCall){id,s->threads[s->current].id,(uint32_t)cpu->lr,{(uint32_t)cpu->gpr[3],(uint32_t)cpu->gpr[4],(uint32_t)cpu->gpr[5]},0};
     r->syscall_id=cpu->gpr[11];
     PpuStatus rc=dispatch(cpu,s);
     t->result=(uint32_t)cpu->gpr[3];
+    if (s->lanes) {
+        self->yield=s->yielded || self->state!=READY; // a lane then comes back under the lock
+        if (s->current==(unsigned)(self-s->threads)) s->current=current;
+        if (lane_self) s->yielded=yielded;
+    }
+    kernel_leave(s,1);
     return rc;
 }
 
@@ -415,6 +435,7 @@ static void live_report(Session *s) {
     r->jit_backend=s->io && s->io->ppu_interpreter?"blocks without translation":jit->backend; r->jit_failure=jit->failure; r->jit_result=jit->result;
     r->jit_blocks=jit->blocks; r->jit_inlined=jit->inlined; r->jit_called=jit->called; r->jit_regions=jit->regions; r->jit_region_blocks=jit->region_blocks;
     r->native_steps=stats->native;
+    if (s->lanes) for (unsigned i=0;i<s->lanes->count;i++) { r->native_steps+=s->lanes->lane[i].seen.native; r->lane_steps[i+1]=s->lanes->lane[i].steps; }
     if (s->spu_jit) {
         const SpuJitInfo *sj=spu_jit_info(s->spu_jit);
         r->spu_blocks=sj->blocks; r->spu_inlined=sj->inlined; r->spu_called=sj->called;
@@ -551,7 +572,10 @@ const char *guest_run_io(const char *path,const char *disc,GuestReport *r,const 
     uint64_t (*wall)(void *)=io?io->wall?io->wall:io->clock:NULL;
     uint64_t started=wall?wall(io->user):0;
     r->started_us=started;
+    lanes_start(session);
     r->status=schedule(session);
+    session->stopping=1;
+    lanes_stop(session);
     if (wall) r->elapsed_us=wall(io->user)-started;
     r->unresolved_variables=session->link.unresolved_variables;
     note_missing(session);
@@ -578,6 +602,7 @@ const char *guest_run_io(const char *path,const char *disc,GuestReport *r,const 
     error=NULL;
 done:
     if (session) {
+        lanes_stop(session);
         engine_stop(session);
         mixer_stop(session);
         spu_release(session);

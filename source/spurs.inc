@@ -599,7 +599,7 @@ static PpuStatus crew_slice(Session *s,int *progress) {
     // Plain groups only need it when an SPU asks, which raises attention, or to notice that nothing moves.
     unsigned every=!scheduled?1000:waiting?50:500;
     *progress=0;
-    if (!__atomic_exchange_n(&w->attention,0,__ATOMIC_ACQ_REL) && wall-w->published<every) { *progress=w->calm<4; if (waiting) platform_sleep(20); return PPU_OK; }
+    if (!__atomic_exchange_n(&w->attention,0,__ATOMIC_ACQ_REL) && wall-w->published<every) { *progress=w->calm<4; if (waiting) kernel_sleep(s,20,0); return PPU_OK; }
     crew_hold(s);
     SpuStats *stats=&s->report->spu;
     uint64_t before=stats->steps;
@@ -655,6 +655,6 @@ static PpuStatus crew_slice(Session *s,int *progress) {
     *progress=w->calm<4;
     w->published=wall;
     crew_release(s);
-    if (waiting && stats->steps==before) platform_sleep(20);
+    if (waiting && stats->steps==before) kernel_sleep(s,20,0);
     return failed;
 }

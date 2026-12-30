@@ -19,7 +19,7 @@ static void start_interrupt(Ppu *c,Session *s) {
     if (!s->interrupt_count) return;
     GuestThread *t=NULL;
     for (unsigned i=1;i<THREADS;i++) if (s->threads[i].id==INTERRUPT_THREAD && s->threads[i].state!=UNUSED) t=s->threads+i;
-    if (t && t->state!=FINISHED) return; // still busy with the previous one
+    if (t && (t->state!=FINISHED || t->lane)) return; // still busy with the previous one
     uint32_t opd=s->interrupts[s->interrupt_head].opd,argument=s->interrupts[s->interrupt_head].argument;
     if (!t) {
         uint32_t tls=new_tls(s);
@@ -232,7 +232,7 @@ static PpuStatus display_call(Ppu *c,Session *s) {
         if (a!=CONTEXT) { gcm_append(c,(uint32_t)a,0xfeac,(uint32_t)b); return reply(c,0); }
         if (s->engine) { // executed in FIFO order by the RSX thread
             // Two frames in flight at most. The caller repeats the call until there is room.
-            if (s->engine->flips>=2) { c->pc-=4; s->yielded=1; if (engine_active(s)) platform_sleep(20); return PPU_OK; }
+            if (s->engine->flips>=2) { c->pc-=4; s->yielded=1; if (engine_active(s)) kernel_sleep(s,20,0); return PPU_OK; }
             ++s->engine->flips;
             engine_queue(s->engine,v,(uint32_t)b);
             __atomic_thread_fence(__ATOMIC_RELEASE);

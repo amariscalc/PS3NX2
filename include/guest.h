@@ -18,6 +18,7 @@ typedef struct {
     unsigned spu_groups,spu_threads;
     int audio_thread; double audio_rate; unsigned audio_gaps;  // output device
     unsigned scale_now,scale_changes; double frame_busy_ms; // internal resolution, time of the last frame without waiting
+    unsigned ppu_lanes; uint64_t lane_steps[4]; // host threads for guest PPU threads, instructions each ran
     int rsx_thread; uint64_t rsx_busy_us,present_us; // time the RSX thread worked, and inside present
     unsigned spu_workers; // host threads that ran SPUs, 0 when they took turns
     unsigned image_size,arena_size,tls_size;

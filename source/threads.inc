@@ -44,7 +44,7 @@ static uint32_t create_thread(Ppu *c,Session *s,uint32_t opd,uint32_t tls,uint64
     if (priority<-512 || priority>3071) return E_INVAL;
     if (stack>16*1024*1024) return E_NOMEM;
     unsigned i=1;
-    while (i<THREADS && s->threads[i].state!=UNUSED) ++i;
+    while (i<THREADS && (s->threads[i].state!=UNUSED || s->threads[i].lane)) ++i; // a lane may still be leaving it
     if (i==THREADS) return E_AGAIN;
     GuestThread *t=&s->threads[i];
     memset(t,0,sizeof *t);
@@ -178,8 +178,10 @@ static PpuStatus schedule(Session *s) {
         Ppu *c=&t->cpu;
         r->thread_id=t->id;
         c->io=s->active?io:NULL;
+        kernel_breathe(s);
+        if (s->lanes && s->lanes->failure) { s->current=s->lanes->failed; return s->lanes->failure; }
         s->yielded=0;
-        if (t->state==READY) for (uint64_t q=0;q<quantum && r->steps<s->budget;) {
+        if (t->state==READY && !t->lane) for (uint64_t q=0;q<quantum && r->steps<s->budget;) {
             uint64_t left=quantum-q;
             if (left>s->budget-r->steps) left=s->budget-r->steps;
             int live=spu_live(s);
@@ -187,7 +189,9 @@ static PpuStatus schedule(Session *s) {
             uint64_t before=c->steps;
             s->slice=1;
             s->slice_base=before;
+            kernel_leave(s,1);
             PpuStatus rc=ppu_cache_run(s->cache,c,left);
+            kernel_enter(s);
             uint64_t ran=c->steps-before;
             s->slice=0;
             r->steps+=ran;
@@ -225,7 +229,7 @@ static PpuStatus schedule(Session *s) {
         // what a second hardware thread and strict priorities give it on the console, without starving the rest.
         if (t->state==READY && !s->yielded && turns<15) {
             int first=0;
-            for (unsigned i=0;i<THREADS;i++) if (i!=s->current && s->threads[i].state==READY) { if (s->threads[i].priority<=t->priority) { first=0; break; } first=1; }
+            for (unsigned i=0;i<THREADS;i++) if (i!=s->current && s->threads[i].state==READY && !s->threads[i].lane) { if (s->threads[i].priority<=t->priority) { first=0; break; } first=1; }
             if (first) { ++turns; continue; }
         }
         turns=0;
@@ -233,17 +237,22 @@ static PpuStatus schedule(Session *s) {
         int waiting=0;
         do {
             next=(next+1)%THREADS;
-            if (s->threads[next].state==READY) break;
+            if (s->threads[next].state==READY && !s->threads[next].lane) break;
             waiting|=s->threads[next].state==WAITING;
         } while (next!=s->current);
-        if (s->threads[next].state!=READY) {
+        if (s->threads[next].state!=READY || s->threads[next].lane) {
+            if (lanes_busy(s)) { // another host thread is running guest code
+                if (spu_live(s)) { int moved; PpuStatus rc=spu_slice(s,1024,&moved); if (rc!=PPU_OK) return rc; }
+                if (s->io->poll && ++spins%256==0 && !s->io->poll(s->io->user)) { r->cancelled=1; return PPU_STOP; }
+                kernel_sleep(s,20,0); idle=waits=0; continue;
+            }
             if (!waiting) return PPU_STOP;
             if (rsx_pending(s) && !s->rsx_blocked) { if (++idle<100000) continue; }
             if (s->engine) {
                 // Time does not pass for a title that waits for drawing in virtual time.
-                if (engine_active(s)) { waits=0; platform_sleep(20); continue; }
+                if (engine_active(s)) { waits=0; kernel_sleep(s,20,0); continue; }
                 if (!waits++) mark=engine_passes(s);
-                if (engine_passes(s)-mark<2 && waits<100000) { platform_sleep(20); continue; } // it may not have seen the last store
+                if (engine_passes(s)-mark<2 && waits<100000) { kernel_sleep(s,20,0); continue; } // it may not have seen the last store
             }
             // Periodic devices alone must not hide a deadlock in virtual time.
             if ((!s->clock) && !spu_live(s) && next_deadline(s)!=UINT64_MAX && ++idle<200000) continue;
@@ -262,7 +271,7 @@ static PpuStatus schedule(Session *s) {
                 if (timer!=UINT64_MAX && (timer<=now || timer-now<wait)) wait=timer<=now?0:timer-now;
                 if (wait==UINT64_MAX) return PPU_DEADLOCK;
                 if (!s->clock) s->skipped_us+=wait;
-                else if (s->io->idle && wait) s->io->idle(s->io->user,wait>2000?2000:(uint32_t)wait);
+                else if (s->io->idle && wait) kernel_sleep(s,wait>2000?2000:(uint32_t)wait,1);
                 continue;
             }
             if (s->clock && timed_wait(s)) {
