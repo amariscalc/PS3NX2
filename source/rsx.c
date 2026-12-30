@@ -32,6 +32,7 @@ uint8_t *rsx_at(Rsx *s,unsigned location,uint32_t offset,size_t n) {
 }
 void rsx_stored(Rsx *s,unsigned location,uint32_t offset,size_t n) {
     if (location==RSX_MAIN && s->cpu) ppu_dirty(s->cpu,rsx_io_address(s,offset),n);
+    if (s->backend->stored) s->backend->stored(s,location,offset,n);
 }
 static void reset(Rsx *s) {
     // Values that libgcm establishes when it creates a context.
@@ -279,7 +280,10 @@ static RsxStatus scaled_image(Rsx *s) { // NV3089 onto an NV3062 or NV309E surfa
             unsigned fx=(unsigned)(u>>12)&255,fy=(unsigned)(v>>12)&255;
             for (unsigned k=0;k<4;k++) q[k]=(uint8_t)((p[k]*(256-fx)*(256-fy)+a[k]*fx*(256-fy)+b[k]*(256-fx)*fy+c[k]*fx*fy+32768)>>16);
         } else memcpy(q,p,out_bytes);
-        rsx_stored(s,out_location,at,out_bytes);
+    }
+    if (right>left && bottom>top) {
+        if (swizzled) rsx_stored(s,out_location,out_offset,(size_t)out_bytes<<(log_w+log_h));
+        else rsx_stored(s,out_location,out_offset+top*out_pitch+left*out_bytes,(size_t)(bottom-top-1)*out_pitch+(right-left)*out_bytes);
     }
     s->counters.transfer_bytes+=(uint64_t)(right>left?right-left:0)*(bottom>top?bottom-top:0)*out_bytes;
     return RSX_OK;

@@ -41,7 +41,9 @@ typedef struct {
     // Optional. Shows a message and returns 1 for OK or yes, 2 for no, 3 for back, -1 while it stays open.
     int (*dialog)(void *,uint32_t type,const char *text);
     uint32_t vram;                    // local memory in bytes, 64 MiB when zero
-    int gpu;                          // try the GPU backend first
+    struct GpuDevice *(*gpu)(void);   // creates the GPU backend, NULL draws on the reference rasterizer
+    unsigned gpu_scale;               // internal resolution in percent, zero means 100
+    int (*present_rgba)(void *,const uint8_t *,unsigned width,unsigned height); // frames at internal resolution
     const char *storage;              // host directory with dev_hdd0, for tests
 } GuestIO;
 

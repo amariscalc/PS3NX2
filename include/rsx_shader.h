@@ -46,7 +46,7 @@ typedef struct {
     const char *error;                // reason when decoding failed
     uint32_t error_word[4];
     unsigned error_at;
-    uint64_t hash;
+    uint64_t hash,code_hash;          // the second ignores fragment literals
 } RsxProgram;
 int rsx_decode_vertex(RsxProgram *,const uint32_t *words,unsigned count,unsigned start);
 // words in the byte order of guest memory, already loaded big-endian.

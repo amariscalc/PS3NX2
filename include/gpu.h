@@ -1,0 +1,48 @@
+// SPDX-License-Identifier: MIT
+// What the RSX GPU backend needs from a graphics API. Implemented by Drako3D on
+// the console and by Vulkan in the host tests, below the same translation code.
+#pragma once
+#include <stddef.h>
+#include <stdint.h>
+typedef enum { GPU_RGBA8, GPU_RGBA16F, GPU_RGBA32F, GPU_BC1, GPU_BC2, GPU_BC3, GPU_D24S8 } GpuFormat; // depth texels: stencil<<24 | depth
+typedef struct GpuImage GpuImage;
+typedef struct GpuProgram GpuProgram;
+typedef struct { GpuFormat format; unsigned width,height,depth,levels,cube,render; } GpuImageInfo;
+enum { GPU_WRAP_REPEAT, GPU_WRAP_MIRROR, GPU_WRAP_EDGE, GPU_WRAP_BORDER, GPU_WRAP_MIRROR_ONCE };
+typedef struct { uint8_t wrap[3],min_linear,mag_linear,mip; float bias,min_lod,max_lod,border[4]; } GpuSampler; // mip: 0 none, 1 nearest, 2 linear
+enum { GPU_POINTS, GPU_LINES, GPU_LINE_STRIP, GPU_TRIANGLES };
+// Comparisons use 0..7: never less equal lequal greater notequal gequal always.
+typedef struct { uint8_t function,fail,depth_fail,pass,mask,reference,compare_mask; } GpuStencil; // operations: 0 keep zero replace incr decr invert incr_wrap decr_wrap
+typedef struct { uint8_t enable,color_op,alpha_op,source,destination,source_alpha,destination_alpha,mask; } GpuBlend;
+// operations: add sub revsub min max. factors: zero one src 1-src sa 1-sa da 1-da dst 1-dst sat k 1-k ka 1-ka
+typedef struct {
+    GpuImage *color[4],*depth;
+    unsigned width,height,box[4];       // target size and scissor: left top right bottom
+    GpuProgram *vertex,*fragment;
+    GpuImage *texture[16],*vertex_texture[4];
+    GpuSampler sampler[16],vertex_sampler[4];
+    const void *uniform[2]; size_t uniform_size[2]; // vertex, fragment
+    const float *vertices; uint16_t attributes; unsigned stride,vertex_count; // four floats per attribute in use
+    const uint32_t *indices; unsigned index_count,topology;
+    uint8_t depth_test,depth_write,depth_function,depth_clamp,stencil_test,cull_front,cull_back,front_ccw,bias,count_samples;
+    GpuStencil stencil[2];              // front, back
+    GpuBlend blend[4];
+    float constant[4],bias_factor,bias_units,line_width;
+} GpuDraw;
+typedef struct GpuDevice GpuDevice;
+struct GpuDevice {
+    const char *name;
+    int vulkan;                         // resource numbering of the shaders
+    GpuImage *(*image)(GpuDevice *,const GpuImageInfo *);
+    void (*image_free)(GpuDevice *,GpuImage *);       // waits for pending work
+    int (*upload)(GpuDevice *,GpuImage *,unsigned level,unsigned slice,const void *,size_t);
+    int (*download)(GpuDevice *,GpuImage *,void *,size_t); // level zero, tightly packed
+    GpuProgram *(*program)(GpuDevice *,int fragment,const uint32_t *spirv,size_t words,const char **error);
+    void (*program_free)(GpuDevice *,GpuProgram *);
+    int (*clear)(GpuDevice *,GpuImage *,const unsigned box[4],unsigned mask,const float color[4],uint32_t depth,unsigned stencil); // depth images: mask 1 depth, 2 stencil
+    int (*draw)(GpuDevice *,const GpuDraw *);
+    int (*finish)(GpuDevice *,uint64_t *samples);     // waits, adds samples passed since the last call
+    void (*destroy)(GpuDevice *);
+};
+GpuDevice *gpu_drako_create(void);      // NULL when this build has no Drako3D or no shader compiler
+typedef struct { uint64_t draws,fallbacks,uploads,upload_bytes,downloads,compiled,compile_us,surface_hits; unsigned programs,textures,surfaces; char last_fallback[64]; } GpuStats;

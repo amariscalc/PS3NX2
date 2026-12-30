@@ -534,4 +534,4 @@ static RsxStatus draw(Rsx *s,const RsxDraw *in) {
     note(s,&d->surface,d->rows[0],d->rows[1],1);
     return rc;
 }
-const RsxBackend rsx_software={"software",clear,draw,NULL,NULL};
+const RsxBackend rsx_software={"software",clear,draw,NULL,NULL,NULL};

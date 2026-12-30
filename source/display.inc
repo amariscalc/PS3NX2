@@ -44,7 +44,10 @@ static PpuStatus flip(Session *s,unsigned id) {
     if (s->rsx->backend->sync) s->rsx->backend->sync(s->rsx);
     r->width=s->buffers[id].width;
     r->height=s->buffers[id].height;
-    if (s->io && s->io->present && !s->io->present(s->io->user,s->rsx->vram+s->buffers[id].offset,r->width,r->height,s->buffers[id].pitch)) { r->cancelled=1; return PPU_STOP; }
+    unsigned fw=0,fh=0;
+    const uint8_t *frame=s->io && s->io->present_rgba && s->io->gpu_scale && s->io->gpu_scale!=100?rsx_gpu_frame(s->rsx,RSX_LOCAL,s->buffers[id].offset,&fw,&fh):NULL;
+    if (frame) { if (!s->io->present_rgba(s->io->user,frame,fw,fh)) { r->cancelled=1; return PPU_STOP; } }
+    else if (s->io && s->io->present && !s->io->present(s->io->user,s->rsx->vram+s->buffers[id].offset,r->width,r->height,s->buffers[id].pitch)) { r->cancelled=1; return PPU_STOP; }
     s->current_display=id;
     ++r->frames;
     s->flip_status=0;
@@ -132,7 +135,7 @@ static PpuStatus gcm_init(Ppu *c,Session *s) {
     x->cpu=&s->threads[0].cpu;
     x->work_limit=s->unbounded?0:64000000;
     x->user=c; x->timestamp=rsx_time;
-    if (s->io && s->io->gpu) s->report->gpu=rsx_gpu_attach(x);
+    if (s->io && s->io->gpu) s->report->gpu=rsx_gpu_attach(x,s->io->gpu(),s->io->gpu_scale?s->io->gpu_scale:100);
     s->report->graphics=x->backend->name;
     s->io_base=(uint32_t)g[6];
     s->io_size=(uint32_t)g[5];

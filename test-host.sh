@@ -3,6 +3,7 @@
 #   WITH_RPCS3=1   require the RPCS3 submodule (RawSPU and decoder cross-check)
 #   ARM64=0        skip the AArch64 pass (needs a cross compiler and qemu-aarch64)
 #   SPU_ORACLE=dir RPCS3 tree with 3rdparty/asmjit, to compare the SPU with RPCS3's interpreter
+#   VK_ICD_FILENAMES=json  Vulkan driver for the GPU backend comparison
 #   ORACLE=0       skip the PowerPC differential (needs a cross compiler and qemu-ppc64)
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")"
@@ -150,6 +151,17 @@ if [[ ${ARM64:-1} == 1 ]] && command -v aarch64-linux-gnu-gcc >/dev/null && comm
         qemu-aarch64 "$tmp/diff-arm64" check "$tmp/cases" "$tmp/results"
     fi
 else echo "SKIP: AArch64 pass (install gcc/g++-aarch64-linux-gnu and qemu-user)"; fi
+
+# The GPU backend against the reference rasterizer, on any Vulkan 1.3 driver such as lavapipe.
+if [[ -f /usr/include/vulkan/vulkan.h ]]; then
+    objects=(); for unit in "${core[@]}"; do objects+=("$tmp/portable/$unit.o"); done
+    "${CC:-cc}" "${cflags[@]}" tests/test_rsx_gpu.c tests/gpu_vulkan.c "${objects[@]}" -lvulkan -lm -o "$tmp/rsx-gpu"
+    g="$tmp/portable/guest" rc=0
+    if command -v spirv-val >/dev/null; then mkdir -p "$tmp/spirv"; export SPIRV_VAL="$tmp/spirv"; fi
+    python3 tools/display_demo.py "$g/triangle.elf" --triangle
+    "$tmp/rsx-gpu" "$g"/{triangle,mesh}.elf "$g"/{PULSE,QUADS}.ELF || rc=$?
+    [[ $rc == 0 || $rc == 77 ]] || exit "$rc"
+else echo "SKIP: GPU backend comparison (install libvulkan-dev and a Vulkan driver)"; fi
 
 # Host-only pieces: adapters, UI previews and mocked services.
 if [[ -f third_party/drako3d/include/drako3d.h ]]; then

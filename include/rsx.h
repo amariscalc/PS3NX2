@@ -39,6 +39,7 @@ typedef struct {
     RsxStatus (*clear)(Rsx *,uint32_t mask);
     RsxStatus (*draw)(Rsx *,const RsxDraw *);
     void (*sync)(Rsx *);             // results must be visible to the CPU
+    void (*stored)(Rsx *,unsigned location,uint32_t offset,size_t bytes); // memory changed outside draws
     void (*destroy)(Rsx *);
 } RsxBackend;
 struct Rsx {
@@ -109,5 +110,11 @@ void rsx_level(const RsxTexture *,unsigned level,unsigned slice,size_t *offset,u
 unsigned rsx_morton(unsigned x,unsigned y,unsigned w,unsigned h);
 
 extern const RsxBackend rsx_software;
-// GPU backend. Returns 0 when this build or device cannot run it.
-int rsx_gpu_attach(Rsx *);
+// GPU backend on top of a device, which it owns from then on. scale is the internal
+// resolution in percent of the guest surfaces. Draws the GPU path cannot express
+// run on the reference rasterizer instead.
+struct GpuDevice; struct GpuImage;
+int rsx_gpu_attach(Rsx *,struct GpuDevice *,unsigned scale);
+const void *rsx_gpu_stats(const Rsx *);      // GpuStats, or NULL
+// Pixels of a finished color surface at internal resolution, RGBA bytes. NULL when it is not on the GPU.
+const uint8_t *rsx_gpu_frame(Rsx *,unsigned location,uint32_t offset,unsigned *width,unsigned *height);

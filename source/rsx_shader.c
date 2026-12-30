@@ -119,7 +119,7 @@ int rsx_decode_vertex(RsxProgram *p,const uint32_t *words,unsigned count,unsigne
         if (n->output!=RSX_NO_REG) p->outputs|=1u<<n->output;
     }
     p->bytes=16*(last+1);
-    p->hash=hash_words(words,4*(last+1))^start*UINT64_C(0x9e3779b97f4a7c15);
+    p->hash=p->code_hash=hash_words(words,4*(last+1))^start*UINT64_C(0x9e3779b97f4a7c15);
     p->literals=start; // entry slot of a vertex program
     return 1;
 }
@@ -137,7 +137,7 @@ int rsx_decode_fragment(RsxProgram *p,const uint32_t *words,unsigned count) {
         [RSX_EX2]=1,[RSX_LG2]=1,[RSX_LIT]=1,[RSX_LRP]=3,[RSX_COS]=1,[RSX_SIN]=1,[RSX_PK2]=1,[RSX_UP2]=1,[RSX_POW]=2,[RSX_PKB]=1,[RSX_UPB]=1,[RSX_PK16]=1,[RSX_UP16]=1,[RSX_BEM]=3,
         [RSX_PKG]=1,[RSX_UPG]=1,[RSX_DP2A]=3,[RSX_TXL]=2,[RSX_TXB]=2,[RSX_REFL]=2,[RSX_DP2]=2,[RSX_NRM]=1,[RSX_DIV]=2,[RSX_DIVSQ]=2,[RSX_LIF]=1};
     memset(p,0,offsetof(RsxProgram,inst));
-    p->fragment=1; p->literals=0; p->inputs=p->outputs=p->textures=p->bytes=0; p->branches=p->kills=p->relative=0; p->error=NULL;
+    p->fragment=1; p->literals=0; p->code_hash=UINT64_C(14695981039346656037); p->inputs=p->outputs=p->textures=p->bytes=0; p->branches=p->kills=p->relative=0; p->error=NULL;
     static uint16_t at_word[RSX_FP_MAX*8]; // word offset to instruction, for structured targets
     unsigned pos=0;
     memset(at_word,0xff,sizeof at_word);
@@ -216,6 +216,7 @@ int rsx_decode_fragment(RsxProgram *p,const uint32_t *words,unsigned count) {
             if (n.op>=RSX_TEX && n.op<=RSX_TXL) p->textures|=1u<<n.unit;
             if (n.op==RSX_KIL) p->kills=1;
         }
+        for (unsigned i=0;i<4;i++) p->code_hash=(p->code_hash^words[pos+i])*UINT64_C(1099511628211);
         p->inst[p->count++]=n;
         pos+=length;
         if (n.end) break;
@@ -229,7 +230,7 @@ int rsx_decode_fragment(RsxProgram *p,const uint32_t *words,unsigned count) {
         p->inst[i].target=(uint16_t)to;
     }
     p->bytes=4*pos;
-    p->hash=hash_words(words,pos);
+    p->hash=hash_words(words,pos); p->code_hash^=p->code_hash>>29;
     return 1;
 }
 
@@ -307,7 +308,7 @@ static void compute(const RsxInst *n,const RsxVec a[3],RsxVec *d) {
     case RSX_LOG: case RSX_LG2: ALL(log2f(x[0]));
     case RSX_SIN: ALL(sinf(x[0]));
     case RSX_COS: ALL(cosf(x[0]));
-    case RSX_POW: ALL(powf(x[0],y[0]));
+    case RSX_POW: ALL(x[0]==0 && y[0]==0?1:exp2f(y[0]*log2f(x[0])));  // no real power of a negative base
     case RSX_LRP: EACH(x[i]*(y[i]-z[i])+z[i]);
     case RSX_DIV: EACH(x[i]/y[0]);
     case RSX_DIVSQ: EACH(x[i]==0?0:x[i]/sqrtf(y[0]));
