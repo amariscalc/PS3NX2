@@ -578,7 +578,7 @@ static PpuStatus crew_error(Session *s,Spu *spu,SpuStatus rc) {
 static PpuStatus crew_slice(Session *s,int *progress) {
     Crew *w=s->crew;
     uint64_t wall=platform_microseconds();
-    __atomic_store_n(&w->time,guest_now(s),__ATOMIC_RELAXED);
+    __atomic_store_n(&s->shared_time,guest_now(s),__ATOMIC_RELAXED);
     int waiting=s->threads[s->current].state!=READY;
     *progress=0;
     if (!__atomic_exchange_n(&w->attention,0,__ATOMIC_ACQ_REL) && wall-w->published<(waiting?50:500)) { *progress=w->calm<4; if (waiting) platform_sleep(20); return PPU_OK; }

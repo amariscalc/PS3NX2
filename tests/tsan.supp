@@ -1,0 +1,4 @@
+# Unsynchronized accesses of guest programs to guest memory. The emulated PPU and SPUs
+# race there exactly as the title wrote it; host state has to stay clean.
+race:load_be
+race:store_be

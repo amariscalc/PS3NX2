@@ -278,7 +278,7 @@ static uint64_t spu_timebase(Spu *spu) {
     Session *s=spu->memory.user;
     Ppu c={.user=s};
     if (!spu->lane || s->clock) return guest_timebase(&c);
-    uint64_t now=__atomic_load_n(&s->crew->time,__ATOMIC_RELAXED); // virtual time belongs to the emulation thread
+    uint64_t now=__atomic_load_n(&s->shared_time,__ATOMIC_RELAXED); // virtual time belongs to the emulation thread
     return now/10*798+now%10*798/10;
 }
 static const SpuHooks managed_hooks={spu_service,spu_request,spu_remote,spu_timebase};

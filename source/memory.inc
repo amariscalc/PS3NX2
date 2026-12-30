@@ -12,9 +12,9 @@ static uint32_t user_map(Session *s,uint32_t size,uint32_t align) {
     return base;
 }
 static void user_unmap(Session *s,uint32_t base,uint32_t size) {
-    crew_hold(s); // no transfer may still use the region
+    quiesce(s); // no transfer may still use the region
     if (guest_map_remove(s->map,base)) s->user_used-=size;
-    crew_release(s);
+    resume(s);
 }
 
 // Blocks are kept sorted by address. Neighbouring free blocks merge.
@@ -234,7 +234,7 @@ static PpuStatus memory_call(Ppu *c,Session *s) {
             SharedBlock *m=s->shared+i;
             if (!m->id || !m->address || m->address!=(uint32_t)a) continue;
             if (!pointer(c,b,4,4)) return PPU_BAD_ADDRESS;
-            crew_hold(s); guest_map_remove(s->map,m->address); crew_release(s);
+            quiesce(s); guest_map_remove(s->map,m->address); resume(s);
             m->address=0;
             ppu_write32(c,b,m->id);
             return reply(c,0);

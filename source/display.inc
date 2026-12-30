@@ -88,7 +88,8 @@ static PpuStatus rsx_advance(Session *s,unsigned budget,RsxStatus *last) {
     if (rc==RSX_STARVED) return PPU_OK; // the title may still be writing this packet
     return rsx_result(s,rc);
 }
-static int rsx_pending(Session *s) { return s->rsx && s->io_size && !s->rsx_blocked && get32(&s->threads[0].cpu,GCM_CONTROL)!=s->rsx->get; }
+#include "engine.inc"
+static int rsx_pending(Session *s) { return !s->engine && s->rsx && s->io_size && !s->rsx_blocked && get32(&s->threads[0].cpu,GCM_CONTROL)!=s->rsx->get; }
 // Vertical blank and deferred callbacks. Called between thread slices.
 static void rsx_events(Session *s) {
     Ppu *c=&s->threads[s->current].cpu;
@@ -159,6 +160,7 @@ static PpuStatus gcm_init(Ppu *c,Session *s) {
     for (unsigned i=0;i<2048;i++) { put64(c,GCM_REPORTS+16*i,UINT64_MAX); ppu_write32(c,GCM_REPORTS+16*i+8,0); ppu_write32(c,GCM_REPORTS+16*i+12,0xffffffff); }
     s->flip_status=1;
     ppu_write32(c,a,CONTEXT);
+    engine_start(s);
     return reply(c,0);
 }
 static uint32_t gcm_append(Ppu *c,uint32_t context,uint32_t method,uint32_t value) {
@@ -228,6 +230,15 @@ static PpuStatus display_call(Ppu *c,Session *s) {
     case GCM_FLIP: { // queue everything written so far, then the flip
         if (b>=8 || !s->buffers[b].width || !to_offset(s,get32(c,a+8),&v)) return PPU_UNSUPPORTED;
         if (a!=CONTEXT) { gcm_append(c,(uint32_t)a,0xfeac,(uint32_t)b); return reply(c,0); }
+        if (s->engine) { // executed in FIFO order by the RSX thread
+            // Two frames in flight at most. The caller repeats the call until there is room.
+            if (s->engine->flips>=2) { c->pc-=4; s->yielded=1; if (engine_active(s)) platform_sleep(20); return PPU_OK; }
+            ++s->engine->flips;
+            engine_queue(s->engine,v,(uint32_t)b);
+            __atomic_thread_fence(__ATOMIC_RELEASE);
+            ppu_write32(c,GCM_CONTROL,v);
+            return reply(c,0);
+        }
         ppu_write32(c,GCM_CONTROL,v);
         RsxStatus last;
         PpuStatus rc=rsx_advance(s,~0u,&last);
@@ -242,7 +253,18 @@ static PpuStatus display_call(Ppu *c,Session *s) {
     case GCM_CALLBACK: { // the command buffer is full: drain it and start over
         RsxStatus last;
         if (!to_offset(s,get32(c,a+8),&v)) return PPU_BAD_ADDRESS;
+        __atomic_thread_fence(__ATOMIC_RELEASE);
         if (!s->wrapping) { ppu_write32(c,GCM_CONTROL,v); s->wrapping=1; }
+        if (s->engine) {
+            if (!engine_idle(s->engine,v)) { c->pc=c->pc-4; s->yielded=1; return PPU_OK; }
+            engine_hold(s);
+            s->wrapping=0;
+            uint32_t begin=get32(c,a);
+            ppu_write32(c,a+8,begin);
+            if (to_offset(s,begin,&v)) { x->get=v; ppu_write32(c,GCM_CONTROL,v); ppu_write32(c,GCM_CONTROL+4,v); }
+            engine_release(s);
+            return reply(c,0);
+        }
         PpuStatus rc=rsx_advance(s,~0u,&last);
         if (rc) return rc;
         if (last!=RSX_IDLE) { c->pc=c->pc-4; s->yielded=1; s->rsx_blocked=0; return PPU_OK; } // wait for a semaphore

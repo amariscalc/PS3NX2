@@ -26,7 +26,7 @@ static uint64_t guest_timebase(Ppu *c) {
 }
 static int heap_free(Session *s,uint32_t base);
 static void release_stack(Session *s,GuestThread *t) {
-    if (t->region) { crew_hold(s); if (guest_map_remove(s->map,t->region)) t->region=0; crew_release(s); }
+    if (t->region) { quiesce(s); if (guest_map_remove(s->map,t->region)) t->region=0; resume(s); }
     if (t->tls) { heap_free(s,t->tls); t->tls=0; }
 }
 static uint32_t map_stack(Session *s,GuestThread *t,uint32_t size) {
@@ -169,7 +169,8 @@ static PpuStatus guest_call(Ppu *c,Session *s,uint32_t opd,unsigned kind,uint32_
 static PpuStatus schedule(Session *s) {
     GuestReport *r=s->report;
     const unsigned quantum=s->unbounded?4096:256;
-    uint64_t polled=0,spins=0;
+    uint64_t polled=0,spins=0,looked_at=0,mark=0;
+    unsigned waits=0;
     unsigned idle=0;
     uint64_t seen=0,since=s->io && s->io->watchdog_us?guest_now(s):0,looked=0;
     while (r->steps<s->budget) {
@@ -204,9 +205,17 @@ static PpuStatus schedule(Session *s) {
         }
         // Activity: service calls, frames, SPU transfers and RSX packets. A guest that only computes for this long is taken for hung.
         if (since && ++looked%512==0) {
-            uint64_t now=guest_now(s),mark=r->calls+r->frames+(uint64_t)r->spu.dma_commands+r->spu.sent+r->spu.received+(s->rsx?s->rsx->counters.methods:0);
+            uint64_t now=guest_now(s),mark=r->calls+r->frames+(uint64_t)r->spu.dma_commands+r->spu.sent+r->spu.received+engine_methods(s);
             if (mark!=seen) { seen=mark; since=now?now:1; }
             else if (now-since>s->io->watchdog_us) { r->hung=1; return PPU_BUDGET; }
+        }
+        if (s->crew || s->engine) __atomic_store_n(&s->shared_time,guest_now(s),__ATOMIC_RELAXED);
+        if (s->engine) {
+            PpuStatus rc=engine_poll(s);
+            if (rc!=PPU_OK) return rc;
+            // Nothing else polls the applet and the controllers while the RSX presents by itself.
+            uint64_t t0=platform_microseconds();
+            if (s->io->poll && t0-looked_at>8000) { looked_at=t0; if (!s->io->poll(s->io->user)) { r->cancelled=1; return PPU_STOP; } }
         }
         if (rsx_pending(s)) { PpuStatus rc=rsx_advance(s,4096,NULL); if (rc!=PPU_OK) return rc; }
         s->rsx_blocked=0; // a semaphore may have been released meanwhile
@@ -222,6 +231,12 @@ static PpuStatus schedule(Session *s) {
         if (s->threads[next].state!=READY) {
             if (!waiting) return PPU_STOP;
             if (rsx_pending(s) && !s->rsx_blocked) { if (++idle<100000) continue; }
+            if (s->engine) {
+                // Time does not pass for a title that waits for drawing in virtual time.
+                if (engine_active(s)) { waits=0; platform_sleep(20); continue; }
+                if (!waits++) mark=engine_passes(s);
+                if (engine_passes(s)-mark<2 && waits<100000) { platform_sleep(20); continue; } // it may not have seen the last store
+            }
             // Periodic devices alone must not hide a deadlock in virtual time.
             if ((!s->clock) && !spu_live(s) && next_deadline(s)!=UINT64_MAX && ++idle<200000) continue;
             // Parked PPU threads can still be released by a running SPU.
@@ -248,7 +263,7 @@ static PpuStatus schedule(Session *s) {
             }
             return PPU_DEADLOCK;
         }
-        idle=0;
+        idle=waits=0;
         if (r->steps>=s->budget) return PPU_BUDGET;
         if (next!=s->current) {
             // Conservatively drop reservations before another context can write.

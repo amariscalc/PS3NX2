@@ -11,7 +11,7 @@ typedef struct Crew {
     uint32_t count,hold,busy,quit,attention;
     unsigned workers,held;
     uint32_t code_full;           // translated code has to be thrown away
-    uint64_t published,merged,time;
+    uint64_t published,merged;
     unsigned calm;
     CrewWorker worker[CREW_WORKERS];
 } Crew;

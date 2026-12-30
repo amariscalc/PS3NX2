@@ -141,6 +141,8 @@ typedef struct {
     int initialized;
     struct SpuJit *spu_jit;
     struct Crew *crew;
+    struct Engine *engine;
+    uint64_t shared_time; // guest_now for the other threads in virtual time
     struct SpuSystem *spus;
     struct Spurs *spurs[4];
 } Session;
@@ -155,11 +157,21 @@ static int audio_running(const Session *);
 static uint64_t audio_due(const Session *);
 static void rsx_events(Session *);
 static int rsx_pending(Session *);
+static PpuStatus engine_poll(Session *);
+static int engine_active(Session *);
+static void engine_hold(Session *);
+static void engine_release(Session *);
+static void engine_stop(Session *);
+static void engine_drain(Session *);
+static uint64_t engine_passes(Session *);
+static uint64_t engine_methods(Session *);
 static PpuStatus rsx_advance(Session *,unsigned,RsxStatus *);
 static PpuStatus result(SpuStatus rc) {
     return rc==SPU_OK?PPU_OK:rc==SPU_LIMIT?PPU_BUDGET:rc==SPU_INVALID?PPU_BAD_ADDRESS:PPU_UNSUPPORTED;
 }
 #include "crew.inc"
+static void quiesce(Session *s) { engine_hold(s); crew_hold(s); } // before guest memory goes away
+static void resume(Session *s) { crew_release(s); engine_release(s); }
 static PpuStatus io(Ppu *cpu,uint32_t addr,int write,uint32_t *word) {
     Session *s=cpu->user;
     unsigned slot=(addr-0xe0000000u)>>20;
@@ -197,6 +209,7 @@ static PpuStatus process_call(Ppu *c,Session *s) {
     case 22: // _sys_process_exit, single process only
         r->exited=1;
         r->exit_code=(uint32_t)a;
+        engine_drain(s);
         return PPU_STOP;
     case 25:
         if (!pointer(c,b,4,4)) return PPU_BAD_ADDRESS;
@@ -257,7 +270,15 @@ static PpuStatus library_call(Ppu *c,Session *s,unsigned id) {
     if ((id>=AUDIO_INIT && id<=AUDIO_ADD6) || IN(CELLAUDIO)) return audio_call(c,s);
     if (id>=H_CELLKBINIT && id<=H_CELLMOUSEEND) return input_call(c,s);
     if (IN(SYS_IO)) return pad_call(c,s);
-    if (id<=GCM_CALLBACK || IN(CELLGCMSYS)) return display_call(c,s);
+    if (id<=GCM_CALLBACK || IN(CELLGCMSYS)) {
+        // Calls that change what the RSX reads stop it first.
+        int stop=id==GCM_BUFFER || id==H_CELLGCMMAPEAIOADDRESS || id==H_CELLGCMMAPEAIOADDRESSWITHFLAGS || id==H_CELLGCMMAPMAINMEMORY || id==H_CELLGCMUNMAPEAIOADDRESS ||
+            id==H_CELLGCMUNMAPIOADDRESS || id==H_CELLGCMSETDEFAULTCOMMANDBUFFER;
+        if (stop) engine_hold(s);
+        PpuStatus rc=display_call(c,s);
+        if (stop) engine_release(s);
+        return rc;
+    }
     if (IN(CELLGAME)) return game_call(c,s);
     if (IN(CELLRTC)) return rtc_call(c,s);
     if (IN(CELLSPURS)) { crew_hold(s); PpuStatus rc=spurs_call(c,s); if (s->crew) crew_alert(s->crew); crew_release(s); return rc; }
@@ -326,7 +347,7 @@ const char *guest_run_disc(const char *path,const char *disc,GuestReport *r) {
     return guest_run_io(path,disc,r,NULL);
 }
 
-static uint64_t rsx_time(void *c) { return guest_now(((Ppu*)c)->user)*1000; }
+static uint64_t rsx_time(void *c) { Session *s=((Ppu*)c)->user; return (s->engine && !s->clock?__atomic_load_n(&s->shared_time,__ATOMIC_RELAXED):guest_now(s))*1000; }
 static uint32_t service_veneer(Ppu *c,Linker *l,unsigned call) {
     uint32_t at=VENEER_BASE+l->veneers++*VENEER_BYTES;
     ppu_write32(c,at,0x39600000u|call);
@@ -509,6 +530,7 @@ const char *guest_run_io(const char *path,const char *disc,GuestReport *r,const 
     if (wall) r->elapsed_us=wall(io->user)-started;
     r->unresolved_variables=session->link.unresolved_variables;
     note_missing(session);
+    engine_stop(session);
     live_report(session);
     thread_report(session);
     if (session->rsx) {
@@ -530,6 +552,7 @@ const char *guest_run_io(const char *path,const char *disc,GuestReport *r,const 
     error=NULL;
 done:
     if (session) {
+        engine_stop(session);
         spu_release(session);
         rsx_destroy(session->rsx);
         free(session->sfo);
