@@ -17,6 +17,26 @@ static void worker(u64 index) {
     cellSyncBarrierNotify(&barrier);
     sys_ppu_thread_exit(0);
 }
+// Asynchronous transfers: the title's function runs on another thread once each is done
+extern s32 cellFsReadWithOffset(s32,u64,void *,u64,u64 *),cellFsWriteWithOffset(s32,u64,const void *,u64,u64 *),cellFsAioInit(const char *),cellFsAioFinish(const char *),cellFsAioRead(void *,s32 *,const void *),cellFsAioWrite(void *,s32 *,const void *);
+typedef struct { u32 fd,rest; u64 offset; u32 buffer,pad; u64 size,user; } Transfer;
+static Transfer job[4]; static volatile u32 finished; static s32 told[4],failure[4]; static u64 moved[4];
+static void transferred(Transfer *t,s32 error,s32 id,u64 size) { u32 i=(u32)t->user; told[i]=id; failure[i]=error; moved[i]=size; ++finished; }
+static int transfers(s32 fd) {
+    u32 opd[2]; s32 id[4]; u64 n,at;
+    descriptor(opd,(void*)transferred);
+    CHECK(!cellFsLseek(fd,77,0,&at) && !cellFsReadWithOffset(fd,4500,back,100,&n) && n==100 && back[0]==block[4500] && back[99]==block[4599]);
+    CHECK(!cellFsWriteWithOffset(fd,4700,"middle",6,&n) && n==6 && !cellFsLseek(fd,0,1,&at) && at==77);
+    CHECK((u32)cellFsAioRead(job,id,opd)==0x8001002fu && !cellFsAioInit("/dev_hdd0"));
+    for (u32 i=0;i<4;i++) job[i]=(Transfer){i==3?200u:(u32)fd,0,i==1?4700:i*1000,EA(back+i*1000),0,i==1?6:900,i};
+    for (u32 i=0;i<4;i++) CHECK(!(i==2?cellFsAioWrite(job+i,id+i,opd):cellFsAioRead(job+i,id+i,opd)));
+    for (u32 i=0;i<2000 && finished<4;i++) lv2(141,100,0,0,0,0,0);
+    CHECK(finished==4 && !cellFsAioFinish("/dev_hdd0"));
+    for (u32 i=0;i<4;i++) CHECK(told[i]==id[i] && (i==3?(u32)failure[i]==0x8001002au && !moved[i]:!failure[i] && moved[i]==(i==1?6:900)));
+    for (u32 i=0;i<900;i++) CHECK(back[i]==block[i]);
+    CHECK(back[1000]=='m' && back[1005]=='e');
+    return 0;
+}
 int main(void) {
     // Files
     const char *dir="/dev_hdd0/game/PS3NX2FS";
@@ -30,6 +50,7 @@ int main(void) {
     CHECK(cellFsOpen("/dev_hdd0/game/PS3NX2FS/A.BIN",0,&fd,0,0) && !cellFsOpen("/dev_hdd0/game/PS3NX2FS/B.BIN",0,&fd,0,0));
     CHECK(!cellFsLseek(fd,1234,0,&n) && n==1234 && !cellFsRead(fd,back,sizeof back,&n) && n==sizeof block-1234 && !cellFsClose(fd));
     for (u32 i=0;i<n;i++) CHECK(back[i]==block[1234+i]);
+    CHECK(!cellFsOpen("/dev_hdd0/game/PS3NX2FS/B.BIN",02,&fd,0,0)); { int rc=transfers(fd); if (rc) return rc; } CHECK(!cellFsClose(fd));
     u32 files=0; struct { u8 type,length; char name[256]; } entry;
     CHECK(!cellFsOpendir(dir,&fd));
     while (!cellFsReaddir(fd,&entry,&n) && n) files+=entry.type==2;

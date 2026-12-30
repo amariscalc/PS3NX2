@@ -14,6 +14,8 @@ typedef struct {
 } Vfs;
 PpuStatus vfs_call(Ppu *cpu,Vfs *fs);
 PpuStatus vfs_space(Ppu *cpu,Vfs *fs,int block); // free space, or block sizes
+// Reads or writes at a place of an open file without moving its position. Returns an LV2 error, or 1 for a bad address.
+uint32_t vfs_at(Ppu *cpu,Vfs *fs,uint64_t fd,uint64_t offset,uint64_t buffer,uint64_t size,int write,uint64_t *done);
 void vfs_close(Vfs *fs);
 // Host access to writable mounts, by guest path
 typedef struct { char name[64]; uint64_t size; int64_t time; int directory; } VfsItem;

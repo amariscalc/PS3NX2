@@ -81,8 +81,10 @@ static void media_free(Session *s) {
     for (unsigned i=0;i<DECODERS;i++) if (s->media->decoder[i].id) decoder_close(s->media,s->media->decoder+i);
     free(s->media); s->media=NULL;
 }
+static void aio_events(Session *);
 static int media_active(Session *s) { // something will still happen without help from the title
     Media *m=s->media; int on=0;
+    if (s->aio.count) return 1;
     if (!m) return 0;
     host_lock(&m->lock,1);
     for (unsigned i=0;i<DECODERS;i++) { const Decoder *d=m->decoder+i; on|=d->id && (d->say_count || (d->unit_count && d->out_count+4<=OUTPUTS)); }
@@ -92,6 +94,7 @@ static int media_active(Session *s) { // something will still happen without hel
 // Gives the next message of each decoder to its guest thread. Called between thread slices.
 static void media_events(Session *s) {
     Media *m=s->media;
+    aio_events(s);
     if (!m) return;
     if (!m->thread) while (media_step(m)) {}
     for (unsigned i=0;i<DECODERS;i++) {

@@ -31,7 +31,7 @@ TABLE = {
 "sys_fs": [("cellFsOpen",801),("cellFsRead",802),("cellFsClose",804),("cellFsStat",808),("cellFsFstat",809),("cellFsLseek",818),
     ("cellFsOpendir",805),("cellFsReaddir",806),("cellFsClosedir",807),
     ("cellFsWrite",803),("cellFsMkdir",811),("cellFsRename",812),("cellFsRmdir",813),("cellFsUnlink",814),("cellFsFsync",820),("cellFsTruncate",831),("cellFsFtruncate",832)]
-    + auto("cellFsGetFreeSize cellFsGetBlockSize"),
+    + auto("cellFsGetFreeSize cellFsGetBlockSize cellFsReadWithOffset cellFsWriteWithOffset cellFsAioInit cellFsAioFinish cellFsAioRead cellFsAioWrite"),
 "sysPrxForUser": [(n,"H_"+n.strip("_").upper()) for n in """sys_initialize_tls sys_process_is_stack sys_time_get_system_time
     sys_lwmutex_create sys_lwmutex_destroy sys_lwmutex_lock sys_lwmutex_trylock sys_lwmutex_unlock
     sys_lwcond_create sys_lwcond_destroy sys_lwcond_wait sys_lwcond_signal sys_lwcond_signal_all sys_lwcond_signal_to
@@ -127,7 +127,7 @@ PARTIAL = {
 "cellPngDecOpen":"allocation callbacks are not called","cellJpgDecOpen":"allocation callbacks are not called","cellPngDecSetParameter":"8 bits per channel","cellJpgDecSetParameter":"no reduced decoding",
 "cellSpursJobGuardInitialize":"requestSpuCount is recorded only","cellSpursJobSetMaxGrab":"jobs are taken one at a time","cellSpursCreateJobChain":"host job manager with its own local store layout, no label commands","cellSpursCreateJobChainWithAttribute":"host job manager with its own local store layout, no label commands",
 **{n:"files are stored without the console's encryption, no error dialogs" for n in "cellSaveDataAutoSave cellSaveDataAutoSave2 cellSaveDataAutoLoad cellSaveDataAutoLoad2 cellSaveDataListAutoSave cellSaveDataListAutoLoad cellSaveDataFixedSave cellSaveDataFixedSave2 cellSaveDataFixedLoad cellSaveDataFixedLoad2".split()},
-"cellMsgDialogOpen2":"text and buttons, answered by the host","cellAudioOutConfigure":"stereo or downmix to stereo","cellFsGetFreeSize":"reports a fixed amount",
+"cellMsgDialogOpen2":"text and buttons, answered by the host","cellAudioOutConfigure":"stereo or downmix to stereo","cellFsGetFreeSize":"reports a fixed amount","cellFsAioRead":"transfers happen when their turn comes, without a host thread","cellFsAioWrite":"transfers happen when their turn comes, without a host thread","cellFsAioInit":"one queue for all mount points","cellFsAioFinish":"does not wait",
 **{n:"tiled and compressed layouts are not modelled, memory stays linear" for n in "cellGcmSetTile cellGcmSetTileInfo cellGcmBindTile cellGcmUnbindTile cellGcmSetInvalidateTile".split()},
 **{n:"depth culling hints have no effect" for n in "cellGcmSetZcull cellGcmBindZcull cellGcmUnbindZcull".split()},
 "cellGcmSetGraphicsHandler":"stored, graphics exceptions stop the title instead","cellGcmSetVBlankFrequency":"stays at 59.94 Hz",

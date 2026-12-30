@@ -44,6 +44,7 @@ typedef struct { uint32_t opd,argument; } Interrupt;
 typedef struct { uint32_t opd,argument[5]; } Posted;
 typedef struct { char name[16]; int read_only; uint32_t callback,user; TrophySet *set; } TrophyContext;
 enum { TROPHY_CONTEXTS=4 };
+typedef struct { uint32_t control,opd,id,fd,buffer; uint64_t offset,size; int write; } AioJob;
 enum { MAX_FILE=64*1024*1024, THREADS=64, CALLBACKS=8, OBJECTS=2048, QUEUES=64, PORTS=64, FLAGS=64,
        TIMERS=32, CONTAINERS=16, SHARED=512, INTERRUPTS=16, POSTED=320, INTERRUPT_THREAD=0x1fffffe };
 enum { MUTEX=1, SEMAPHORE, CONDITION, RWLOCK };
@@ -132,6 +133,7 @@ typedef struct {
     unsigned interrupt_head,interrupt_count;
     Posted posted[POSTED];
     TrophyContext trophy[TROPHY_CONTEXTS]; uint8_t trophy_handle[TROPHY_CONTEXTS]; int trophies; // handle: 1 open, 2 aborted
+    struct { AioJob job[32]; unsigned head,count,serial,users; } aio;
     unsigned np; // 1 sceNp, 2 sceNp2, 4 message handler
     unsigned posted_count;
     uint32_t pad_setting[7];
@@ -246,6 +248,7 @@ static void live_report(Session *);
 #include "media.inc"
 #include "savedata.inc"
 #include "trophy.inc"
+#include "files.inc"
 #include "sync_library.inc"
 #include "images.inc"
 #include "unicode.inc"
@@ -352,7 +355,7 @@ static PpuStatus library_call(Ppu *c,Session *s,unsigned id) {
     if (IN(CELLNETCTL)) return network_call(c,s);
     if (id>=H_CELLVIDEOOUTGETCONFIGURATION && id<=H_CELLAUDIOOUTCONFIGURE) return output_call(c,s);
     if (id>=H_CELLMSGDIALOGOPEN2 && id<=H_CELLMSGDIALOGOPENERRORCODE) return dialog_call(c,s);
-    if (IN(SYS_FS)) return vfs_space(c,&s->fs,id==H_CELLFSGETBLOCKSIZE);
+    if (IN(SYS_FS)) return files_call(c,s);
     if (id==H_CELLSYSUTILCHECKCALLBACK) return sysutil_deliver(c,s);
     return runtime_call(c,s);
 #undef IN

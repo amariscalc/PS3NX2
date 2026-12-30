@@ -317,6 +317,27 @@ PpuStatus vfs_call(Ppu *cpu,Vfs *fs) {
     if(pos<0) {g[3]=E_IO;return PPU_OK;}
     store64(cpu,g[6],(uint64_t)pos); g[3]=0; return PPU_OK;
 }
+uint32_t vfs_at(Ppu *cpu,Vfs *fs,uint64_t fd,uint64_t offset,uint64_t buffer,uint64_t size,int write,uint64_t *done) {
+    *done=0;
+    if (fd<3 || fd>=3+VFS_FILES || !fs->fd[fd-3]) return E_BADF;
+    FILE *f=fs->fd[fd-3];
+    int image=(int)fs->image[fd-3];
+    if (write && image) return E_BADF;
+    if (offset>INT64_MAX || (size>16*1024*1024u && !fs->unbounded)) return E_INVAL;
+    if (image) { uint64_t n=fs->length[fd-3]; if (offset>=n) return 0; if (size>n-offset) size=n-offset; }
+    uint8_t *p=size?ppu_at(cpu,buffer,(size_t)size):NULL;
+    if (size && !p) return 1;
+    off_t old=ftello(f);
+    if (old<0 || fseeko(f,(off_t)(offset+(image?fs->base[fd-3]:0)),SEEK_SET)) return E_IO;
+    size_t n=!size?0:write?fwrite(p,1,(size_t)size,f):fread(p,1,(size_t)size,f);
+    int bad=ferror(f);
+    clearerr(f);
+    if (fseeko(f,old,SEEK_SET)) bad=1;
+    if (!write) { ppu_dirty(cpu,buffer,n); fs->bytes+=(unsigned)n; }
+    *done=n;
+    // A file opened for the other direction only refuses the transfer
+    return bad?(n?E_IO:E_BADF):0;
+}
 PpuStatus vfs_space(Ppu *cpu,Vfs *fs,int block) {
     uint64_t *g=cpu->gpr;
     (void)fs;
