@@ -1,1 +1,1 @@
-platform codec shader_store jit_memory ppu ppu_cache ppu_jit guest_map spu spu_cache spu_jit raw_spu rsx rsx_shader rsx_texture rsx_raster rsx_spirv rsx_gpu elf64 self loader guest vfs image_decode settings scale upscale pace audio_sink
+platform codec shader_store jit_memory ppu ppu_cache ppu_jit guest_map spu spu_cache spu_jit raw_spu rsx rsx_shader rsx_texture rsx_raster rsx_spirv rsx_gpu gpu_upscale elf64 self loader guest vfs image_decode settings scale upscale pace audio_sink

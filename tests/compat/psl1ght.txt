@@ -1,0 +1,46 @@
+# Programs of PSL1GHT (https://github.com/ps3dev/PSL1GHT), built unchanged by tools/build_psl1ght.sh.
+# name | verdict | seconds | least frames | client port:text | text that must appear, separated by ;; ("net:" what a client of the program receives)
+adectest|finishes|12|0||adectest done: PASS
+audiomixtest|finishes|90|0||audiomix: PASS
+audiosync|finishes|40|0||
+audiotest|keeps running|8|0||playOneBlock: 0, 8
+avconftest|finishes|6|0||gamma set to 1.10: ok;;avconftest done
+blitting|finishes|10|60||blitting finished
+camera|finishes|8|30||cameraInit() returned 0
+debugtest|finishes|6|0||
+echoserv|keeps running|6|0|2002:echo this|net:echo this
+gemsample|finishes|8|1||load gem module return 0
+gemtest|finishes|8|1||
+httptest|finishes|6|0||
+kbtest|finishes|12|0|2002:x|net:Calling ioKbInit(7) returned 0;;net:Finished.
+mars_event_flag|finishes|40|0||done
+mars_host_queue|finishes|40|0||done
+mars_host_wait|finishes|60|0||done
+mars_schedule|finishes|40|0||done
+mars_semaphore|finishes|40|0||done
+mars_yield|finishes|40|0||done
+marsjq|finishes|120|0||
+msgdialog|finishes|10|1||msgdialog test done
+networktest|finishes|8|0||Socket created
+osk|finishes|10|1||Hello PS3NX2 typed this!
+padtest|finishes|12|0|2002:x|net:Calling ioPadInit(7) returned 0
+prxload|finishes|6|0||hellomod_greet: "Hello from a PRX module!" (24 chars);;PRX_OK
+rsxtest|finishes|15|20||rsxtest done
+rsxtest_bump|finishes|15|10||rsxtest_bump done
+rsxtest_cgc|finishes|25|10||0 errors;;the same as the build-time rsx_vp;;rsxtest_cgc done
+rsxtest_dl|finishes|15|20||
+rsxtest_flip|finishes|15|20||
+rsxtest_spu|finishes|15|20||rsxtest_spu done
+rsxtest_tile|finishes|15|20||
+rsxtest_userbuf|finishes|8|0||rsxtest_userbuf done: PASS
+rsxtest_vpconst|finishes|12|60||ppu check: PASS (0 errors);;vpconst done
+rsxtimestamp|finishes|40|900||
+spuchain|finishes|8|0||
+spudma|finishes|8|0||ABCDEFGHIJKLMNOP
+spumars|finishes|20|0||
+spuparallel|finishes|8|0||
+spurs|finishes|8|0||SpursInfo;;Finalize spurs
+sputest|finishes|8|0||SPU Mailbox return value: 1337baad
+sputhread|finishes|8|0||output values: 33 55
+threadtest|finishes|20|0||Exiting thread test
+vdectest|finishes|12|0||vdectest done: PASS

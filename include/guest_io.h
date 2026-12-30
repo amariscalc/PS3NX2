@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #pragma once
+#include <stddef.h>
 #include <stdint.h>
 
 // Private dispatch numbers used by the static linker, not PS3 syscall IDs.
@@ -44,6 +45,7 @@ typedef struct {
     int (*dialog)(void *,uint32_t type,const char *text);
     // Optional. Edits UTF-16 text of at most `longest` characters. Returns 0 when the user cancels.
     int (*keyboard)(void *,const uint16_t *message,uint16_t *text,unsigned longest);
+    void (*tty)(void *,const char *,size_t); // everything the title prints. The report keeps the first 2 KiB
     int network;                      // sockets may leave this machine. Otherwise loopback only
     uint32_t vram;                    // local memory in bytes, 64 MiB when zero
     unsigned ppu_lanes;               // host threads besides the first that run guest PPU threads. Needs a clock

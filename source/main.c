@@ -212,7 +212,7 @@ static const GpuPresent *next_frame(void *unused,unsigned w,unsigned h) {
     measure();
     unsigned across=(unsigned)height*w/h,down=(unsigned)height;
     if (across>(unsigned)width) { across=(unsigned)width; down=(unsigned)width*h/w; }
-    p=(GpuPresent){.left=((unsigned)width-across)/2,.top=((unsigned)height-down)/2,.linear=active.value[SET_FILTER]>0,.interval=active.value[SET_DYNAMIC]==1?2:1};
+    p=(GpuPresent){.left=((unsigned)width-across)/2,.top=((unsigned)height-down)/2,.linear=active.value[SET_FILTER]>0,.upscale=active.value[SET_FILTER]==3,.sharpness=settings_number(&active,SET_SHARPNESS),.interval=active.value[SET_DYNAMIC]==1?2:1};
     p.right=p.left+across; p.bottom=p.top+down;
     int open=question[0][0]!=0;
     if ((!active.value[SET_OVERLAY] || !live.lines) && !open) { drawn=0; return &p; }
@@ -340,6 +340,22 @@ static int guest_dialog(void *unused,uint32_t type,const char *message) {
     if (answer>0) drawn[0]=question[0][0]=0;
     return answer;
 }
+// The console's own text input.
+static int guest_keyboard(void *unused,const uint16_t *say,uint16_t *text,unsigned longest) {
+    (void)unused;
+    char title[256],start[2048],typed[2048]="";
+    ssize_t n=utf16_to_utf8((uint8_t*)title,say,sizeof title-1); title[n<0?0:n]=0;
+    n=utf16_to_utf8((uint8_t*)start,text,sizeof start-1); start[n<0?0:n]=0;
+    SwkbdConfig k;
+    if (R_FAILED(swkbdCreate(&k,0))) return 0;
+    swkbdConfigMakePresetDefault(&k);
+    swkbdConfigSetHeaderText(&k,title); swkbdConfigSetInitialText(&k,start); swkbdConfigSetStringLenMax(&k,longest);
+    Result rc=swkbdShow(&k,typed,sizeof typed);
+    swkbdClose(&k);
+    if (R_FAILED(rc)) return 0;
+    n=utf8_to_utf16(text,(const uint8_t*)typed,longest); text[n<0?0:n]=0;
+    return 1;
+}
 static int show(double);
 static void write_reports(const Title *t,const char *error,const Settings *used) {
     char config[512];
@@ -379,10 +395,11 @@ static void boot_title(void) {
     const GuestIO io={.present=present_guest,.present_rgba=present_rgba,.audio=play_guest,.pad=guest_pad,.rumble=guest_rumble,.dialog=guest_dialog,
         .budget=UINT64_MAX,.unbounded=1,.clock=guest_clock,.virtual_demos=!disc,.wall=guest_clock,.idle=guest_idle,.poll=guest_poll,
         .gpu=active.value[SET_GRAPHICS]?NULL:make_gpu,.frame=active.value[SET_GRAPHICS] || active.value[SET_PRESENT] || active.value[SET_FILTER]==2?NULL:next_frame,
-        .spu_workers=settings_workers(&active,platform_cores()),.rsx_thread=active.value[SET_THREADS]!=0,.audio_thread=active.value[SET_THREADS]!=0,.gpu_fps=settings_number(&active,SET_DYNAMIC),.gpu_scale=settings_number(&active,SET_RESOLUTION),
+        .spu_workers=settings_workers(&active,platform_cores()),.rsx_thread=active.value[SET_THREADS]!=0,.audio_thread=active.value[SET_THREADS]!=0,.ppu_lanes=settings_lanes(&active,platform_cores()),.network=active.value[SET_NETWORK],.keyboard=guest_keyboard,.gpu_fps=settings_number(&active,SET_DYNAMIC),.gpu_scale=settings_number(&active,SET_RESOLUTION),
         .ppu_interpreter=active.value[SET_PPU],.spu_interpreter=active.value[SET_SPU],.watchdog_us=(uint64_t)settings_number(&active,SET_WATCHDOG)*1000000,
         .volume=settings_number(&active,SET_VOLUME),.vram=settings_number(&active,SET_VRAM)<<20,.firmware=active.value[SET_MODULES]};
     audio_pages=settings_number(&active,SET_LATENCY);
+    snprintf(gpu_title,sizeof gpu_title,"%s",title->id[0]?title->id:""); // shaders this title used before load first
     activity("En ejecución. Mantén  -  y  +  para volver a Aurora.");
     show(4.0);
     memset(&live,0,sizeof live);

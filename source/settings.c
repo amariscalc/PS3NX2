@@ -8,7 +8,7 @@
 LIST(ppu,"JIT ARM64","Intérprete"); LIST(spu,"Recompilador ARM64","Intérprete"); LIST(gfx,"Drako3D","Software"); LIST(profile,"Compatibilidad","Equilibrado","Rendimiento","Desarrollador","Manual");
 LIST(threads,"Un hilo, repetible","Automático","1 para SPU","2 para SPU","3 para SPU","4 para SPU"); LIST(present,"Directa","Con copia"); LIST(buffers,"Doble","Triple"); NUMBERS(buffers_n,2,3); LIST(dynamic,"No","Hacia 30 FPS","Hacia 60 FPS"); NUMBERS(dynamic_n,0,30,60);
 LIST(sharp,"0 %","25 %","50 %","75 %","100 %"); NUMBERS(sharp_n,0,25,50,75,100);
-LIST(res,"360p","480p","540p","720p","900p","1080p"); NUMBERS(res_n,50,67,75,100,125,150); LIST(filter,"Sin filtro","Bilineal","FSR 1 por CPU"); LIST(vram,"64 MiB","128 MiB","256 MiB"); NUMBERS(vram_n,64,128,256);
+LIST(res,"360p","480p","540p","720p","900p","1080p"); NUMBERS(res_n,50,67,75,100,125,150); LIST(filter,"Sin filtro","Bilineal","FSR 1 por CPU","FSR 1 por GPU"); LIST(lanes,"Uno por turnos","Automático","2 a la vez","3 a la vez","4 a la vez"); LIST(network,"Solo esta consola","Permitida"); LIST(vram,"64 MiB","128 MiB","256 MiB"); NUMBERS(vram_n,64,128,256);
 LIST(volume,"Silencio","25 %","50 %","75 %","100 %","125 %"); NUMBERS(volume_n,1,25,50,75,100,125); LIST(latency,"Baja (3 bloques)","Media (5 bloques)","Alta (8 bloques)"); NUMBERS(latency_n,3,5,8);
 LIST(zone,"0 %","5 %","12 %","20 %","30 %"); NUMBERS(zone_n,0,5,12,20,30); LIST(onoff,"No","Sí"); LIST(layout,"Posición PlayStation","Letras de Nintendo","Personalizada"); LIST(overlay,"No","FPS","Completa");
 LIST(modules,"Propios","Tu firmware"); LIST(dog,"Nunca","10 s","20 s","60 s"); NUMBERS(dog_n,0,10,20,60); LIST(log,"Al detenerse","Siempre con JSON");
@@ -22,7 +22,7 @@ const SettingInfo setting_info[SET_COUNT]={
     {"buffers","Búferes de imagen","Triple evita esperas a costa de un fotograma de retraso",2,buffers,buffers_n,1},
     {"internal","Resolución interna","Relativa a un juego de 720p. Solo con Drako3D",6,res,res_n,3},
     {"dynamic","Resolución dinámica","Baja la resolución interna cuando un fotograma tarda demasiado",3,dynamic,dynamic_n,0},
-    {"filter","Escalado de salida","Cómo se amplía la imagen a la pantalla",3,filter,NULL,1},
+    {"filter","Escalado de salida","Cómo se amplía la imagen a la pantalla. Por GPU no copia la imagen",4,filter,NULL,1},
     {"sharpness","Nitidez","Realce de FSR 1",5,sharp,sharp_n,2},
     {"vram","Memoria local","256 MiB como la consola. Menos ahorra memoria",3,vram,vram_n,2},
     {"volume","Volumen","",6,volume,volume_n,4},
@@ -34,6 +34,8 @@ const SettingInfo setting_info[SET_COUNT]={
     {"modules","Módulos de sistema","Tu firmware: usa las PRX descifradas de tu consola que haya en dev_flash",2,modules,NULL,0},
     {"watchdog","Detectar bloqueos","Detiene un título sin actividad y vuelve aquí",4,dog,dog_n,2},
     {"log","Informe","last-run.txt y last-run.json",2,log,NULL,1},
+    {"ppu_lanes","Hilos PPU","Cuántos hilos PPU del título se ejecutan a la vez. Necesita Núcleos distinto de un hilo",5,lanes,NULL,1},
+    {"network","Red","Sockets del título. Solo esta consola no deja salir nada",2,network,NULL,0},
 };
 const char *const setting_buttons[12]={"Cruz","Círculo","Cuadrado","Triángulo","L1","R1","L2","R2","L3","R3","Start","Select"};
 void settings_defaults(Settings *s) {
@@ -62,6 +64,11 @@ unsigned settings_workers(const Settings *s,unsigned cores) {
     if (v>1) return v-1;
     // The PPU keeps its core. The RSX thread waits most of the time with a GPU, so it shares.
     return cores<3?1:cores-2>6?6:cores-2;
+}
+unsigned settings_lanes(const Settings *s,unsigned cores) {
+    unsigned v=s->value[SET_LANES];
+    if (!s->value[SET_THREADS] || !v) return 0;
+    return v>1?v-1:cores>=6?1:0; // SPU workers use most cores, and two PPU threads is what the console has
 }
 unsigned settings_number(const Settings *s,unsigned w) { return setting_info[w].numbers?setting_info[w].numbers[s->value[w]]:s->value[w]; }
 const char *settings_name(const Settings *s,unsigned w) { return setting_info[w].names[s->value[w]]; }

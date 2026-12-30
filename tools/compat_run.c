@@ -34,6 +34,7 @@ static int pad(void *u,unsigned port,GuestPad *p) {
     if (at>limit*.7) p->buttons=(int)(at*4)&1?0x0800:0x40; // Start, Cross
     return 1;
 }
+static FILE *printed; static void tty(void *u,const char *p,size_t n) { (void)u; if (printed && ftell(printed)<4<<20) fwrite(p,1,n,printed); }
 static int dialog(void *u,uint32_t kind,const char *text) { (void)u; (void)kind; printf("  dialog: %.120s\n",text); return strstr(text,"error")?-1:1; } // error messages stay until the title closes them
 static int keyboard(void *u,const uint16_t *say,uint16_t *text,unsigned longest) {
     (void)u; (void)say; static const char typed[]="PS3NX2 typed this"; unsigned n=0;
@@ -67,8 +68,9 @@ int main(int argc,char **argv) {
     snprintf(path,sizeof path,"%s/storage",argv[2]); mkdir(path,0777);
     char storage[600]; snprintf(storage,sizeof storage,"%s/storage",argv[2]); snprintf(path,sizeof path,"%s/dev_hdd0",storage); mkdir(path,0777);
     unsigned lanes=getenv("LANES")?(unsigned)atoi(getenv("LANES")):1,threads=getenv("SERIAL")==NULL;
-    GuestIO io={.storage=storage,.present=present,.audio=audio,.pad=pad,.dialog=dialog,.keyboard=keyboard,.network=getenv("NETWORK")!=NULL,.clock=clock_us,.idle=nap,.poll=poll,.budget=UINT64_MAX,.unbounded=1,.watchdog_us=20000000,
+    GuestIO io={.storage=storage,.present=present,.audio=audio,.pad=pad,.dialog=dialog,.tty=tty,.keyboard=keyboard,.network=getenv("NETWORK")!=NULL,.clock=clock_us,.idle=nap,.poll=poll,.budget=UINT64_MAX,.unbounded=1,.watchdog_us=20000000,
         .spu_workers=threads?2:0,.rsx_thread=(int)threads,.audio_thread=(int)threads,.ppu_lanes=threads?lanes:0};
+    snprintf(path,sizeof path,"%s.tty",base); printed=fopen(path,"wb");
     begun=now();
     pthread_t other; char *peer=getenv("CLIENT");
     if (peer && !pthread_create(&other,NULL,client,peer)) pthread_detach(other);
@@ -80,6 +82,7 @@ int main(int argc,char **argv) {
         for (size_t i=0;i<(size_t)width*height;i++) { unsigned k=last[3*i]>>3<<10|last[3*i+1]>>3<<5|last[3*i+2]>>3; if (!seen[k]) { seen[k]=1; ++colors; } }
         snprintf(path,sizeof path,"%s.ppm",base); f=fopen(path,"wb"); if (f) { fprintf(f,"P6 %u %u 255\n",width,height); fwrite(last,3,(size_t)width*height,f); fclose(f); }
     }
+    if (printed) { fclose(printed); printed=NULL; }
     ReportStage stage=report_stage(&r,error);
     // Reached the time limit while alive, or ended with exit code zero
     const char *verdict=error?"rejected":r.exited?r.exit_code?"exits with an error":"finishes":r.cancelled?"keeps running":"stops";

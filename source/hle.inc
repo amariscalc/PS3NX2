@@ -22,6 +22,7 @@ static int guest_store(Ppu *c,uint64_t a,const void *data,size_t n) {
     return 1;
 }
 static void tty_text(Session *s,const char *text,size_t n) {
+    if (s->io && s->io->tty && n) s->io->tty(s->io->user,text,n);
     GuestReport *r=s->report;
     size_t room=sizeof r->tty-1-r->length;
     for (size_t i=0;i<n && i<room;i++) {

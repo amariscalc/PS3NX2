@@ -80,7 +80,13 @@ static PpuStatus game_call(Ppu *c,Session *s) {
 static void sysutil_post(Session *s,uint32_t opd,uint32_t a,uint32_t b,uint32_t d) {
     if (opd && s->posted_count<POSTED) s->posted[s->posted_count++]=(Posted){opd,{a,b,d}};
 }
+static void dialog_ask(Session *s) {
+    if (!s->dialog || s->dialog_type&0x3000 || !s->io || !s->io->dialog) return; // progress bars have no buttons
+    int answer=s->io->dialog(s->io->user,s->dialog_type,s->dialog_text);
+    if (answer>=0) { s->dialog=0; sysutil_post(s,s->dialog_callback,(uint32_t)answer,s->dialog_argument,0); }
+}
 static PpuStatus sysutil_deliver(Ppu *c,Session *s) {
+    dialog_ask(s);
     if (!s->posted_count) return reply(c,0);
     Posted p=s->posted[0];
     memmove(s->posted,s->posted+1,--s->posted_count*sizeof *s->posted);
@@ -102,9 +108,9 @@ static PpuStatus dialog_call(Ppu *c,Session *s) {
         else while (n<512 && (p=ppu_at(c,g[4]+n,1)) && *p) text[n++]=(char)*p;
         text[n]=0;
         s->dialog=1; s->dialog_callback=call; s->dialog_argument=data;
-        // The answer arrives synchronously, its callback through cellSysutilCheckCallback.
-        int answer=s->io->dialog(s->io->user,type,text);
-        if (answer>=0 && !(type&0x3000)) { s->dialog=0; sysutil_post(s,s->dialog_callback,(uint32_t)answer,s->dialog_argument,0); }
+        // Asked now and again with every cellSysutilCheckCallback until the player answers or the title closes it.
+        s->dialog_type=type; snprintf(s->dialog_text,sizeof s->dialog_text,"%s",text);
+        dialog_ask(s);
         ++s->report->dialogs;
         return reply(c,0);
     }

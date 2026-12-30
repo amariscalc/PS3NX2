@@ -132,7 +132,7 @@ typedef struct {
     uint32_t pad_setting[7];
     unsigned pad_seen,keyboard_ready,mouse_ready,network;
     int dialog,game_checked;
-    uint32_t dialog_callback,dialog_argument;
+    uint32_t dialog_callback,dialog_argument,dialog_type; char dialog_text[513];
     uint8_t *sfo;
     size_t sfo_size;
     uint32_t return_veneer,exit_veneer;

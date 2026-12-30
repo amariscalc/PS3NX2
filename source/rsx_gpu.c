@@ -35,6 +35,7 @@ typedef struct {
     uint8_t *frame; size_t frame_capacity;
     int busy;
     GpuStats stats;
+    GpuUpscaler *upscaler;
 } Gpu;
 static uint32_t be32(const uint8_t *p) { return (uint32_t)p[0]<<24|(uint32_t)p[1]<<16|(uint32_t)p[2]<<8|p[3]; }
 static void *room(void *p,size_t *cap,size_t need) {
@@ -495,6 +496,7 @@ static void destroy(Rsx *s) {
     if (!g) return;
     GpuDevice *d=g->device;
     d->finish(d,&(uint64_t){0});
+    gpu_upscaler_free(d,g->upscaler);
     for (unsigned i=0;i<SURFACES;i++) if (g->surface[i].image) d->image_free(d,g->surface[i].image);
     for (unsigned i=0;i<TEXTURES;i++) if (g->texture[i].image) d->image_free(d,g->texture[i].image);
     for (unsigned i=0;i<PROGRAMS;i++) free(g->program[i].words);
@@ -532,6 +534,7 @@ int rsx_gpu_present(Rsx *s,unsigned location,uint32_t offset,unsigned width,unsi
         if (!k->image || k->depth || k->stale || k->location!=location || k->offset!=offset || target_format(k->format)!=GPU_RGBA8 || k->width<width || k->height<height) continue;
         f.image=k->image; f.width=width*k->real_width/k->width; f.height=height*k->real_height/k->height;
         ++g->stats.direct_frames;
+        if (f.upscale) g->stats.upscaled+=gpu_upscale(g->device,&g->upscaler,&f,f.sharpness)!=0;
         return g->device->present(g->device,&f);
     }
     // Written by the CPU, a transfer or the software fallback: the picture comes from memory.
@@ -539,6 +542,7 @@ int rsx_gpu_present(Rsx *s,unsigned location,uint32_t offset,unsigned width,unsi
     f.image=NULL; f.pixels=rsx_at(s,location,offset,(size_t)how->pitch*(height-1)+width*4); f.width=width; f.height=height; f.guest=1;
     if (!f.pixels) return 0;
     ++g->stats.copied_frames;
+    if (f.upscale) g->stats.upscaled+=gpu_upscale(g->device,&g->upscaler,&f,f.sharpness)!=0;
     return g->device->present(g->device,&f);
 }
 void rsx_gpu_rescale(Rsx *s,unsigned scale) { // between frames

@@ -34,6 +34,7 @@ typedef struct GpuPresent {
     GpuImage *image; unsigned width,height;             // part of the image that holds the frame
     const uint8_t *pixels; size_t pitch; int guest;     // without image. guest: big-endian XRGB, otherwise RGBA
     unsigned left,top,right,bottom;                     // on the screen, the rest stays black
+    int upscale; unsigned sharpness;                    // 1: FSR 1 on the GPU, sharpness 0 to 100
     int linear; unsigned interval;                      // refreshes per frame: 1 is 60 FPS, 2 is 30
     const uint32_t *overlay; unsigned overlay_width,overlay_height,overlay_left,overlay_top; // RGBA with straight alpha, or NULL
 } GpuPresent;
@@ -55,7 +56,10 @@ struct GpuDevice {
     int (*present)(GpuDevice *,const GpuPresent *);
     void (*destroy)(GpuDevice *);
 };
+typedef struct GpuUpscaler GpuUpscaler;
+int gpu_upscale(GpuDevice *,GpuUpscaler **,GpuPresent *,unsigned sharpness); // see gpu_upscale.c. 0: present as it is
+void gpu_upscaler_free(GpuDevice *,GpuUpscaler *);
 extern const char gpu_pending[];         // the error of program() while a shader compiles in the background: ask again later
 GpuDevice *gpu_drako_create(void);      // NULL when this build has no Drako3D or no shader compiler
 extern char gpu_title[48];                // names the list of shaders that are loaded ahead
-typedef struct { uint64_t waited,draws,fallbacks,uploads,upload_bytes,downloads,compiled,compile_us,surface_hits,direct_frames,copied_frames,write_backs,write_back_bytes; unsigned programs,textures,surfaces; char last_fallback[64]; } GpuStats;
+typedef struct { uint64_t waited,upscaled,draws,fallbacks,uploads,upload_bytes,downloads,compiled,compile_us,surface_hits,direct_frames,copied_frames,write_backs,write_back_bytes; unsigned programs,textures,surfaces; char last_fallback[64]; } GpuStats;
