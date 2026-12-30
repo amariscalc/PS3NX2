@@ -371,9 +371,9 @@ static PpuStatus sysmodule_call(Ppu *c,Session *s) {
     }
     return reply(c,SYSMODULE_UNKNOWN);
 }
+static const uint16_t modes[][3]={{1,1920,1080},{2,1280,720},{4,720,480},{5,720,576},{10,1600,1080},{11,1440,1080},{12,1280,1080},{13,960,1080}};
 static PpuStatus sysutil_call(Ppu *c,Session *s) {
     uint64_t *g=c->gpr,a=g[3],b=g[4];
-    static const uint16_t modes[][3]={{1,1920,1080},{2,1280,720},{4,720,480},{5,720,576},{10,1600,1080},{11,1440,1080},{12,1280,1080},{13,960,1080}};
     switch (g[11]) {
     case H_CELLSYSUTILREGISTERCALLBACK:
         if (a>=4) return reply(c,SYSUTIL_VALUE);

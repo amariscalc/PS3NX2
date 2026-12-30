@@ -18,6 +18,15 @@ static int queue_send(Session *s,unsigned id,const QueueEvent *event) {
     q->items[(q->head+q->count++)%q->capacity]=*event;
     return 1;
 }
+static EventQueue *new_queue(Session *s,unsigned type,unsigned capacity,uint64_t key) {
+    for (unsigned i=0;i<QUEUES;i++) if (!s->queues[i].id) {
+        QueueEvent *items=calloc(capacity,sizeof *items);
+        if (!items) return NULL;
+        s->queues[i]=(EventQueue){.id=0x8d000000u+(++s->serial),.type=type,.key=key,.capacity=capacity,.items=items};
+        return s->queues+i;
+    }
+    return NULL;
+}
 static PpuStatus queue_call(Ppu *c,Session *s) {
     const unsigned invalid=0x80010002u, missing=0x80010005u, busy=0x8001000au;
     const unsigned connected=0x80010015u, disconnected=0x80010016u;
@@ -32,15 +41,9 @@ static PpuStatus queue_call(Ppu *c,Session *s) {
             ppu_read32(c,b+4,&type);
             if (!g[6] || g[6]>127) return reply(c,invalid);
             if (protocol<1 || protocol>2 || type<1 || type>2) return reply(c,invalid);
-            if (g[5]) return PPU_UNSUPPORTED; // IPC key
-            for (unsigned i=0;i<QUEUES;i++) if (!s->queues[i].id) {
-                QueueEvent *items=calloc(g[6],sizeof *items);
-                if (!items) break;
-                unsigned id=0x8d000000u+(++s->serial);
-                s->queues[i]=(EventQueue){.id=id,.type=type,.capacity=g[6],.items=items};
-                ppu_write32(c,a,id);
-                return reply(c,0);
-            }
+            for (unsigned i=0;g[5] && i<QUEUES;i++) if (s->queues[i].id && s->queues[i].key==g[5]) return reply(c,0x80010014u);
+            EventQueue *made=new_queue(s,type,(unsigned)g[6],g[5]);
+            if (made) { ppu_write32(c,a,made->id); return reply(c,0); }
         } else {
             if (b!=1) return reply(c,invalid);
             for (unsigned i=0;i<PORTS;i++) if (!s->ports[i].id) {
@@ -85,6 +88,7 @@ static PpuStatus queue_call(Ppu *c,Session *s) {
             wake(t);
         }
         for (unsigned i=0;i<PORTS;i++) if (s->ports[i].queue==qid) s->ports[i].queue=0;
+        if (q->audio) --s->audio.queues;
         free(q->items);
         *q=(EventQueue){0};
         break;

@@ -173,7 +173,7 @@ for frame in "1 0" "2.2 0" "2.9 0" "4 0" "4 1" "4 2"; do
     test "$(wc -c < "$tmp/frame")" -eq 8294400
 done
 echo "PASS: Aurora opening, transition and all three views"
-"${CC:-cc}" "${cflags[@]}" tests/test_texture.c source/{platform,jit_memory,ppu,ppu_cache,ppu_jit,guest_map,elf64,self,loader,vfs}.c -lm -o "$tmp/texture"
+"${CC:-cc}" "${cflags[@]}" tests/test_texture.c $(sed "s,[^ ]*,source/&.c,g; s,source/guest.c,," source/core.list) -lm -o "$tmp/texture"
 "$tmp/texture"
 "${CC:-cc}" -std=c11 -O2 -Wall -Wextra -Werror tests/test_audio_out.c -o "$tmp/audio-out"
 "$tmp/audio-out"

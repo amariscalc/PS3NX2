@@ -4,6 +4,7 @@
 #include "ppu.h"
 #include "guest_io.h"
 #include "raw_spu.h"
+#include "rsx.h"
 enum { TRACE=48 };
 typedef struct { uint32_t id,thread,lr,arg[3],result; } GuestCall;
 typedef struct {
@@ -13,6 +14,12 @@ typedef struct {
     unsigned spu_groups,spu_threads;
     unsigned image_size,arena_size,tls_size;
     unsigned frames, width, height, polls;
+    RsxCounters rsx;
+    char rsx_error[96];
+    uint32_t rsx_words[4];
+    const char *graphics;          // backend that drew the frames
+    int gpu;
+    unsigned rumbles,dialogs,lost_interrupts,audio_underruns,audio_clipped;
     unsigned methods, clears, last_method;
     unsigned triangles,fragments,audio_blocks;
     unsigned vertices,indices,texels,clipped,jit_blocks;

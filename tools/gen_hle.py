@@ -13,13 +13,23 @@ TABLE = {
 "cellGcmSys": [("cellGcmAddressToOffset","GCM_TO_OFFSET"),("cellGcmIoOffsetToAddress","GCM_TO_ADDRESS"),
     ("cellGcmGetCurrentDisplayBufferId","GCM_CURRENT"),("_cellGcmInitBody","GCM_INIT"),("cellGcmGetConfiguration","GCM_CONFIG"),
     ("cellGcmSetDisplayBuffer","GCM_BUFFER"),("_cellGcmSetFlipCommand","GCM_FLIP"),("cellGcmSetFlip","GCM_FLIP"),
-    ("cellGcmSetFlipMode","GCM_MODE"),("cellGcmGetFlipStatus","GCM_STATUS"),("cellGcmResetFlipStatus","GCM_RESET"),("cellGcmSetWaitFlip","GCM_WAIT")],
+    ("cellGcmSetFlipMode","GCM_MODE"),("cellGcmGetFlipStatus","GCM_STATUS"),("cellGcmResetFlipStatus","GCM_RESET"),("cellGcmSetWaitFlip","GCM_WAIT")]
+    + auto("""cellGcmSetPrepareFlip cellGcmGetControlRegister cellGcmGetLabelAddress cellGcmGetReportDataAddress cellGcmGetReportDataAddressLocation cellGcmGetReport cellGcmGetTimeStamp
+    cellGcmSetFlipHandler cellGcmSetVBlankHandler cellGcmSetUserHandler cellGcmSetGraphicsHandler cellGcmGetVBlankCount cellGcmGetLastFlipTime cellGcmSetVBlankFrequency cellGcmSetFlipStatus
+    cellGcmMapMainMemory cellGcmMapEaIoAddress cellGcmMapEaIoAddressWithFlags cellGcmUnmapIoAddress cellGcmUnmapEaIoAddress cellGcmGetMaxIoMapSize cellGcmGetOffsetTable
+    cellGcmSetDefaultCommandBuffer cellGcmSetupContextData cellGcmGetTiledPitchSize cellGcmSetDebugOutputLevel
+    cellGcmSetTile cellGcmSetTileInfo cellGcmBindTile cellGcmUnbindTile cellGcmSetZcull cellGcmBindZcull cellGcmUnbindZcull cellGcmSetInvalidateTile"""),
 "cellAudio": [("cellAudioInit","AUDIO_INIT"),("cellAudioQuit","AUDIO_QUIT"),("cellAudioPortOpen","AUDIO_OPEN"),("cellAudioPortStart","AUDIO_START"),
-    ("cellAudioPortStop","AUDIO_STOP"),("cellAudioPortClose","AUDIO_CLOSE"),("cellAudioAddData","AUDIO_ADD"),("cellAudioAdd2chData","AUDIO_ADD2"),("cellAudioAdd6chData","AUDIO_ADD6")],
-"sys_io": [("cellPadInit","PAD_INIT"),("cellPadGetData","PAD_READ"),("cellPadEnd","PAD_END"),("cellPadGetInfo2","PAD_INFO2")],
+    ("cellAudioPortStop","AUDIO_STOP"),("cellAudioPortClose","AUDIO_CLOSE"),("cellAudioAddData","AUDIO_ADD"),("cellAudioAdd2chData","AUDIO_ADD2"),("cellAudioAdd6chData","AUDIO_ADD6")]
+    + auto("cellAudioGetPortConfig cellAudioGetPortTimestamp cellAudioGetPortBlockTag cellAudioSetPortLevel cellAudioCreateNotifyEventQueue cellAudioCreateNotifyEventQueueEx cellAudioSetNotifyEventQueue cellAudioSetNotifyEventQueueEx cellAudioRemoveNotifyEventQueue"),
+"sys_io": [("cellPadInit","PAD_INIT"),("cellPadGetData","PAD_READ"),("cellPadEnd","PAD_END"),("cellPadGetInfo2","PAD_INFO2")]
+    + auto("""cellPadGetInfo cellPadGetDataExtra cellPadClearBuf cellPadSetActDirect cellPadSetPortSetting cellPadGetCapabilityInfo cellPadInfoPressMode cellPadInfoSensorMode cellPadSetPressMode cellPadSetSensorMode
+    cellKbInit cellKbGetInfo cellKbEnd cellMouseInit cellMouseGetInfo cellMouseEnd"""),
 "sys_libc": [("memset","LIBC_SET"),("memcpy","LIBC_COPY"),("memmove","LIBC_MOVE"),("memcmp","LIBC_COMPARE")],
 "sys_fs": [("cellFsOpen",801),("cellFsRead",802),("cellFsClose",804),("cellFsStat",808),("cellFsFstat",809),("cellFsLseek",818),
-    ("cellFsOpendir",805),("cellFsReaddir",806),("cellFsClosedir",807)],
+    ("cellFsOpendir",805),("cellFsReaddir",806),("cellFsClosedir",807),
+    ("cellFsWrite",803),("cellFsMkdir",811),("cellFsRename",812),("cellFsRmdir",813),("cellFsUnlink",814),("cellFsFsync",820),("cellFsTruncate",831),("cellFsFtruncate",832)]
+    + auto("cellFsGetFreeSize cellFsGetBlockSize"),
 "sysPrxForUser": [(n,"H_"+n.strip("_").upper()) for n in """sys_initialize_tls sys_process_is_stack sys_time_get_system_time
     sys_lwmutex_create sys_lwmutex_destroy sys_lwmutex_lock sys_lwmutex_trylock sys_lwmutex_unlock
     sys_lwcond_create sys_lwcond_destroy sys_lwcond_wait sys_lwcond_signal sys_lwcond_signal_all sys_lwcond_signal_to
@@ -36,7 +46,14 @@ TABLE = {
     + [("sys_process_exit",22),("_sys_memset","LIBC_SET"),("_sys_memcpy","LIBC_COPY"),("_sys_memmove","LIBC_MOVE"),("_sys_memcmp","LIBC_COMPARE")],
 "cellSysmodule": [(n,"H_"+n.upper()) for n in "cellSysmoduleInitialize cellSysmoduleFinalize cellSysmoduleLoadModule cellSysmoduleUnloadModule cellSysmoduleIsLoaded".split()],
 "cellSysutil": [(n,"H_"+n.upper()) for n in """cellSysutilRegisterCallback cellSysutilUnregisterCallback cellSysutilCheckCallback
-    cellSysutilGetSystemParamInt cellVideoOutGetState cellVideoOutGetResolution cellVideoOutConfigure cellVideoOutGetResolutionAvailability""".split()],
+    cellSysutilGetSystemParamInt cellVideoOutGetState cellVideoOutGetResolution cellVideoOutConfigure cellVideoOutGetResolutionAvailability
+    cellVideoOutGetConfiguration cellVideoOutGetNumberOfDevice cellAudioOutGetNumberOfDevice cellAudioOutGetSoundAvailability cellAudioOutGetSoundAvailability2 cellAudioOutGetState cellAudioOutGetConfiguration cellAudioOutConfigure
+    cellMsgDialogOpen2 cellMsgDialogClose cellMsgDialogAbort cellMsgDialogProgressBarSetMsg cellMsgDialogProgressBarInc cellMsgDialogProgressBarReset""".split()],
+"cellGame": auto("cellGameBootCheck cellGamePatchCheck cellGameDataCheck cellGameContentPermit cellGameGetParamInt cellGameGetParamString cellGameGetSizeKB"),
+"cellRtc": auto("""cellRtcGetCurrentTick cellRtcGetCurrentClock cellRtcGetCurrentClockLocalTime cellRtcGetTick cellRtcSetTick cellRtcCompareTick cellRtcConvertLocalTimeToUtc cellRtcConvertUtcToLocalTime
+    cellRtcIsLeapYear cellRtcGetDaysInMonth cellRtcGetDayOfWeek cellRtcGetTime_t cellRtcSetTime_t
+    cellRtcTickAddTicks cellRtcTickAddMicroseconds cellRtcTickAddSeconds cellRtcTickAddMinutes cellRtcTickAddHours cellRtcTickAddDays cellRtcTickAddWeeks"""),
+"cellNetCtl": auto("cellNetCtlInit cellNetCtlTerm cellNetCtlGetState cellNetCtlGetInfo cellNetCtlAddHandler cellNetCtlDelHandler"),
 }
 # Entries that existed before the generator. They pin the algorithm and the names.
 KNOWN = {0x21ac3697,0x2a6fba9c,0x93806525,0x15bae46b,0xe315a0b2,0xa53d12ae,0xdc09357e,0x4ae8d215,0x72a577ce,0xb2e761d4,0x983fb9aa,
@@ -44,7 +61,16 @@ KNOWN = {0x21ac3697,0x2a6fba9c,0x93806525,0x15bae46b,0xe315a0b2,0xa53d12ae,0xdc0
     0x5909e3c4,0x831d70a5,0x5b162b7f,0xc3e14cbe,0x718bf5f8,0x4d5ff8e2,0x2cb51f0d,0x7de6dced,0xef3efa34,0xa397d042}
 # Functions whose behaviour covers only part of the original. Everything else in TABLE is complete.
 PARTIAL = {
-"cellAudioAddData":"input must be 256 aligned frames","cellAudioAdd2chData":"input must be 256 aligned frames","cellAudioAdd6chData":"input must be 256 aligned frames",
+**{n:"blocks go straight to the output, one port at a time" for n in ("cellAudioAddData","cellAudioAdd2chData","cellAudioAdd6chData")},
+**{n:"disc titles only, no installed data or patches" for n in ("cellGameBootCheck","cellGamePatchCheck","cellGameDataCheck","cellGameContentPermit","cellGameGetSizeKB")},
+**{n:"the console always reports offline" for n in ("cellNetCtlGetState","cellNetCtlGetInfo","cellNetCtlAddHandler","cellNetCtlDelHandler")},
+**{n:"progress is accepted but not drawn" for n in ("cellMsgDialogProgressBarSetMsg","cellMsgDialogProgressBarInc","cellMsgDialogProgressBarReset")},
+**{n:"devices are reported as absent" for n in ("cellKbGetInfo","cellMouseGetInfo")},
+"cellMsgDialogOpen2":"text and buttons, answered by the host","cellAudioOutConfigure":"stereo or downmix to stereo","cellFsGetFreeSize":"reports a fixed amount",
+**{n:"tiled and compressed layouts are not modelled, memory stays linear" for n in "cellGcmSetTile cellGcmSetTileInfo cellGcmBindTile cellGcmUnbindTile cellGcmSetInvalidateTile".split()},
+**{n:"depth culling hints have no effect" for n in "cellGcmSetZcull cellGcmBindZcull cellGcmUnbindZcull".split()},
+"cellGcmSetGraphicsHandler":"stored, graphics exceptions stop the title instead","cellGcmSetVBlankFrequency":"stays at 59.94 Hz",
+"cellGcmSetWaitFlip":"flips are already ordered with the commands",
 "cellGcmSetFlipMode":"flips always follow the vertical blank","cellVideoOutConfigure":"only the primary output",
 "sys_ppu_thread_create":"interrupt threads are refused","_sys_heap_create_heap":"all heaps share one arena","_sys_heap_delete_heap":"blocks stay allocated",
 "sys_prx_load_module":"decrypted modules only","cellSysmoduleLoadModule":"host modules are marked as loaded",

@@ -6,7 +6,7 @@
 enum { GCM_INIT=0x7000, GCM_CONFIG, GCM_BUFFER, GCM_FLIP, GCM_MODE,
        GCM_STATUS, GCM_RESET, GCM_WAIT, PAD_INIT, PAD_READ, PAD_END,
        AUDIO_INIT, AUDIO_QUIT, AUDIO_OPEN, AUDIO_START, AUDIO_STOP, AUDIO_CLOSE, AUDIO_ADD,
-       AUDIO_ADD2, AUDIO_ADD6, PAD_INFO2, GCM_TO_OFFSET, GCM_TO_ADDRESS, GCM_CURRENT,
+       AUDIO_ADD2, AUDIO_ADD6, PAD_INFO2, GCM_TO_OFFSET, GCM_TO_ADDRESS, GCM_CURRENT, GCM_CALLBACK,
        LIBC_SET, LIBC_COPY, LIBC_MOVE, LIBC_COMPARE,
        // Internal services reached through shared veneers.
        H_CALLBACK_RETURN=0x7030, H_THREAD_RETURN,
@@ -14,6 +14,13 @@ enum { GCM_INIT=0x7000, GCM_CONFIG, GCM_BUFFER, GCM_FLIP, GCM_MODE,
 #include "hle_ids.inc"
 };
 
+typedef struct {
+    int connected;
+    uint16_t buttons;                 // as the buttons callback
+    uint32_t sticks;                  // RX, RY, LX, LY bytes
+    uint8_t pressure[12];             // right left up down triangle circle cross square L1 R1 L2 R2, zero follows the button
+    uint16_t sensor[4];               // acceleration X Y Z and gyro, zero selects the rest position
+} GuestPad;
 typedef struct {
     void *user;
     // The guest owns the BE XRGB pixels until the callback returns.
@@ -28,6 +35,14 @@ typedef struct {
     uint64_t (*clock)(void *);        // microseconds. NULL selects virtual time
     void (*idle)(void *,uint32_t);    // sleep while every guest thread waits
     int (*poll)(void *);              // return 0 to stop a running guest
+    // Optional. Up to seven controllers, instead of buttons and sticks.
+    int (*pad)(void *,unsigned port,GuestPad *);
+    void (*rumble)(void *,unsigned port,int small,uint8_t large);
+    // Optional. Shows a message and returns 1 for OK or yes, 2 for no, 3 for back, -1 while it stays open.
+    int (*dialog)(void *,uint32_t type,const char *text);
+    uint32_t vram;                    // local memory in bytes, 64 MiB when zero
+    int gpu;                          // try the GPU backend first
+    const char *storage;              // host directory with dev_hdd0, for tests
 } GuestIO;
 
 static inline uint32_t guest_rgba(const uint8_t *p) {

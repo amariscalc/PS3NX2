@@ -38,8 +38,8 @@ int main(int argc,char **argv) {
     assert(!guest_run_io(argv[1],NULL,&r,&io) && r.status==PPU_BAD_ADDRESS && !r.clears);
     commands=fopen(argv[1],"r+b");
     assert(commands && !fseek(commands,8192+420+1,SEEK_SET));
-    assert(fputc(8,commands)!=EOF && fputc(0x1c,commands)!=EOF && !fclose(commands));
-    assert(!guest_run_io(argv[1],NULL,&r,&io) && r.status==PPU_UNSUPPORTED && r.last_method==0x1c90);
+    assert(fputc(8,commands)!=EOF && fputc(0x1f,commands)!=EOF && !fclose(commands));
+    assert(!guest_run_io(argv[1],NULL,&r,&io) && r.status==PPU_UNSUPPORTED && r.last_method==0x1f90);
     // Replace li r5,640 with a pitch shorter than the scanline.
     FILE *f=fopen(argv[1],"r+b");
     assert(f && !fseek(f,4096+4*19+2,SEEK_SET));

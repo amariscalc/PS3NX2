@@ -21,6 +21,6 @@ int main(int argc,char **argv) {
 #endif
     assert(r.triangles==2 && r.fragments==4398 && r.frames==240 && r.exit_code==42);
     FILE *f=fopen(argv[1],"r+b");
-    assert(f && !fseek(f,8192+448,SEEK_SET) && fputc(0,f)!=EOF && !fclose(f));
+    assert(f && !fseek(f,8192+450,SEEK_SET) && fputc(0x35,f)!=EOF && !fclose(f));
     assert(!guest_run_io(argv[1],NULL,&r,&io) && r.status==PPU_UNSUPPORTED && !r.frames);
 }

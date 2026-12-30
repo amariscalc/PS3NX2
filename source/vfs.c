@@ -2,10 +2,12 @@
 #include "vfs.h"
 #include "iso9660.h"
 #include <dirent.h>
+#include <errno.h>
 #include <limits.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <unistd.h>
 #define ROOT "sdmc:/switch/PS3NX2/"
 #define E_NOENT 0x80010006u
 #define E_BADF 0x8001002au
@@ -17,10 +19,10 @@ typedef struct VfsDir { unsigned count,next; struct { uint8_t type; char name[25
 enum { DIR_ITEMS=4096 };
 
 // Maps a guest path to a host path, or to a member of the disc image.
-// Returns 0 when rejected, 1 for a host path, 2 for an image member.
+// Returns 0 when rejected, 1 for a host path, 2 for an image member, 3 for a writable host path.
 static int resolve(const char *p,const Vfs *fs,char *out,size_t cap) {
     static const struct { const char *guest,*host; } mounts[]={
-        {"/dev_hdd0",ROOT "dev_hdd0"},{"/dev_usb000",ROOT "dev_usb000"},{"/dev_flash",ROOT "dev_flash"},
+        {"/dev_hdd0","dev_hdd0"},{"/dev_usb000","dev_usb000"},{"/dev_flash","dev_flash"},
         {"/dev_bdvd/PS3_GAME",NULL},{"/app_home","USRDIR"}};
     char clean[1024];
     size_t n=0;
@@ -42,14 +44,16 @@ static int resolve(const char *p,const Vfs *fs,char *out,size_t cap) {
                 if ((unsigned char)q[j]<32 || q[j]==':' || q[j]=='\\') return 0;
             q+=len+(q[len]=='/');
         }
-        const char *root=mounts[i].host,*sub="";
-        if (i>=3) { sub=root?root:""; root=fs->disc; }
+        const char *root=fs->root?fs->root:ROOT,*sub=mounts[i].host?mounts[i].host:"";
+        char base[600];
+        if (i>=3) root=fs->disc;
+        else { size_t r=strlen(root); if (r>=sizeof base) return 0; memcpy(base,root,r+1); while (r && base[r-1]=='/') base[--r]=0; root=base; }
         if (!root || !*root) return 0;
         int image=i>=3 && iso_name(fs->disc);
         int w=image?snprintf(out,cap,"%s%s%s",sub,*sub && *rest?"/":"",rest):
                     snprintf(out,cap,"%s%s%s%s%s",root,*sub?"/":"",sub,*rest?"/":"",rest);
         if (w<0 || (size_t)w>=cap) return 0;
-        return image?2:1;
+        return image?2:i<2?3:1;
     }
     return 0;
 }
@@ -146,6 +150,17 @@ static PpuStatus metadata(Ppu *cpu,uint64_t size,int directory) {
     cpu->gpr[3]=0;
     return PPU_OK;
 }
+// CELL_FS_O_CREAT 0100, EXCL 0200, TRUNC 01000, APPEND 02000 (octal).
+static FILE *open_storage(const char *path,unsigned flags) {
+    FILE *f=fopen(path,"rb");
+    int exists=f!=NULL;
+    if (f) fclose(f);
+    errno=0;
+    if (exists && flags&0100 && flags&0200) { errno=EEXIST; return NULL; }
+    if (!exists && !(flags&0100)) return NULL;
+    if (flags&02000) return fopen(path,"a+b");
+    return fopen(path,!exists || flags&01000?"w+b":"r+b");
+}
 static int valid(const Ppu *c,uint64_t a,size_t n) { return a && !(a&3) && ppu_at(c,a,n); }
 PpuStatus vfs_call(Ppu *cpu,Vfs *fs) {
     uint64_t *g=cpu->gpr, arg=g[3];
@@ -161,7 +176,8 @@ PpuStatus vfs_call(Ppu *cpu,Vfs *fs) {
         }
         char path[1024];
         int kind=p?resolve(p,fs,path,sizeof path):0;
-        if (!kind || (sc==801 && g[4])) { g[3]=E_ACCESS; return PPU_OK; } // read-only access
+        unsigned flags=sc==801?(unsigned)g[4]:0;
+        if (!kind || (flags&~03303u)!=0 || (flags&3)==3 || (flags && kind!=3)) { g[3]=E_ACCESS; return PPU_OK; } // only storage is writable
         int image=kind==2;
         if (sc==808) {
             if (image) {
@@ -192,13 +208,27 @@ PpuStatus vfs_call(Ppu *cpu,Vfs *fs) {
         while(i<VFS_FILES && fs->fd[i]) ++i;
         if(i==VFS_FILES) {g[3]=E_MFILE;return PPU_OK;}
         IsoExtent e={0};
-        FILE *f=image?iso_open_member(fs->disc,path,&e):fopen(path,"rb");
+        FILE *f=image?iso_open_member(fs->disc,path,&e):flags?open_storage(path,flags):fopen(path,"rb");
+        if (!f && flags && errno==EEXIST) { g[3]=0x80010014u; return PPU_OK; }
         fs->image[i]=(unsigned)image;
         fs->base[i]=e.start;
         fs->length[i]=e.size;
         if(!f) {g[3]=E_NOENT;return PPU_OK;}
         fs->fd[i]=f; fs->opens++;
         ppu_write32(cpu,g[5],i+3); g[3]=0; return PPU_OK;
+    }
+    if ((sc>=811 && sc<=814) || sc==831) { // mkdir, rename, rmdir, unlink, truncate
+        char from[1024],to[1024];
+        const char *names[2]={0};
+        for (unsigned k=0;k<(sc==812?2u:1u);k++) for (size_t n=1;n<=1024;n++) {
+            const uint8_t *at=ppu_at(cpu,g[3+k],n);
+            if (!at) return PPU_BAD_ADDRESS;
+            if (!at[n-1]) { names[k]=(const char*)at; break; }
+        }
+        if (!names[0] || resolve(names[0],fs,from,sizeof from)!=3 || (sc==812 && (!names[1] || resolve(names[1],fs,to,sizeof to)!=3))) { g[3]=E_ACCESS; return PPU_OK; }
+        int rc=sc==811?mkdir(from,0777):sc==812?rename(from,to):sc==813?rmdir(from):sc==814?unlink(from):truncate(from,(off_t)g[4]);
+        g[3]=!rc?0:errno==ENOENT?E_NOENT:errno==EEXIST?0x80010014u:errno==ENOTEMPTY?0x80010036u:E_IO;
+        return PPU_OK;
     }
     if (sc==806 || sc==807) {
         uint64_t i=arg-3-VFS_FILES;
@@ -232,7 +262,21 @@ PpuStatus vfs_call(Ppu *cpu,Vfs *fs) {
         if (fseek(f,old,SEEK_SET) || size<0) {g[3]=E_IO;return PPU_OK;}
         return metadata(cpu,(uint64_t)size,0);
     }
+    if (sc==820) { g[3]=fflush(f)?E_IO:0; return PPU_OK; }
+    if (sc==832) { g[3]=fflush(f) || ftruncate(fileno(f),(off_t)g[4])?E_IO:0; return PPU_OK; }
     if(!valid(cpu,g[6],8)) return PPU_BAD_ADDRESS;
+    if (sc==803) {
+        size_t count=(size_t)(g[5]&UINT32_MAX);
+        const uint8_t *from=ppu_at(cpu,g[4],count);
+        if (count && !from) return PPU_BAD_ADDRESS;
+        if (!fs->unbounded && count>16*1024*1024u) { g[3]=E_INVAL; return PPU_OK; }
+        fseek(f,0,SEEK_CUR); // switching between reading and writing needs a seek
+        size_t n=count?fwrite(from,1,count,f):0;
+        store64(cpu,g[6],n);
+        g[3]=n==count?0:E_IO;
+        if (ferror(f)) clearerr(f);
+        return PPU_OK;
+    }
     uint64_t available=UINT64_MAX;
     if (fs->image[slot]) {
         long at=ftell(f);
@@ -256,6 +300,7 @@ PpuStatus vfs_call(Ppu *cpu,Vfs *fs) {
         // Only the bytes that exist need a mapped destination.
         uint8_t *to=ppu_at(cpu,g[4],count);
         if (count && !to) return PPU_BAD_ADDRESS;
+        if (!fs->image[slot]) fseek(f,0,SEEK_CUR);
         size_t n=count?fread(to,1,count,f):0;
         ppu_dirty(cpu,g[4],n);
         fs->bytes+=(unsigned)n;
@@ -270,4 +315,13 @@ PpuStatus vfs_call(Ppu *cpu,Vfs *fs) {
     long pos=ftell(f);
     if(pos<0) {g[3]=E_IO;return PPU_OK;}
     store64(cpu,g[6],(uint64_t)pos); g[3]=0; return PPU_OK;
+}
+PpuStatus vfs_space(Ppu *cpu,Vfs *fs,int block) {
+    uint64_t *g=cpu->gpr;
+    (void)fs;
+    if (!valid(cpu,g[4],block?8:4) || !valid(cpu,g[5],8)) return PPU_BAD_ADDRESS;
+    if (block) { store64(cpu,g[4],2048); store64(cpu,g[5],4096); }
+    else { ppu_write32(cpu,g[4],4096); store64(cpu,g[5],262144); } // 1 GiB
+    g[3]=0;
+    return PPU_OK;
 }

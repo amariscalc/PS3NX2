@@ -16,7 +16,7 @@
 #include <strings.h>
 
 typedef struct { uint64_t word[4]; } QueueEvent;
-typedef struct { unsigned id,head,count,capacity,type; QueueEvent *items; } EventQueue;
+typedef struct { unsigned id,head,count,capacity,type; int audio; uint64_t key; QueueEvent *items; } EventQueue;
 typedef struct { unsigned id,queue; uint64_t name; } EventPort;
 typedef struct { unsigned id,single; uint64_t pattern; } EventFlag;
 typedef struct {
@@ -29,20 +29,11 @@ typedef struct { uint32_t base,size; int used,first; } HeapBlock;
 typedef struct { uint32_t base,size,container; } Allocation;
 typedef struct { uint32_t id,size,used; } Container;
 typedef struct { uint32_t id,size,align,address; } SharedBlock;
-typedef struct { double pos[4],color[4],uv[4]; } Vertex;
-typedef struct {
-    Vertex vertices[3], assembly[4];
-    unsigned odd, restart_enabled, restart_index;
-    unsigned zbase,zpitch,zfunc,zwrite,ztest,zclear;
-    float attr[16][4];
-    float constants[32][4];
-    unsigned constant,formats[16],offsets[16],base,index_base,indices,dma;
-    unsigned tex[8],tex_pitch,textured,has_uv,has_color;
-    unsigned blend,sf,df,mask;
-    uint32_t vp[64],fp,loaded,start,count,drawing;
-} Geometry;
+typedef struct { int state,ring; uint32_t channels,blocks,position; float level; uint64_t tag,stamp; } AudioPort; // 1 ready, 2 running
+typedef struct { uint32_t opd,argument; } Interrupt;
+typedef struct { uint32_t opd,argument[3]; } Posted;
 enum { MAX_FILE=64*1024*1024, THREADS=64, CALLBACKS=8, OBJECTS=2048, QUEUES=64, PORTS=64, FLAGS=64,
-       TIMERS=32, CONTAINERS=16, SHARED=64 };
+       TIMERS=32, CONTAINERS=16, SHARED=64, INTERRUPTS=16, POSTED=16, INTERRUPT_THREAD=0x1fffffe };
 enum { MUTEX=1, SEMAPHORE, CONDITION, RWLOCK };
 // Fixed windows of the guest address space, following the LV2 layout.
 enum { CONTEXT=0x40000000, VRAM=64*1024*1024 };
@@ -107,13 +98,25 @@ typedef struct {
     uint32_t user_used,image_used;
     unsigned serial, tickets;
     uint64_t skipped_us;
-    Geometry geo;
     uint64_t libc_bytes;
-    unsigned audio_state;
+    struct { int ready,queues; unsigned keys; uint64_t start,blocks; AudioPort port[8]; } audio;
     PpuCache *cache;
     GuestMap *map;
     Linker link;
-    uint8_t *vram;
+    Rsx *rsx;
+    uint32_t flip_handler,vblank_handler,user_handler,graphics_handler;
+    uint64_t vblanks,next_vblank,last_flip;
+    int rsx_blocked,wrapping;
+    Interrupt interrupts[INTERRUPTS];
+    unsigned interrupt_head,interrupt_count;
+    Posted posted[POSTED];
+    unsigned posted_count;
+    uint32_t pad_setting[7];
+    unsigned pad_seen,keyboard_ready,mouse_ready,network;
+    int dialog,game_checked;
+    uint32_t dialog_callback,dialog_argument;
+    uint8_t *sfo;
+    size_t sfo_size;
     uint32_t return_veneer,exit_veneer;
     uint32_t tls_address,tls_file,tls_size;
     uint32_t system_module[32],sysutil[4];
@@ -123,7 +126,7 @@ typedef struct {
     int slice,unbounded;
     struct { uint32_t offset,pitch,width,height; } buffers[8];
     uint32_t current_display,io_base,io_size,pad_ready,flip_status;
-    uint32_t cursor,cmd_size,clip[2],scissor[2],pitch,offset,color,words,pixels;
+    uint32_t cmd_size;
     GuestThread *threads;
     unsigned current,yielded;
     unsigned active; // live RawSPU contexts
@@ -140,6 +143,14 @@ typedef struct {
 static int spu_live(const Session *);
 static PpuStatus spu_slice(Session *,unsigned,int *);
 static uint64_t spu_next_event(Session *);
+static uint64_t rsx_time(void *);
+static uint32_t service_veneer(Ppu *,Linker *,unsigned);
+static void audio_events(Session *);
+static int audio_running(const Session *);
+static uint64_t audio_due(const Session *);
+static void rsx_events(Session *);
+static int rsx_pending(Session *);
+static PpuStatus rsx_advance(Session *,unsigned,RsxStatus *);
 static PpuStatus result(SpuStatus rc) {
     return rc==SPU_OK?PPU_OK:rc==SPU_LIMIT?PPU_BUDGET:rc==SPU_INVALID?PPU_BAD_ADDRESS:PPU_UNSUPPORTED;
 }
@@ -153,12 +164,12 @@ static PpuStatus io(Ppu *cpu,uint32_t addr,int write,uint32_t *word) {
 #include "memory.inc"
 #include "queue.inc"
 #include "events.inc"
-#include "geometry.inc"
-#include "rsx.inc"
-#include "display.inc"
-#include "audio.inc"
 #include "spu_threads.inc"
 #include "hle.inc"
+#include "display.inc"
+#include "pad.inc"
+#include "audio.inc"
+#include "modules.inc"
 
 static PpuStatus process_call(Ppu *c,Session *s) {
     uint64_t *g=c->gpr,a=g[3],b=g[4];
@@ -225,6 +236,22 @@ static PpuStatus libc_call(Ppu *c,Session *s) {
     return PPU_OK;
 }
 
+static PpuStatus library_call(Ppu *c,Session *s,unsigned id) {
+#define IN(module) (id>=H_FIRST_##module && id<=H_LAST_##module)
+    if ((id>=AUDIO_INIT && id<=AUDIO_ADD6) || IN(CELLAUDIO)) return audio_call(c,s);
+    if (id>=H_CELLKBINIT && id<=H_CELLMOUSEEND) return input_call(c,s);
+    if (IN(SYS_IO)) return pad_call(c,s);
+    if (id<=GCM_CALLBACK || IN(CELLGCMSYS)) return display_call(c,s);
+    if (IN(CELLGAME)) return game_call(c,s);
+    if (IN(CELLRTC)) return rtc_call(c,s);
+    if (IN(CELLNETCTL)) return network_call(c,s);
+    if (id>=H_CELLVIDEOOUTGETCONFIGURATION && id<=H_CELLAUDIOOUTCONFIGURE) return output_call(c,s);
+    if (id>=H_CELLMSGDIALOGOPEN2 && id<=H_CELLMSGDIALOGPROGRESSBARRESET) return dialog_call(c,s);
+    if (IN(SYS_FS)) return vfs_space(c,&s->fs,id==H_CELLFSGETBLOCKSIZE);
+    if (id==H_CELLSYSUTILCHECKCALLBACK) return sysutil_deliver(c,s);
+    return runtime_call(c,s);
+#undef IN
+}
 static PpuStatus dispatch(Ppu *cpu,Session *session) {
     GuestReport *r = session->report;
     uint64_t *g = cpu->gpr;
@@ -236,9 +263,7 @@ static PpuStatus dispatch(Ppu *cpu,Session *session) {
         return PPU_UNSUPPORTED;
     }
     if (g[11]>=LIBC_SET && g[11]<=LIBC_COMPARE) return libc_call(cpu,session);
-    if (g[11]>=H_CALLBACK_RETURN && g[11]<PRX_TRAP) return runtime_call(cpu,session);
-    if (g[11]>=AUDIO_INIT && g[11]<=AUDIO_ADD6) return audio_call(cpu,session);
-    if ((g[11]>=GCM_INIT && g[11]<=PAD_END) || (g[11]>=PAD_INFO2 && g[11]<=GCM_CURRENT)) return display_call(cpu,session);
+    if (g[11]>=GCM_INIT && g[11]<PRX_TRAP) return library_call(cpu,session,(unsigned)g[11]);
     if (g[11]==82 || g[11]==83 || (g[11]>=85 && g[11]<=87) ||
         g[11]==118 || g[11]==132 || g[11]==139) return event_call(cpu,session);
     if (g[11]>=128 && g[11]<=138) return queue_call(cpu,session);
@@ -253,6 +278,7 @@ static PpuStatus dispatch(Ppu *cpu,Session *session) {
         return spu_call(cpu,session);
     case 41: case 43: case 44: case 45: case 46: case 47: case 48: case 49: case 52: case 53: case 56:
         return thread_call(cpu,session);
+    case 803: case 811: case 812: case 813: case 814: case 820: case 831: case 832:
     case 801: case 802: case 804: case 805: case 806: case 807: case 808: case 809: case 818:
         return vfs_call(cpu,&session->fs);
     default: return process_call(cpu,session);
@@ -279,6 +305,7 @@ const char *guest_run_disc(const char *path,const char *disc,GuestReport *r) {
     return guest_run_io(path,disc,r,NULL);
 }
 
+static uint64_t rsx_time(void *c) { return guest_now(((Ppu*)c)->user)*1000; }
 static uint32_t service_veneer(Ppu *c,Linker *l,unsigned call) {
     uint32_t at=VENEER_BASE+l->veneers++*VENEER_BYTES;
     ppu_write32(c,at,0x39600000u|call);
@@ -341,8 +368,7 @@ const char *guest_run_io(const char *path,const char *disc,GuestReport *r,const 
     session->fs.unbounded=session->unbounded;
     r->spu.limit=session->unbounded?UINT64_MAX:0;
     session->video_mode=2;
-    session->geo.mask=0x01010101;
-    session->geo.sf=0x00010001;
+    session->fs.root=io?io->storage:NULL;
     session->map=guest_map_create();
     session->cache=ppu_cache_create();
     session->threads=calloc(THREADS,sizeof *session->threads);
@@ -429,6 +455,13 @@ const char *guest_run_io(const char *path,const char *disc,GuestReport *r,const 
     r->spu_blocks=sj->blocks;
     r->spu_inlined=sj->inlined;
     r->spu_called=sj->called;
+    if (session->rsx) {
+        const RsxCounters *x=&session->rsx->counters;
+        r->rsx=*x;
+        r->methods=(unsigned)x->methods; r->clears=(unsigned)x->clears; r->last_method=x->last_method;
+        r->triangles=(unsigned)x->triangles; r->fragments=(unsigned)x->fragments; r->vertices=(unsigned)x->vertices;
+        r->indices=(unsigned)x->indices; r->texels=(unsigned)x->texels; r->clipped=x->clipped;
+    }
     r->opens=session->fs.opens;
     r->bytes=session->fs.bytes;
     cpu=&session->threads[session->current].cpu;
@@ -442,6 +475,8 @@ const char *guest_run_io(const char *path,const char *disc,GuestReport *r,const 
 done:
     if (session) {
         spu_release(session);
+        rsx_destroy(session->rsx);
+        free(session->sfo);
         for (unsigned i=0;i<QUEUES;i++) free(session->queues[i].items);
         vfs_close(&session->fs);
         loader_release(&session->link);

@@ -170,6 +170,7 @@ static PpuStatus schedule(Session *s) {
     GuestReport *r=s->report;
     const unsigned quantum=s->unbounded?4096:256;
     uint64_t polled=0,spins=0;
+    unsigned idle=0;
     while (r->steps<s->budget) {
         GuestThread *t=&s->threads[s->current];
         Ppu *c=&t->cpu;
@@ -200,7 +201,10 @@ static PpuStatus schedule(Session *s) {
             polled=r->steps;
             if (!s->io->poll(s->io->user)) { r->cancelled=1; return PPU_STOP; }
         }
+        if (rsx_pending(s)) { PpuStatus rc=rsx_advance(s,4096,NULL); if (rc!=PPU_OK) return rc; }
+        s->rsx_blocked=0; // a semaphore may have been released meanwhile
         advance_idle(s);
+        rsx_events(s);
         unsigned next=s->current;
         int waiting=0;
         do {
@@ -210,6 +214,9 @@ static PpuStatus schedule(Session *s) {
         } while (next!=s->current);
         if (s->threads[next].state!=READY) {
             if (!waiting) return PPU_STOP;
+            if (rsx_pending(s) && !s->rsx_blocked) { if (++idle<100000) continue; }
+            // Periodic devices alone must not hide a deadlock in virtual time.
+            if ((!s->io || !s->io->clock) && next_deadline(s)!=UINT64_MAX && ++idle<200000) continue;
             // Parked PPU threads can still be released by a running SPU.
             if (spu_live(s)) {
                 int moved=0;
@@ -234,6 +241,7 @@ static PpuStatus schedule(Session *s) {
             }
             return PPU_DEADLOCK;
         }
+        idle=0;
         if (r->steps>=s->budget) return PPU_BUDGET;
         if (next!=s->current) {
             // Conservatively drop reservations before another context can write.

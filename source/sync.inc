@@ -61,6 +61,7 @@ static void leave_condition(Session *s,GuestThread *t,uint32_t rc) {
     else park(s,t,m->id,0);
 }
 static void expire_waits(Session *s) {
+    audio_events(s);
     uint64_t now=guest_now(s);
     for (unsigned i=0;i<TIMERS;i++) {
         GuestTimer *t=s->timers+i;
@@ -89,6 +90,8 @@ static uint64_t next_deadline(Session *s) {
         if (t->state==WAITING && t->deadline && t->deadline<first) first=t->deadline;
     }
     for (unsigned i=0;i<TIMERS;i++) if (s->timers[i].id && s->timers[i].running && s->timers[i].expire<first) first=s->timers[i].expire;
+    if (audio_running(s) && audio_due(s)<first) first=audio_due(s);
+    if (s->next_vblank && s->vblank_handler && s->next_vblank<first) first=s->next_vblank;
     return first;
 }
 static int timed_wait(Session *s) { return next_deadline(s)!=UINT64_MAX; }
