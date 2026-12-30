@@ -35,7 +35,7 @@ int main(int argc,char **argv) {
     unsigned workers=getenv("SPU_WORKERS")?(unsigned)atoi(getenv("SPU_WORKERS")):0;
     for (int i=1;i<argc;i++) {
         static GuestReport r;
-        GuestIO io={.spu_workers=workers,.budget=400000000,.unbounded=1,.audio=audio,.present=present,.pad=strstr(argv[i],"PADS") || strstr(argv[i],"ARENA") || strstr(argv[i],"ENGINE")?pad:NULL,.rumble=rumble,.clock=strstr(argv[i],"AUDIOSYNC") || getenv("THREADS")?wall:NULL,.idle=nap,.storage="/tmp/ps3nx2-labs",.rsx_thread=getenv("THREADS")!=NULL,.audio_thread=getenv("THREADS")!=NULL};
+        GuestIO io={.spu_workers=workers,.budget=400000000,.unbounded=1,.audio=audio,.present=present,.pad=strstr(argv[i],"PADS") || strstr(argv[i],"ARENA") || strstr(argv[i],"ENGINE")?pad:NULL,.rumble=rumble,.clock=strstr(argv[i],"AUDIO") || getenv("THREADS")?wall:NULL,.idle=nap,.storage="/tmp/ps3nx2-labs",.rsx_thread=getenv("THREADS")!=NULL,.audio_thread=getenv("THREADS")!=NULL};
         polls=0; last=strstr(argv[i],"ENGINE")?110:40; game=last==110 || strstr(argv[i],"ARENA");
         const char *error=guest_run_io(argv[i],"/tmp",&r,&io);
         const char *name=strrchr(argv[i],'/');

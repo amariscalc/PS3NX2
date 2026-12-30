@@ -2,7 +2,7 @@
 // Shared support for the compiled guest laboratories.
 #pragma once
 #include <stdint.h>
-typedef uint8_t u8; typedef uint16_t u16; typedef uint32_t u32; typedef uint64_t u64; typedef int32_t s32; typedef int16_t s16;
+typedef uint8_t u8; typedef uint16_t u16; typedef uint32_t u32; typedef uint64_t u64; typedef int32_t s32; typedef int16_t s16; typedef int64_t s64;
 #define EA(p) ((u32)(u64)(p))
 #define CHECK(cond) do { if (!(cond)) { _sys_printf("FAIL %s line %d\n",__FILE_NAME__,__LINE__); return __LINE__; } } while (0)
 #define ALIGN(n) __attribute__((aligned(n)))

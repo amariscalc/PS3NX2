@@ -184,8 +184,7 @@ static PpuStatus memory_call(Ppu *c,Session *s) {
     case 331: {
         unsigned first=(uint32_t)a>>28;
         if ((a&0xfffffff) || s->area[first]!=first+1) return reply(c,E_INVAL);
-        for (unsigned i=0;i<SHARED;i++) if (s->shared[i].id && s->shared[i].address &&
-            s->area[s->shared[i].address>>28]==first+1) return reply(c,E_BUSY);
+        for (const GuestRegion *r=s->map->regions;r;r=r->next) if (r->share && s->area[r->base>>28]==first+1) return reply(c,E_BUSY);
         for (unsigned i=first;i<16 && s->area[i]==first+1;i++) s->area[i]=0;
         return reply(c,0);
     }
@@ -196,7 +195,11 @@ static PpuStatus memory_call(Ppu *c,Session *s) {
         if (!pointer(c,out,4,4)) return PPU_BAD_ADDRESS;
         if (size>USER_MEMORY-s->user_used) return reply(c,E_NOMEM);
         for (unsigned i=0;i<SHARED;i++) if (!s->shared[i].id) {
-            s->shared[i]=(SharedBlock){0x08000000u+(++s->serial),(uint32_t)size,page,0};
+            uint8_t *host=calloc(1,size);
+            if (!host) return reply(c,E_NOMEM);
+            s->shared[i]=(SharedBlock){0x08000000u+(++s->serial),(uint32_t)size,page,0,host};
+            s->map->committed+=size;
+            if (s->map->committed>s->map->peak) s->map->peak=s->map->committed;
             s->user_used+=(uint32_t)size;
             ppu_write32(c,out,s->shared[i].id);
             return reply(c,0);
@@ -206,9 +209,11 @@ static PpuStatus memory_call(Ppu *c,Session *s) {
     case 329: case H_SYS_MMAPPER_FREE_MEMORY: {
         SharedBlock *m=find_shared(s,(uint32_t)a);
         if (!m) return reply(c,E_SRCH);
-        if (m->address) return reply(c,E_BUSY);
+        if (m->views) return reply(c,E_BUSY);
         s->user_used-=m->size;
-        m->id=0;
+        s->map->committed-=m->size;
+        free(m->host);
+        *m=(SharedBlock){0};
         return reply(c,0);
     }
     case 334: case 337: case H_SYS_MMAPPER_MAP_MEMORY: {
@@ -216,27 +221,23 @@ static PpuStatus memory_call(Ppu *c,Session *s) {
         uint32_t base=(uint32_t)a;
         if (!m) return reply(c,E_SRCH);
         if (base<MAPPER_LOW || base>=MAPPER_HIGH || !s->area[base>>28]) return reply(c,E_INVAL);
-        // One view per block: a second mapping would need shared host pages.
-        if (m->address) return PPU_UNSUPPORTED;
         if (g[11]==337) {
             if (!pointer(c,g[6],4,4)) return PPU_BAD_ADDRESS;
             base=guest_map_reserve(s->map,base,base+0x10000000,m->size,m->align);
             if (!base) return reply(c,E_NOMEM);
         }
         if (base%m->align) return reply(c,E_ALIGN);
-        if (!guest_map_add(s->map,base,m->size)) return reply(c,ppu_at(c,base,1)?E_BUSY:E_NOMEM);
-        m->address=base;
+        if (!guest_map_view(s->map,base,m->size,m->host,m->id)) return reply(c,ppu_at(c,base,1)?E_BUSY:E_NOMEM);
+        ++m->views;
         if (g[11]==337) ppu_write32(c,g[6],base);
         return reply(c,0);
     }
     case 335: case H_SYS_MMAPPER_UNMAP_MEMORY:
-        for (unsigned i=0;i<SHARED;i++) {
-            SharedBlock *m=s->shared+i;
-            if (!m->id || !m->address || m->address!=(uint32_t)a) continue;
+        for (const GuestRegion *r=s->map->regions;r;r=r->next) if (r->share && r->base==(uint32_t)a) {
+            SharedBlock *m=find_shared(s,r->share);
             if (!pointer(c,b,4,4)) return PPU_BAD_ADDRESS;
-            quiesce(s); guest_map_remove(s->map,m->address); resume(s);
-            m->address=0;
-            ppu_write32(c,b,m->id);
+            quiesce(s); guest_map_remove(s->map,(uint32_t)a); resume(s);
+            if (m) { --m->views; ppu_write32(c,b,m->id); }
             return reply(c,0);
         }
         return reply(c,E_INVAL);

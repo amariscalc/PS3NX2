@@ -23,6 +23,16 @@ lab SHADER tests/guests/shader.c
 python3 -B tools/spuasm.py tests/guests/physics.s "$out/obj/physics.bin"
 lab ARENA tests/guests/demo.c physics="$out/obj/physics.bin"
 lab GAMEENGINE tests/guests/engine.c job="$out/obj/job.bin"
+python3 -B tools/spuasm.py tests/guests/crunch.s "$out/obj/crunch.bin"
+lab SPUPARALLEL tests/guests/parallel.c crunch="$out/obj/crunch.bin"
+lab DMATEST tests/guests/transfers.c crunch="$out/obj/crunch.bin"
+lab MULTICORE tests/guests/multicore.c crunch="$out/obj/crunch.bin"
+lab PPUOPT tests/guests/ppuopt.c
+lab TEXTURELAB tests/guests/textures.c
+lab SHADERADVANCED tests/guests/shaders.c
+lab GPUSTRESS tests/guests/gpustress.c
+lab AUDIOVIDEO tests/guests/av.c
+lab MEMORYPRESSURE tests/guests/pressure.c crunch="$out/obj/crunch.bin"
 lab AUDIOSYNC tests/guests/audio.c
 lab PADS tests/guests/pad.c
 echo "Built $(ls "$out"/*.elf | wc -l) guest laboratories"

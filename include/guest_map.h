@@ -12,6 +12,7 @@ typedef struct GuestRegion {
     struct GuestRegion *next;
     uint32_t base,size;
     uint8_t *host;
+    uint32_t share;          // identifier of the shared block it shows, whose owner keeps the memory
 } GuestRegion;
 typedef struct {
     uint8_t *page[MAP_PAGES];
@@ -27,6 +28,8 @@ GuestMap *guest_map_create(void);
 void guest_map_destroy(GuestMap *map);
 // base and size are 64 KiB aligned. Returns NULL when they overlap or host memory is short.
 uint8_t *guest_map_add(GuestMap *map,uint32_t base,uint32_t size);
+// Shows memory of the caller at a guest address. Several addresses may show the same block.
+int guest_map_view(GuestMap *map,uint32_t base,uint32_t size,uint8_t *host,uint32_t share);
 int guest_map_remove(GuestMap *map,uint32_t base);
 const GuestRegion *guest_map_find(const GuestMap *map,uint32_t address);
 // First free range inside [low,high), or 0.

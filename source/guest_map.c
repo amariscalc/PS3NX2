@@ -14,29 +14,39 @@ void guest_map_destroy(GuestMap *m) {
     if (!m) return;
     for (GuestRegion *r=m->regions,*next;r;r=next) {
         next=r->next;
-        free(r->host);
+        if (!r->share) free(r->host);
         free(r);
     }
     free(m->code);
     free(m->version);
     free(m);
 }
-uint8_t *guest_map_add(GuestMap *m,uint32_t base,uint32_t size) {
+static GuestRegion *place(GuestMap *m,uint32_t base,uint32_t size,uint8_t *host) {
     if (!size || ((base|size)&65535) || (uint64_t)base+size>UINT64_C(0x100000000)) return NULL;
     unsigned first=base>>16,count=size>>16;
     for (unsigned i=0;i<count;i++) if (m->page[first+i]) return NULL;
     GuestRegion *r=calloc(1,sizeof *r);
     if (!r) return NULL;
-    r->host=calloc(1,size);
+    r->host=host?host:calloc(1,size);
     if (!r->host) { free(r); return NULL; }
     r->base=base;
     r->size=size;
     r->next=m->regions;
     m->regions=r;
+    for (unsigned i=0;i<count;i++) m->page[first+i]=r->host+(size_t)i*65536;
+    return r;
+}
+uint8_t *guest_map_add(GuestMap *m,uint32_t base,uint32_t size) {
+    GuestRegion *r=place(m,base,size,NULL);
+    if (!r) return NULL;
     m->committed+=size;
     if (m->committed>m->peak) m->peak=m->committed;
-    for (unsigned i=0;i<count;i++) m->page[first+i]=r->host+(size_t)i*65536;
     return r->host;
+}
+int guest_map_view(GuestMap *m,uint32_t base,uint32_t size,uint8_t *host,uint32_t share) {
+    GuestRegion *r=host && share?place(m,base,size,host):NULL;
+    if (r) r->share=share;
+    return r!=NULL;
 }
 int guest_map_remove(GuestMap *m,uint32_t base) {
     for (GuestRegion **p=&m->regions;*p;p=&(*p)->next) {
@@ -44,9 +54,9 @@ int guest_map_remove(GuestMap *m,uint32_t base) {
         if (r->base!=base) continue;
         guest_map_touch(m,base,r->size);
         for (unsigned i=0;i<r->size>>16;i++) m->page[(base>>16)+i]=NULL;
-        m->committed-=r->size;
+        if (!r->share) m->committed-=r->size;
         *p=r->next;
-        free(r->host);
+        if (!r->share) free(r->host);
         free(r);
         return 1;
     }

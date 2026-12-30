@@ -94,7 +94,9 @@ def encode(op,a,at,value):
     if op in ("cflts","cfltu"): return base|(173-n(2))<<14|reg(a[1])<<7|reg(a[0])
     if op in ("heqi","hgti","hlgti"): return base|(n(1)&1023)<<14|reg(a[0])<<7
     if op in ("heq","hgt","hlgt"): return base|reg(a[1])<<14|reg(a[0])<<7
-    if magnitude==3: return base|(n(2)&1023)<<14|reg(a[1])<<7|reg(a[0])
+    if magnitude==3:
+        assert -512<=n(2)<512, "immediate out of range"
+        return base|(n(2)&1023)<<14|reg(a[1])<<7|reg(a[0])
     return base|reg(a[2])<<14|reg(a[1])<<7|reg(a[0])
 def build(path,defines,raw=False):
     code,size,symbols=assemble(Path(path).read_text(),defines)

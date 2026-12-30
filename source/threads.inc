@@ -171,7 +171,7 @@ static PpuStatus schedule(Session *s) {
     const unsigned quantum=s->unbounded?4096:256;
     uint64_t polled=0,spins=0,looked_at=0,mark=0;
     unsigned waits=0;
-    unsigned idle=0;
+    unsigned idle=0,turns=0;
     uint64_t seen=0,since=s->io && s->io->watchdog_us?guest_now(s):0,looked=0;
     while (r->steps<s->budget) {
         GuestThread *t=&s->threads[s->current];
@@ -221,6 +221,14 @@ static PpuStatus schedule(Session *s) {
         s->rsx_blocked=0; // a semaphore may have been released meanwhile
         advance_idle(s);
         rsx_events(s);
+        // Threads take turns. One that is more urgent than every other ready thread gets several in a row, which is
+        // what a second hardware thread and strict priorities give it on the console, without starving the rest.
+        if (t->state==READY && !s->yielded && turns<15) {
+            int first=0;
+            for (unsigned i=0;i<THREADS;i++) if (i!=s->current && s->threads[i].state==READY) { if (s->threads[i].priority<=t->priority) { first=0; break; } first=1; }
+            if (first) { ++turns; continue; }
+        }
+        turns=0;
         unsigned next=s->current;
         int waiting=0;
         do {

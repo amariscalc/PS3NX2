@@ -32,7 +32,7 @@ typedef struct { uint64_t lr,sp,toc; unsigned kind; uint32_t arg,extra; } Callba
 typedef struct { uint32_t base,size; int used,first; } HeapBlock;
 typedef struct { uint32_t base,size,container; } Allocation;
 typedef struct { uint32_t id,size,used; } Container;
-typedef struct { uint32_t id,size,align,address; } SharedBlock;
+typedef struct { uint32_t id,size,align,views; uint8_t *host; } SharedBlock;
 typedef struct { int state,ring; uint32_t channels,blocks,position; float level; uint64_t tag,stamp; } AudioPort; // 1 ready, 2 running
 typedef struct { uint32_t opd,argument; } Interrupt;
 typedef struct { uint32_t opd,argument[3]; } Posted;
@@ -579,6 +579,7 @@ done:
         vfs_close(&session->fs);
         loader_release(&session->link);
         ppu_cache_destroy(session->cache);
+        for (unsigned i=0;i<SHARED;i++) free(session->shared[i].host);
         guest_map_destroy(session->map);
         free(session->threads);
         free(session->heap);
