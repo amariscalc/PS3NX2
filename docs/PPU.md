@@ -16,8 +16,9 @@ A block that stays hot is compiled again together with its surroundings (`source
 
 - The registers used most keep one host register through the whole loop, not only through a block.
 - Condition fields are computed when something reads them. A compare followed by its branch becomes one host compare and branch.
+- A floating-point compare and its branch become one host compare and branch as well.
 - Constants loaded by `li`, `lis`, `ori` and address arithmetic are folded.
-- Repeated accesses through the same base register check the page once per loop pass and then use a host pointer.
+- Repeated accesses check the page once and then use a host pointer. They are recognized through the same base register, through registers that an `addi` derived from it, and for `lvx` and `stvx` with a constant index.
 - Direct branches inside the region cost no lookup. Calls through CTR and LR go through a table indexed by program counter.
 - Page versions are checked at every loop head, so code that modifies itself falls back at once. Budget, faults and stores into code leave with the exact state.
 
@@ -35,8 +36,8 @@ A block that stays hot is compiled again together with its surroundings (`source
 
 - 23,232 cases over 484 encodings against QEMU's PowerPC CPU.
 - RPCS3's decoder on every lookup key and 65,536 encoded words.
-- 4,000 random programs per suite run (40,000 in a long run): translated code against single stepping, all registers and memory compared.
+- 4,000 random programs per suite run (60,000 in a long run, 86 million instructions), with bursts of accesses around one address: translated code against single stepping, all registers and memory compared.
 
 ## Pending
 
-FPSCR exception and class flags, regions across page borders, inlining of short guest functions, two guest threads at the same time.
+FPSCR exception and class flags, regions across page borders, inlining of short guest functions.

@@ -21,4 +21,20 @@ The report lists segments, every import with its state, imports per area, export
 
 Regions are committed when they are mapped. Shared blocks keep their contents while unmapped and may appear at several addresses. Containers have their own budget. Self-modifying code is tracked by guest address: code written through one view of a shared block and run through another is not noticed.
 
-Known limits: PPU threads take turns on one host thread, no interrupt threads, no process-shared objects between processes.
+## Network
+
+`net.inc` maps LV2 sockets (700 to 716) and sys_net on sockets of the host. Without the setting *Red*, a title only reaches programs on the same console: any other address answers `ENETUNREACH`. A call that blocks parks its thread and the others go on. `cellNetCtl` and sceNp always report a console without connection to PSN: there is no account and none is imitated.
+
+## Files
+
+The sys_fs calls, transfers at an offset and asynchronous transfers. The completion function of an asynchronous transfer runs on a guest thread of its own, as titles expect.
+
+## Trophies
+
+`trophy.c` reads TROPHY.TRP and its configuration, `trophy.inc` implements sceNpTrophy. A set is installed under `dev_hdd0/home/00000001/trophy/<set>` with its texts and icons. What the player unlocked is kept in `UNLOCKED.DAT`, a format of this project: it is not a console trophy record and cannot be synchronized with one.
+
+## What has no implementation because nothing describes it
+
+cellSync2, cellResc, cellFont beyond its queries, cellFiber, SPURS job queues, queues and semaphores are placeholders in RPCS3 as well, and no public description of their behaviour was found. They stop the title with their name instead of returning success. Your own firmware modules can provide them, see above.
+
+Known limits: no interrupt threads, no process-shared objects between processes.

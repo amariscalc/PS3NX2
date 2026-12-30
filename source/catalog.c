@@ -168,8 +168,8 @@ static int compare_title(const void *a,const void *b) {
 unsigned catalog_scan(Title *list,const char *root) {
     memset(list,0,CATALOG_MAX*sizeof(*list));
     unsigned used=0;
-    const char *dirs[]={"","homebrew/","games/"};
-    for(unsigned d=0;d<3;d++) {
+    const char *dirs[]={"","homebrew/","homebrew/psl1ght/","games/"};
+    for(unsigned d=0;d<4;d++) {
         char base[128];
         if(snprintf(base,sizeof base,"%s%s",root,dirs[d])>=(int)sizeof base) continue;
         DIR *dir=opendir(base);
@@ -184,8 +184,8 @@ unsigned catalog_scan(Title *list,const char *root) {
                 char path[256];
                 snprintf(path,sizeof path,"%s%.127s",base,name);
                 catalog_iso(t,path);
-            } else if(d<2) {
-                if(len<5 || strcasecmp(name+len-4,".elf")) continue;
+            } else if(d<3) {
+                if(len<5 || (strcasecmp(name+len-4,".elf") && strcasecmp(name+len-5,".self"))) continue;
                 snprintf(t->path,sizeof t->path,"%s%.127s",base,name);
                 t->runnable=1;
             } else {
@@ -194,6 +194,11 @@ unsigned catalog_scan(Title *list,const char *root) {
                 uint8_t *sfo=read_asset(t->disc,"PARAM.SFO",262144,&size);
                 snprintf(t->path,sizeof t->path,"%s/USRDIR/BOOT.ELF",t->disc);
                 t->runnable=exists(t->path);
+                if (!t->runnable) { // as it came from its tools. The loader says whether it can be read
+                    snprintf(t->path,sizeof t->path,"%s/USRDIR/EBOOT.BIN",t->disc);
+                    t->runnable=exists(t->path);
+                    if (!t->runnable) snprintf(t->path,sizeof t->path,"%s/USRDIR/BOOT.ELF",t->disc);
+                }
                 if(!sfo && !t->runnable) {memset(t,0,sizeof *t);continue;}
                 if(sfo) {parse_sfo(t,sfo,size);free(sfo);}
                 artwork(t);

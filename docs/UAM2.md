@@ -43,8 +43,9 @@ Drako3D transfer test (Y).
 
 ## Tests and limitations
 
-Host tests compile the adapter against the actual pinned API header and
-test bounded DKSH parsing with synthetic layout-only fixtures. They do
-not link or invoke libuam2rt, and they do not execute GPU code. Native
-compile and runtime validation remain necessary before using real RSX
-shaders. No PS3 firmware or commercial shader assets are included.
+`source/shader_store.c` calls the compiler from a background thread. `tests/test_shaders.c`
+checks queueing, storage, per-title lists and packs with a compiler that is part of the test.
+Every shader module of the bundled programs and of the PSL1GHT samples has been compiled to DKSH with
+the pinned compiler on a PC, about 13 ms each, and the package carries them. The emulator has been linked for
+Switch 2 with `libuam2rt.a` built from this revision. **Neither the compiler on the console nor the resulting
+shaders have run on hardware.** No PS3 firmware or commercial shader assets are included.

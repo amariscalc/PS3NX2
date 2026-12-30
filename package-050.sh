@@ -21,13 +21,20 @@ out=$stage/switch/PS3NX2
 mkdir -p "$out" "$stage/spirv"
 docker build -t "$guest_image" -f docker/Dockerfile.guest docker
 docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$PWD:/src" -w /src "$guest_image" bash tools/package_guests.sh "$out" "$stage/spirv"
+# Programs of PSL1GHT, built by tools/build_psl1ght.sh. They are optional: their toolchain takes 40 minutes.
+samples=${PSL1GHT_SAMPLES:-third_party/psl1ght-samples}
+if compgen -G "$samples/*.self" >/dev/null; then bash tools/package_samples.sh "$samples" "$out"; else echo "No PSL1GHT samples in $samples: packaging without them" >&2; fi
 if [[ $guest_only != 1 ]]; then
     if ! git -C third_party/drako3d apply --reverse --check ../../docs/ampere-trace.patch 2>/dev/null; then
         git -C third_party/drako3d apply ../../docs/ampere-trace.patch
     fi
     rm -f PS3NX2.nro PS3NX2.elf
-    docker run --rm -e COMMIT="$commit" -v "$PWD:/build/PS3NX2" -w /build/PS3NX2 --entrypoint bash "$gpu_image" -ec '
-        bash build-gpu.sh
+    docker run --rm -e COMMIT="$commit" -e WITH_FFMPEG="${WITH_FFMPEG:-1}" -v "$PWD:/build/PS3NX2" -w /build/PS3NX2 --entrypoint bash "$gpu_image" -ec '
+        if [[ ${WITH_FFMPEG:-1} == 1 && ! -f third_party/ffmpeg-switch2/lib/libavcodec.a ]]; then
+            bash tools/build_ffmpeg.sh switch2 || echo "FFmpeg was not built: cellAdec and cellVdec will answer that no decoder exists" >&2
+        fi
+        [[ ! -f third_party/ffmpeg-switch2/COPYING.LGPLv2.1 ]] || cp third_party/ffmpeg-switch2/COPYING.LGPLv2.1 "$1/switch/PS3NX2/licenses/FFmpeg-LGPL-2.1.txt"
+        bash build-gpu.sh $([[ -f third_party/uam2/build-switch2/source/libuam2rt.a ]] && echo WITH_UAM2=1)
         bash tools/compile_shaders.sh "$1/spirv" "$1/switch/PS3NX2/shaders"
         chown -R --reference=Makefile "$1" build PS3NX2.nro PS3NX2.elf' - "$stage"
     # The NRO magic sits at 0x10. A file from an older build cannot get here: it was removed above.

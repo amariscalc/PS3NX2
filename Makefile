@@ -6,7 +6,7 @@ endif
 TOPDIR ?= $(CURDIR)
 include $(DEVKITPRO)/libounce/switch2_rules
 TARGET := PS3NX2
-APP_VERSION := 0.5.0-alpha.17
+APP_VERSION := 0.5.0-alpha.18
 # Shown in the reports of every run. Packaging in a container without git passes it in.
 COMMIT ?= $(shell git -c safe.directory='*' rev-parse --short=12 HEAD 2>/dev/null || echo unknown)
 DEFINES += -DPS3NX2_VERSION=\"$(APP_VERSION)\" -DPS3NX2_COMMIT=\"$(COMMIT)\"

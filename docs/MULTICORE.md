@@ -1,6 +1,6 @@
 # Threads of the emulator
 
-One guest session is spread over up to four kinds of host threads. The setting *Núcleos* chooses how many; *Un hilo, repetible* keeps everything on the emulation thread and is the reference for all tests.
+One guest session is spread over up to five kinds of host threads. The setting *Núcleos* chooses how many; *Un hilo, repetible* keeps everything on the emulation thread and is the reference for all tests.
 
 ```mermaid
 flowchart LR
@@ -22,12 +22,21 @@ flowchart LR
 
 ## Guest PPU threads
 
-They share the emulation thread. Each turn is a quantum of 4,096 instructions; a thread that is more urgent than every other ready thread gets up to sixteen turns in a row. Running two guest PPU threads at the same time would match the console's two hardware threads and is not done.
+`lanes.inc` runs guest PPU threads on up to three more host threads (*Hilos PPU*). A lane takes a ready thread, runs its code without the guest lock and takes the lock for every system or library call, so the services themselves need no change. Each lane has its own block cache and its own native code. Priorities decide which threads get a lane first.
+
+Without lanes the threads share the emulation thread. Each turn is a quantum of 4,096 instructions; a thread that is more urgent than every other ready thread gets up to sixteen turns in a row. This mode is repeatable and is the reference.
+
+| PPULANES, same work split over | 1 guest thread | 2 | 4 |
+| --- | ---: | ---: | ---: |
+| No lane | 11.3 ms | 22.2 ms | 44.3 ms |
+| One lane, two host cores | 11.0 ms | 11.6 ms | 22.6 ms |
+
+Measured on two x86-64 cores. Nothing of this has been timed on a console.
 
 ## Shared state
 
 - **Guest memory** is shared without copies. Guest `lwsync`, `sync` and `eieio` are host barriers in every engine, and MFC fences and barriers are too.
-- **Reservations.** `lwarx`/`stwcx.` compare the value that was loaded and swap with a host compare-and-swap. SPU line commands take a lock for the 128-byte line and compare the whole line. A value that changes and changes back between both instructions is therefore not noticed. The architecture allows a conditional store to fail without reason; it does not allow this one, and no lab or title code seen so far depends on it.
+- **Reservations.** `lwarx`/`stwcx.` compare the value that was loaded and swap with a host compare-and-swap. SPU line commands take a lock for the 128-byte line, and every line has a version that any store to a reserved line raises. A value that changes and changes back is noticed. MARS depends on this.
 - **Code pages** carry versions. A store into a page with decoded code raises its version, and every engine checks it before a block runs.
 - **Memory that goes away** (`sys_memory_free`, unmapping, unloading a module) first holds the workers and the RSX.
 - **Shutdown** drains the RSX, stops workers between slices and joins every thread before memory is released.

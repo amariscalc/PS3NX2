@@ -1,7 +1,7 @@
 #pragma once
 #include <stdint.h>
 #include <stddef.h>
-#define CATALOG_MAX 64
+#define CATALOG_MAX 160
 #define COVER_W 136
 #define COVER_H 76
 typedef struct {

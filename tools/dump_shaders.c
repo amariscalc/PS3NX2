@@ -6,6 +6,7 @@
 #include "rsx_spirv.h"
 #include <stdio.h>
 #include <stdlib.h>
+#include "upscale_spv.inc" // the scaler's own programs, with the bindings of UAM2
 struct GpuImage { size_t bytes; };
 struct GpuProgram { int unused; };
 static const char *folder; static unsigned written,frames,most;
@@ -33,6 +34,8 @@ static int present(void *u,const uint8_t *p,unsigned w,unsigned h,unsigned pitch
 int main(int argc,char **argv) {
     if (argc<4) return 1;
     folder=argv[1]; most=(unsigned)atoi(argv[2]);
+    const char *none=NULL;
+    program(NULL,0,upscale_spv_2,sizeof upscale_spv_2/4,&none); program(NULL,1,easu_spv_0,sizeof easu_spv_0/4,&none); program(NULL,1,rcas_spv_0,sizeof rcas_spv_0/4,&none);
     for (int i=3;i<argc;i++) {
         static GuestReport r;
         GuestIO io={.present=present,.unbounded=1,.budget=2000000000,.gpu=create,.storage="/tmp"};

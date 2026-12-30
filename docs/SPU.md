@@ -9,17 +9,25 @@
 
 ## Checks
 
-RPCS3's own interpreter is compiled as the reference: 148 opcodes, 37,888 cases, no mismatch. 2,208 results of the reciprocal estimate interpolation are accepted with a difference of one unit in the last place. 3,000 random programs give the same state in the interpreter, the block cache and the ARM64 code.
+RPCS3's own interpreter is compiled as the reference: 148 opcodes, 37,888 cases, no mismatch. 2,151 results differ, and the test computes each of them again with the documented simplification of that interpreter: all of them match exactly, see [accepted differences](TOLERANCES.md). 700 random programs per suite run give the same state in the interpreter, the block cache and the ARM64 code.
 
 ## Recompiler
 
 Every arithmetic, logical, shift, shuffle, compare, estimate, conversion and double precision instruction has a NEON form. Loops that branch to their own start stay in host registers between passes. What still calls a handler: channel instructions that may stall, `stop`, interrupts and moves to special registers.
 
-| Program | Translated share of executed instructions, alpha.16 | alpha.17 |
+A block is found again by its content. Task systems copy the same few programs into the local store over and over; earlier versions took each copy for new code, ran it in the interpreter eight times and translated it again, and two programs with the same hash place evicted each other. That was the reason for the low shares below. Code that is different every time is still counted before it is translated.
+
+| Program | Translated share of executed instructions, alpha.17 | alpha.18 |
 | --- | ---: | ---: |
-| CELL | about 45 % | 45 % (short programs, mostly channels) |
-| SPURS | about 70 % | 70 % (short programs, mostly channels) |
-| SPURSJOBS | not available | 91 % |
+| CELL | 45 % | 83 % |
+| SPURS | 70 % | 74 % (19,479 instructions in all) |
+| SPURSJOBS | 91 % | 96 % |
+| GAMEENGINE | 63 % | 97 % |
+| marsjq, MARS job queue of PSL1GHT | not measured | 95 % |
+| mars_schedule, 24 tasks on 1 to 6 SPUs | not measured | 91 % |
+| spumars, 18 MARS tests | not measured | 82 % |
+
+Both columns use the corrected counter. A block that left half way, at a channel that had to wait, used to count all its instructions as translated, which gave impossible totals above 100 %.
 
 ## Pending
 

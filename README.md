@@ -1,13 +1,13 @@
 <p align="center"><img src="assets/banner.svg" alt="PS3NX2 Aurora" width="100%"></p>
 
 <p align="center">
-<img src="https://img.shields.io/badge/version-0.5.0--alpha.17-7667db?style=flat-square" alt="Version">
+<img src="https://img.shields.io/badge/version-0.5.0--alpha.18-7667db?style=flat-square" alt="Version">
 <img src="https://img.shields.io/badge/platform-Nintendo%20Switch%202-139cb4?style=flat-square" alt="Platform">
 <img src="https://img.shields.io/badge/language-C%20%2F%20C%2B%2B-345b9e?style=flat-square" alt="Language">
 <img src="https://img.shields.io/badge/status-experimental-d49b43?style=flat-square" alt="Experimental">
 </p>
 
-<p align="center"><strong>Nintendo Switch 2 homebrew</strong> · 0.5.0-alpha.17 · <a href="https://github.com/amariscalc">@amariscalc</a></p>
+<p align="center"><strong>Nintendo Switch 2 homebrew</strong> · 0.5.0-alpha.18 · <a href="https://github.com/amariscalc">@amariscalc</a></p>
 <p align="center"><a href="#aurora-interface">Gallery</a> · <a href="#current-capabilities">Capabilities</a> · <a href="#quick-start">Quick start</a> · <a href="#controls">Controls</a> · <a href="#validation">Validation</a> · <a href="#build">Build</a> · <a href="#architecture">Architecture</a></p>
 
 **PS3NX2 Aurora** is an experimental native PlayStation 3 emulator for Nintendo Switch 2. PPU and SPU code is recompiled to ARM64 and spread over the cores, SPURS schedules real SPU tasks and jobs, RSX commands and shaders run on a software reference or are translated for the console GPU, and a runtime library stands in for the system modules. It is not a complete RPCS3 port, and **no commercial PS3 game has been run on it**.
@@ -56,15 +56,17 @@ These are unscaled 256 × 144 framebuffer captures from the host runner. The gue
 
 | Component | Current implementation | Details |
 | --- | --- | --- |
-| Cores | SPU workers, RSX thread and audio thread beside the emulation thread, or one thread for repeatable runs | [Threads](docs/MULTICORE.md) |
+| Cores | Up to four host threads for guest PPU threads, SPU workers, RSX thread and audio thread, or one thread for repeatable runs | [Threads](docs/MULTICORE.md) |
 | PPU | Full user-mode Cell instruction set. Two ARM64 tiers: cached blocks, and whole loops with registers and conditions kept in the host. Interpreter fallback | [PPU](docs/PPU.md) |
 | SPU | Full instruction set, channels, MFC queue, lists, atomics, reservations, events, RawSPU and LV2 thread groups. ARM64 recompiler with NEON | [SPU](docs/SPU.md) |
 | SPURS | Tasksets, tasks, signals, context switches, event flags and job chains with real SPU jobs. No custom policy modules or job queues | [SPURS](docs/SPURS.md) |
-| LV2 and modules | Threads, synchronization, events, memory with shared views, files, modules, cellSync, saves, PNG and JPEG, Unicode. 382 library functions in one registry | [LV2](docs/LV2.md), [coverage](docs/HLE.md) |
-| RSX | FIFO, vertex and fragment programs, textures, render targets, depth, stencil, blending and transfers. Software reference and GPU backend with direct presentation, dynamic resolution and FSR 1 on the CPU | [RSX](docs/RSX.md) |
+| LV2 and modules | Threads, synchronization, events, memory with shared views, files, modules, cellSync, saves, PNG and JPEG, Unicode, sockets, trophies, on-screen keyboard. 577 library functions in one registry | [LV2](docs/LV2.md), [coverage](docs/HLE.md) |
+| RSX | FIFO, vertex and fragment programs, textures, render targets, depth, stencil, blending and transfers. Software reference and GPU backend with direct presentation, dynamic resolution, and FSR 1 on the GPU or the CPU | [RSX](docs/RSX.md) |
+| Sound and video decoding | LPCM, AC-3, ATRAC3, ATRAC3plus, MP3, AAC, H.264 and MPEG-2 through cellAdec and cellVdec, on a thread of their own | [Multimedia](docs/MULTIMEDIA.md) |
+| Compatibility | Runs unmodified PSL1GHT programs. A local record for each title, with export and import | [Compatibility](docs/COMPATIBILITY.md) |
 | Audio | Eight cellAudio ports, ring buffers, notify events, downmix, volume, adjustable latency, rate that follows the device | |
 | Controllers | Four pads, sticks, vibration, radial dead zone, layouts and remapping, global or per title | |
-| Loader | Big-endian PPC64 ELF, development SELF, relocatable PRX with imports, exports, start and stop. Encrypted SELF is identified and never processed | |
+| Loader | Big-endian PPC64 ELF, development SELF, relocatable PRX with imports, exports, start and stop. Encrypted SELF is identified and never processed. PSL1GHT `.self` files start directly | |
 | Storage | Disc images and folders, read-only disc paths, writable `/dev_hdd0` and `/dev_usb000` on the SD card, your own `dev_flash` | |
 | Aurora | Cover grid and list, search, order, favorites, time played, saves, demos, settings with profiles, performance graphs, reports with history and export, touch, overlay | |
 | Diagnostics | Text and JSON reports, unresolved imports by name, watchdog | [Diagnostics](docs/DIAGNOSTICS.md) |
@@ -74,6 +76,7 @@ These are unscaled 256 × 144 framebuffer captures from the host runner. The gue
 | Level | Components |
 | --- | --- |
 | Compared with another implementation on a PC | PPU instructions (QEMU), PPU decoder and SPU instructions (RPCS3), GPU translation and direct presentation (Mesa Vulkan). [Accepted differences](docs/TOLERANCES.md) |
+| Written by others for the console | 44 PSL1GHT programs, unmodified, on a PC. [Results](docs/COMPATIBILITY.md) |
 | Compared with itself | Serial against threaded runs, every frame. Interpreter against both PPU tiers and the SPU recompiler |
 | Run under sanitizers | Damaged ELF, ISO, PNG, JPEG, SFO and settings files. Threads of the emulator |
 | Runs as ARM64 code under QEMU | PPU and SPU recompilers, every laboratory except the real-time ones |
@@ -86,7 +89,7 @@ These are unscaled 256 × 144 framebuffer captures from the host runner. The gue
 
 Build and package using the instructions below. Back up existing files before copying the contents of `release-050/switch/PS3NX2` to `sdmc:/switch/PS3NX2`. Launch PS3NX2.nro through your existing homebrew environment.
 
-Aurora scans up to 64 entries across the application directory, `homebrew/` and `games/`. It recognizes loose ELF files, extracted folders under `games/<folder>/PS3_GAME/` and single-file ISO images. Extracted folders use `USRDIR/BOOT.ELF`.
+Aurora scans up to 160 entries across the application directory, `homebrew/` and `games/`. It recognizes loose ELF and development SELF files, extracted folders under `games/<folder>/PS3_GAME/` and single-file ISO images. Extracted folders use `USRDIR/BOOT.ELF` or, without it, a development `USRDIR/EBOOT.BIN`.
 
 ### Inspect a disc image
 
@@ -237,6 +240,8 @@ bash build-gpu.sh
 
 The native recompiler needs libkaihen, which implements libounce's JIT mapping hooks. The build detects it in `$DEVKITPRO/portlibs/switch2` and prints a notice when it is missing. Install it with `sudo dkp-pacman -S libkaihen` from the [ounce repository](https://github.com/ouncebrew/pacman).
 
+`tools/build_ffmpeg.sh switch2` builds the decoders and `tools/build_psl1ght.sh <work> third_party/psl1ght-samples` the PSL1GHT programs. The package includes both when they are there.
+
 See [UAM2 setup](docs/UAM2.md) for optional runtime compilation. Host regression tests:
 
 ```bash
@@ -286,9 +291,8 @@ flowchart LR
 ## Current limitations
 
 - Retail executables and modules are encrypted and are not decrypted. Use files you are entitled to use, already decrypted.
-- Guest PPU threads take turns on one host thread.
 - SPURS lacks custom policy modules, job queues, semaphores and barriers. Job binaries follow public layouts that no commercial title has confirmed here.
-- cellSync2, cellResc, cellFont, trophies, video, compressed audio and networking are not implemented. The report names the first one a title needs.
+- cellSync2, cellResc, cellFont, cellDmux, cellPamf and cellAtrac are not implemented, and there is no PSN. The report names the first one a title needs.
 - The GPU backend, direct presentation and every on-console path of this revision wait for hardware tests.
 - FPSCR keeps the rounding mode but not exception flags. User memory is limited to 213 MiB, as on LV2.
 - FIFA Street 3 (BLUS30099) is a compatibility target. Without its decrypted executable no analysis of it has been made; `disc-info.sh --deps` produces it.
@@ -297,15 +301,17 @@ flowchart LR
 
 1. Hardware validation: recompilers, threads, GPU backend, direct presentation, audio, controllers. Every later step depends on it.
 2. The static report and the first run of a real title, then its first blockers in order.
-3. Modules most titles load at start: cellFont and cellFontFT, cellResc, trophies in their minimal form, cellSync2.
-4. Compressed audio (ATRAC3plus, cellAdec) and video (cellVdec, cellDmux, cellVpost), needed for menus and introductions.
+3. Modules most titles load at start: cellFont and cellFontFT, cellResc, cellSync2, from your own firmware or written here.
+4. Containers around the decoders: cellDmux, cellPamf, cellAtrac and cellVpost, needed for menus and introductions.
 5. SPURS job queues, custom policy modules and job binaries as shipped by commercial engines.
-6. Two guest PPU threads at the same time, regions across pages, shader variants compiled in the background.
+6. PPU regions across pages, multisampling, depth comparison textures.
 
 ## Credits and licensing
 
 Created by **[@amariscalc](https://github.com/amariscalc)**. Aurora UI adapted from [NUPlay Aurora](https://github.com/amariscalc/NUPlay/tree/5799a7400b24a08c909fe0b318abfe0fb8a8a7dc/source/v29); see [credits and font licenses](docs/aurora/NOTICE.txt).
 
 Thanks to [RPCS3](https://github.com/RPCS3/rpcs3), whose loader, runtime modules and tables are the behavioral reference for this core, [PS5SX3](https://github.com/Swordpdf/PS5SX3), [libounce](https://github.com/ouncebrew/libounce), [kaiHEN](https://github.com/ouncebrew/kaihen), Drako3D, UAM2, AMD for the published FSR 1 algorithms ([license](docs/aurora/FSR1-LICENSE.txt)) and [stb_image](https://github.com/nothings/stb).
+
+The sound and video decoders are [FFmpeg](https://ffmpeg.org) under LGPL-2.1 or later. The programs of [PSL1GHT](https://github.com/ps3dev/PSL1GHT) that a package may carry are MIT-licensed.
 
 Original PS3NX2 code is MIT-licensed. The SPU estimate tables and the SPURS state machine derive from RPCS3 under GPL-2.0, so binaries of the emulator are distributed under GPL-2.0 with their corresponding source. Other dependencies retain their upstream licenses. No firmware, game data, keys or telemetry are included.
